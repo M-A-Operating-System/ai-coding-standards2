@@ -8,7 +8,7 @@ and renders to PDF via WeasyPrint.
 
 REPORT LAYOUT
 -------------
-Portrait US Letter (8.5in x 11in), four chart rows per page (CSS
+Portrait US Letter (8.5in x 11in), three chart rows per page (CSS
 break-after: page). Each metric appears as one row containing two charts
 side by side:
   Left:  last 12 months of data, sourced from period=week aggregate rows.
@@ -64,6 +64,7 @@ Usage:
 Runtime requirements (not in requirements.txt -- install separately):
   matplotlib >= 3.7
   weasyprint >= 61
+  markdown >= 3.0
 """
 
 import argparse
@@ -85,16 +86,36 @@ METRICS_BRANCH = "ai-agile/metrics"
 METRICS_RECORDS_FILE = "records.jsonl"
 METRICS_AGGREGATOR_ID = "metrics-aggregator"
 
-DOC_TITLE = "M&A Operating System AI-Agile Performance Report"
-ABOUT_TEXT = (
-    "This document contains aggregated summary data for various ai-agile "
-    "metrics. For more information on this process go to "
-    "https://github.com/M-A-Operating-System/ai-coding-standards2."
-)
-
-ROWS_PER_PAGE = 4
+ROWS_PER_PAGE = 3
 WINDOW_12MO_WEEKS = 52
 WINDOW_2MO_DAYS = 60
+
+_SHIPPED_HEADER_PATH = Path(__file__).parent / "metrics-report-header.md"
+
+_BARE_URL_RE = re.compile(r'(?<!["\'>])(https?://[^\s<>"\']+)')
+
+
+def _load_header_document() -> str:
+    """Return the Markdown header document.
+
+    Uses {AI_AGILE_ROOT}/pipeline/metrics-report-header.md when it exists,
+    falling back to the shipped default next to metrics_report.py.
+    """
+    ai_agile_root = os.environ.get("AI_AGILE_ROOT")
+    if ai_agile_root:
+        client_path = Path(ai_agile_root) / "pipeline" / "metrics-report-header.md"
+        if client_path.exists():
+            return client_path.read_text(encoding="utf-8")
+    return _SHIPPED_HEADER_PATH.read_text(encoding="utf-8")
+
+
+def _markdown_to_html(text: str) -> str:
+    """Convert Markdown text to HTML with bare URLs linkified."""
+    import markdown as _md
+    html_text = _md.markdown(text)
+    html_text = _BARE_URL_RE.sub(r'<a href="\1">\1</a>', html_text)
+    return html_text
+
 
 _LINE = "line"
 _BAR_AGENT = "bar_agent"
@@ -750,15 +771,18 @@ _HTML_HEADER = (
     "  body { font-family: sans-serif; font-size: 10pt; }\n"
     "  .page { break-after: page; }\n"
     "  .page:last-child { break-after: auto; }\n"
-    "  .front-matter { break-after: page; }\n"
-    "  .front-matter h1 { font-size: 20pt; margin: 0 0 2mm; }\n"
-    "  .front-matter .subtitle { font-size: 13pt; color: #374151; margin: 0 0 2mm; }\n"
-    "  .front-matter .date { font-size: 10pt; color: #6b7280; margin: 0 0 8mm; }\n"
-    "  .front-matter h2 { font-size: 13pt; margin: 6mm 0 2mm; }\n"
-    "  .front-matter p { margin: 0 0 4mm; }\n"
-    "  .front-matter ul.toc { list-style: none; padding-left: 0; margin: 0; }\n"
-    "  .front-matter ul.toc li { margin: 0 0 1.5mm; }\n"
-    "  .front-matter ul.toc a { color: inherit; text-decoration: none; }\n"
+    "  .intro-page { break-after: page; }\n"
+    "  .intro-page h1 { font-size: 20pt; margin: 0 0 2mm; }\n"
+    "  .intro-page h2 { font-size: 13pt; margin: 6mm 0 2mm; }\n"
+    "  .intro-page p { margin: 0 0 4mm; }\n"
+    "  .intro-page a { color: #1d4ed8; }\n"
+    "  .toc-page { break-after: page; }\n"
+    "  .toc-page h2 { font-size: 13pt; margin: 0 0 4mm; }\n"
+    "  .toc-page .subtitle { font-size: 13pt; color: #374151; margin: 0 0 2mm; }\n"
+    "  .toc-page .date { font-size: 10pt; color: #6b7280; margin: 6mm 0 0; }\n"
+    "  .toc-page ul.toc { list-style: none; padding-left: 0; margin: 0; }\n"
+    "  .toc-page ul.toc li { margin: 0 0 1.5mm; }\n"
+    "  .toc-page ul.toc a { color: inherit; text-decoration: none; }\n"
     "  h2.metric-title { font-size: 12pt; margin: 0 0 1mm; }\n"
     "  p.metric-desc { font-size: 9pt; color: #374151; margin: 0 0 2mm; }\n"
     "  .row { margin-bottom: 4mm; overflow: hidden; clear: both; }\n"
@@ -772,27 +796,35 @@ _HTML_FOOTER = "</body>\n</html>\n"
 
 
 def _build_front_matter(chart_descriptors: list, now: datetime, repo_name: str) -> str:
-    """Title/subtitle/date, an "About this Document" blurb, and a Table of
-    Contents listing every metric section by its H2 anchor -- mirrors the
-    front-matter convention used for generated reports elsewhere (title,
-    subtitle, date, About, Table of Contents), adapted to this report's own
-    chart-based layout rather than a markdown pipeline."""
+    """Header document page(s) rendered from Markdown, followed by a TOC page.
+
+    The header document is loaded from {AI_AGILE_ROOT}/pipeline/metrics-report-header.md
+    when it exists; otherwise the shipped default is used. A line containing
+    only <!-- pagebreak --> in the source document starts a new page. The TOC
+    page follows on its own page and includes generation date and repo name.
+    """
+    header_md = _load_header_document()
+    sections = re.split(r'(?m)^<!--\s*pagebreak\s*-->\s*$', header_md)
+    intro_parts = []
+    for section in sections:
+        section = section.strip()
+        section_html = _markdown_to_html(section) if section else ""
+        intro_parts.append(f'<div class="intro-page">\n{section_html}\n</div>')
+
     date_str = now.strftime("%B %d, %Y")
     toc_items = "".join(
         f'<li><a href="#{_slugify(desc["title"])}">{html.escape(desc["title"])}</a></li>'
         for desc in chart_descriptors
     )
-    return (
-        '<div class="front-matter">\n'
-        f"<h1>{html.escape(DOC_TITLE)}</h1>\n"
-        f'<p class="subtitle">{html.escape(repo_name)}</p>\n'
-        f'<p class="date">{html.escape(date_str)}</p>\n'
-        "<h2>About this Document</h2>\n"
-        f"<p>{html.escape(ABOUT_TEXT)}</p>\n"
+    toc_page = (
+        '<div class="toc-page">\n'
         "<h2>Table of Contents</h2>\n"
         f'<ul class="toc">{toc_items}</ul>\n'
+        f'<p class="subtitle">{html.escape(repo_name)}</p>\n'
+        f'<p class="date">{html.escape(date_str)}</p>\n'
         "</div>"
     )
+    return "\n".join(intro_parts) + "\n" + toc_page
 
 
 def build_html(

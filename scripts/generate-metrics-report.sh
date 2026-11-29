@@ -21,6 +21,7 @@
 # Runtime Python requirements (not in requirements.txt -- install separately):
 #   matplotlib >= 3.7
 #   weasyprint >= 61
+#   markdown >= 3.0
 
 set -euo pipefail
 

@@ -3,7 +3,7 @@
 Covers the acceptance scenarios from docs/features/generate-weekly-performance-report-pdf-from-aggregated-metrics.md:
 
   Scenario R1 (PDF produced from aggregate rows)   -> TestReadAndProduce
-  Scenario R2 (portrait, 4 rows per page)          -> TestHtmlLayout
+  Scenario R2 (portrait, 3 rows per page)          -> TestHtmlLayout
   Scenario R3 (line pair vs bar_agent shape)        -> TestChartTypes
   Scenario R4 (explicit unit labels)               -> TestUnitLabels
   Scenario R5 (spike carve-out values passed through) -> TestSpikeCarveOut
@@ -226,12 +226,12 @@ class TestHtmlLayout:
     def _fake_pair(self):
         return "aGVsbG8=", "aGVsbG8="
 
-    def test_four_rows_fit_on_one_page(self):
+    def test_three_rows_fit_on_one_page(self):
         now = _utc("2026-10-06T00:00:00Z")
         descs = [
             {"field": f"f{i}", "title": f"T{i}", "ylabel": "count",
              "chart_type": _LINE, "data_12mo": [], "data_2mo": []}
-            for i in range(4)
+            for i in range(3)
         ]
         pairs = [self._fake_pair() for _ in descs]
         html = build_html(descs, pairs)
@@ -273,8 +273,8 @@ class TestHtmlLayout:
         html = build_html([desc], [self._fake_pair()])
         assert html.count("<img ") == 2
 
-    def test_rows_per_page_constant_is_four(self):
-        assert ROWS_PER_PAGE == 4
+    def test_rows_per_page_constant_is_three(self):
+        assert ROWS_PER_PAGE == 3
 
 
 # ---------------------------------------------------------------------------
@@ -295,18 +295,15 @@ class TestFrontMatter:
         return "aGVsbG8=", "aGVsbG8="
 
     def test_title_subtitle_and_date_are_rendered(self):
-        import metrics_report as mr
         now = _utc("2026-11-09T00:00:00Z")
         html_doc = build_html([], [], now=now, repo_name="ai-coding-standards2")
-        assert html.escape(mr.DOC_TITLE) in html_doc
+        assert "AI-Agile Performance Report" in html_doc
         assert "ai-coding-standards2" in html_doc
         assert "November 09, 2026" in html_doc
 
     def test_about_this_document_section_is_present(self):
-        import metrics_report as mr
         html_doc = build_html([], [], now=_utc("2026-11-09T00:00:00Z"), repo_name="repo")
-        assert "About this Document" in html_doc
-        assert mr.ABOUT_TEXT in html_doc
+        assert "About this document" in html_doc
         assert "github.com/M-A-Operating-System/ai-coding-standards2" in html_doc
 
     def test_table_of_contents_links_to_every_metric_anchor(self):
@@ -341,7 +338,7 @@ class TestFrontMatter:
         descs = [self._desc()]
         pairs = [self._fake_pair()]
         html_doc = build_html(descs, pairs, now=_utc("2026-11-09T00:00:00Z"), repo_name="repo")
-        assert html_doc.index('class="front-matter"') < html_doc.index('class="page"')
+        assert html_doc.index('class="intro-page"') < html_doc.index('class="page"')
 
     def test_build_html_without_now_or_repo_name_still_works(self):
         """now/repo_name are optional -- older callers (and most existing
@@ -350,7 +347,62 @@ class TestFrontMatter:
         descs = [self._desc()]
         pairs = [self._fake_pair()]
         html_doc = build_html(descs, pairs)
-        assert "front-matter" in html_doc
+        assert "intro-page" in html_doc
+
+    def test_shipped_header_is_rendered_when_no_client_override(self, monkeypatch):
+        """Shipped default header is used when AI_AGILE_ROOT is unset or
+        has no pipeline/metrics-report-header.md."""
+        monkeypatch.delenv("AI_AGILE_ROOT", raising=False)
+        html_doc = build_html([], [], now=_utc("2026-11-09T00:00:00Z"), repo_name="repo")
+        assert "M&amp;A Operating System" in html_doc
+        assert "ai-coding-standards2" in html_doc
+
+    def test_client_header_replaces_shipped_default(self, monkeypatch, tmp_path):
+        """Client header doc at {AI_AGILE_ROOT}/pipeline/metrics-report-header.md
+        is used instead of the shipped default when it exists."""
+        pipeline_dir = tmp_path / "pipeline"
+        pipeline_dir.mkdir()
+        custom_header = pipeline_dir / "metrics-report-header.md"
+        custom_header.write_text("# Client Repo Report\n\nCustom intro text.", encoding="utf-8")
+        monkeypatch.setenv("AI_AGILE_ROOT", str(tmp_path))
+        html_doc = build_html([], [], now=_utc("2026-11-09T00:00:00Z"), repo_name="repo")
+        assert "Client Repo Report" in html_doc
+        assert "Custom intro text" in html_doc
+        assert "AI-Agile Performance Report" not in html_doc
+
+    def test_pagebreak_marker_creates_new_intro_page(self, monkeypatch):
+        """A line containing only <!-- pagebreak --> starts a new intro page."""
+        import metrics_report as mr
+        md_with_break = "# Section One\n\nFirst content.\n\n<!-- pagebreak -->\n\n# Section Two\n\nSecond content."
+        monkeypatch.setattr(mr, "_load_header_document", lambda: md_with_break)
+        html_doc = build_html([], [], now=_utc("2026-11-09T00:00:00Z"), repo_name="repo")
+        assert html_doc.count('class="intro-page"') == 2
+        assert "First content" in html_doc
+        assert "Second content" in html_doc
+
+    def test_toc_page_starts_after_intro_pages(self, monkeypatch):
+        """TOC appears on its own page after the header document."""
+        descs = [
+            self._desc("count_issues", "Throughput"),
+            self._desc("sum_cost_usd", "Cost by agent"),
+        ]
+        pairs = [self._fake_pair() for _ in descs]
+        html_doc = build_html(descs, pairs, now=_utc("2026-11-09T00:00:00Z"), repo_name="repo")
+        assert 'class="toc-page"' in html_doc
+        intro_pos = html_doc.index('class="intro-page"')
+        toc_pos = html_doc.index('class="toc-page"')
+        chart_pos = html_doc.index('class="page"')
+        assert intro_pos < toc_pos < chart_pos
+
+    def test_toc_page_has_date_and_repo_name(self):
+        """TOC page includes generation date and repository name."""
+        now = _utc("2026-11-09T00:00:00Z")
+        html_doc = build_html([], [], now=now, repo_name="my-repo")
+        toc_start = html_doc.index('class="toc-page"')
+        toc_end = html_doc.index('</div>', toc_start)
+        toc_section = html_doc[toc_start:toc_end]
+        assert "November 09, 2026" in toc_section
+        assert "my-repo" in toc_section
 
 
 # ---------------------------------------------------------------------------

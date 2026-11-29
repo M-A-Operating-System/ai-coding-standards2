@@ -4,3 +4,4 @@ pyyaml==6.0.1
 jsonschema==4.26.0
 matplotlib==3.10.0
 weasyprint==63.1
+markdown==3.7
