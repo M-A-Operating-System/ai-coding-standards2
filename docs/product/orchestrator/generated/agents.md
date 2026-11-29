@@ -305,7 +305,7 @@ Weekly performance report (issue #534). Reads weekly-aggregate rows (period=week
 - **Phase:** `05_continuous`
 - **Script:** `scripts/generate-metrics-report.sh`
 
-Reads period=week rows (last 12 months) and period=day rows (last 2 months) from records.jsonl on the ai-agile/metrics branch. Generates paired 12-month (weekly) and 2-month (daily) charts for each metric via matplotlib (static PNG images). Assembles charts into portrait US Letter print-styled HTML with four chart rows per page and renders to PDF via WeasyPrint. By-agent metrics (cost, duration) use a per-agent total bar chart; all other metrics use dual line charts. The rendered PDF is written to AI_AGILE_SCRATCH, then committed to the ai-agile/reports branch so it persists after the run's scratch directory is removed.
+Reads period=week rows (last 12 months) and period=day rows (last 2 months) from records.jsonl on the ai-agile/metrics branch. Generates paired 12-month (weekly) and 2-month (daily) charts for each metric via matplotlib (static PNG images). Assembles charts into portrait US Letter print-styled HTML with three chart rows per page and renders to PDF via WeasyPrint. By-agent metrics (cost, duration) use a per-agent total bar chart; all other metrics use dual line charts. The rendered PDF is written to AI_AGILE_SCRATCH, then committed to the ai-agile/reports branch so it persists after the run's scratch directory is removed.
 
 ## Flow: `weekly-release`
 
