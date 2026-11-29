@@ -63,9 +63,20 @@ STEP_RE = re.compile(r"^\s*\*\*(Given|When|Then|And|But)\*\*")
 SECTION_END_RE = re.compile(r"^(---+|#{1,3}\s)")
 
 
+# Outbound network settings every GitHub-talking subprocess needs: without
+# them a proxied environment sends its credential straight to github.com
+# instead of through the proxy that resolves it, and the call fails 401.
+_NETWORK_ENV_KEYS = (
+    "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY",
+    "http_proxy", "https_proxy", "no_proxy",
+    "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "SSL_CERT_DIR",
+    "CURL_CA_BUNDLE", "REQUESTS_CA_BUNDLE",
+)
+
+
 def _gh_env() -> dict:
     env: dict[str, str] = {}
-    for key in ("PATH", "HOME", "GH_TOKEN", "GITHUB_TOKEN"):
+    for key in ("PATH", "HOME", "GH_TOKEN", "GITHUB_TOKEN", *_NETWORK_ENV_KEYS):
         val = os.environ.get(key)
         if val is not None:
             env[key] = val
@@ -387,10 +398,7 @@ def _append_metrics_record(record: dict) -> None:
     env = {}
     for key in ("PATH", "HOME", "GH_TOKEN", "GITHUB_TOKEN",
                 "AI_AGILE_BOT_TOKEN", "LANG", "LC_ALL", "LC_CTYPE",
-                "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY",
-                "http_proxy", "https_proxy", "no_proxy",
-                "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "SSL_CERT_DIR",
-                "CURL_CA_BUNDLE", "REQUESTS_CA_BUNDLE"):
+                *_NETWORK_ENV_KEYS):
         val = os.environ.get(key)
         if val is not None:
             env[key] = val

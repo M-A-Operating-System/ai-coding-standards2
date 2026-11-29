@@ -1030,3 +1030,16 @@ class TestBackfill:
         with pytest.raises(SystemExit) as exc_info:
             main()
         assert exc_info.value.code != 0
+
+
+class TestGhEnv:
+    def test_proxy_and_ca_settings_reach_gh(self, monkeypatch):
+        """Regression: gh api must route through a configured proxy."""
+        from calculate_pdd_measurements import _gh_env
+        monkeypatch.setenv("HTTPS_PROXY", "http://127.0.0.1:9")
+        monkeypatch.setenv("SSL_CERT_FILE", "/tmp/ca.crt")
+        monkeypatch.setenv("UNRELATED_SECRET", "x")
+        env = _gh_env()
+        assert env["HTTPS_PROXY"] == "http://127.0.0.1:9"
+        assert env["SSL_CERT_FILE"] == "/tmp/ca.crt"
+        assert "UNRELATED_SECRET" not in env
