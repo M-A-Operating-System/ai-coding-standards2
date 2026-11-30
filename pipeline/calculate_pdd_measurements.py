@@ -338,6 +338,34 @@ def _compute_hierarchy(
     return parent_num, root_num, depth
 
 
+def _read_existing_pdd_record(issue_number: int, env: dict) -> dict | None:
+    """Return the pdd_measurements record for issue_number from the ledger, or None."""
+    fetch = subprocess.run(
+        ["git", "fetch", "origin", METRICS_BRANCH],
+        capture_output=True, text=True, env=env,
+    )
+    if fetch.returncode != 0:
+        return None
+    result = subprocess.run(
+        ["git", "show", f"origin/{METRICS_BRANCH}:{METRICS_RECORDS_FILE}"],
+        capture_output=True, text=True, env=env,
+    )
+    if result.returncode != 0:
+        return None
+    for line in result.stdout.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            rec = json.loads(line)
+            if (rec.get("record_type") == "pdd_measurements" and
+                    rec.get("github_issue_number") == issue_number):
+                return rec
+        except (json.JSONDecodeError, ValueError):
+            continue
+    return None
+
+
 def _ledger_has_cycle_id(cycle_id: str, env: dict) -> bool:
     """Return True if cycle_id already exists in the metrics ledger.
 
@@ -433,6 +461,67 @@ def _append_metrics_record(record: dict) -> None:
     if result.returncode != 0:
         raise RuntimeError(
             f"append-metrics-record.sh exited {result.returncode}: "
+            f"{(result.stderr or result.stdout).strip()[:500]}"
+        )
+
+
+def _replace_metrics_record(record: dict) -> None:
+    """Replace the existing pdd_measurements row for the issue in the ledger.
+
+    Uses replace-metrics-record.sh which re-reads the ledger on each push
+    rejection, so concurrent appends to other rows are never lost.
+    Raises RuntimeError when the write did not land (exit non-zero).
+    """
+    ai_agile_root = os.environ.get("AI_AGILE_ROOT", "")
+    if ai_agile_root:
+        script = os.path.join(ai_agile_root, "scripts", "replace-metrics-record.sh")
+    else:
+        script = os.path.join(
+            os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+            "scripts", "replace-metrics-record.sh",
+        )
+
+    if not os.path.isfile(script):
+        raise RuntimeError(f"replace-metrics-record.sh not found at {script}")
+
+    record_line = json.dumps(record, separators=(",", ":")) + "\n"
+    commit_message = (
+        f"metrics: {record.get('agent_id', 'step')} "
+        f"on #{record.get('github_issue_number')} (overwrite)"
+    )
+
+    env = {}
+    for key in ("PATH", "HOME", "GH_TOKEN", "GITHUB_TOKEN",
+                "AI_AGILE_BOT_TOKEN", "LANG", "LC_ALL", "LC_CTYPE",
+                *_NETWORK_ENV_KEYS):
+        val = os.environ.get(key)
+        if val is not None:
+            env[key] = val
+    env["AI_AGILE_METRICS_BRANCH"] = METRICS_BRANCH
+    env["AI_AGILE_METRICS_FILE"] = METRICS_RECORDS_FILE
+    env["AI_AGILE_METRICS_COMMIT_MESSAGE"] = commit_message
+    env["AI_AGILE_METRICS_RECORD_TYPE"] = "pdd_measurements"
+    env["AI_AGILE_METRICS_ISSUE_NUMBER"] = str(record.get("github_issue_number", ""))
+
+    with tempfile.NamedTemporaryFile(
+        "w", suffix=".jsonl", delete=False, encoding="utf-8",
+    ) as record_file:
+        record_file.write(record_line)
+        record_path = record_file.name
+    try:
+        result = subprocess.run(
+            ["bash", script, record_path],
+            env=env, capture_output=True, text=True, timeout=300,
+        )
+    finally:
+        try:
+            os.unlink(record_path)
+        except OSError:
+            pass
+
+    if result.returncode != 0:
+        raise RuntimeError(
+            f"replace-metrics-record.sh exited {result.returncode}: "
             f"{(result.stderr or result.stdout).strip()[:500]}"
         )
 
@@ -630,6 +719,14 @@ def main() -> None:
         action="store_true",
         help="Retroactively measure all prd-writer:approved issues not yet in the ledger",
     )
+    parser.add_argument(
+        "--overwrite",
+        action="store_true",
+        help=(
+            "Replace the existing pdd_measurements row for --issue N (if any) "
+            "with the recomputed one, preserving the original cycle_id and timestamps"
+        ),
+    )
     args = parser.parse_args()
 
     if args.backfill:
@@ -699,10 +796,28 @@ def main() -> None:
         record["decomposition_depth"] = None
     record.update(measurements)
 
-    try:
-        _append_metrics_record(record)
-    except RuntimeError as exc:
-        _fail(f"failed to write metrics record: {exc}")
+    if args.overwrite:
+        _env: dict[str, str] = {}
+        for _key in ("PATH", "HOME", "GH_TOKEN", "GITHUB_TOKEN",
+                     "AI_AGILE_BOT_TOKEN", *_NETWORK_ENV_KEYS):
+            _val = os.environ.get(_key)
+            if _val is not None:
+                _env[_key] = _val
+        existing = _read_existing_pdd_record(args.issue, _env)
+        if existing is not None:
+            for _field in ("cycle_id", "timestamp_start", "timestamp_end"):
+                if existing.get(_field) is None:
+                    _fail(f"existing record for #{args.issue} has no {_field}; cannot overwrite")
+                record[_field] = existing[_field]
+        try:
+            _replace_metrics_record(record)
+        except RuntimeError as exc:
+            _fail(f"failed to replace metrics record: {exc}")
+    else:
+        try:
+            _append_metrics_record(record)
+        except RuntimeError as exc:
+            _fail(f"failed to write metrics record: {exc}")
 
     print(json.dumps(measurements, indent=2))
     print("AI_AGILE_STATUS: complete", file=sys.stderr, flush=True)

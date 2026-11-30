@@ -71,6 +71,8 @@ from calculate_pdd_measurements import (
     _compute_hierarchy,
     _load_all_cycle_ids,
     _backfill_one_issue,
+    _read_existing_pdd_record,
+    _replace_metrics_record,
     main,
     METRIC_VERSION,
     AGENT_ID,
@@ -1043,3 +1045,329 @@ class TestGhEnv:
         assert env["HTTPS_PROXY"] == "http://127.0.0.1:9"
         assert env["SSL_CERT_FILE"] == "/tmp/ca.crt"
         assert "UNRELATED_SECRET" not in env
+
+
+_EXISTING_CYCLE_ID = str(uuid.uuid5(CYCLE_ID_NAMESPACE, "pdd-measurements/issue-1"))
+_EXISTING_TIMESTAMP_START = "2026-01-01T10:00:00Z"
+_EXISTING_TIMESTAMP_END = "2026-01-01T10:00:01Z"
+
+
+def _make_ledger_response(issue_number: int, extra_rows: int = 0) -> MagicMock:
+    """Return a mock git-show response with one pdd_measurements row for issue_number."""
+    rows = [json.dumps({
+        "record_type": "pdd_measurements",
+        "github_issue_number": issue_number,
+        "cycle_id": _EXISTING_CYCLE_ID,
+        "timestamp_start": _EXISTING_TIMESTAMP_START,
+        "timestamp_end": _EXISTING_TIMESTAMP_END,
+    })]
+    for i in range(extra_rows):
+        rows.append(json.dumps({
+            "record_type": "pdd_measurements",
+            "github_issue_number": 999 + i,
+            "cycle_id": str(uuid.uuid5(CYCLE_ID_NAMESPACE, f"pdd-measurements/issue-{999 + i}")),
+        }))
+    mock = MagicMock()
+    mock.returncode = 0
+    mock.stdout = "\n".join(rows) + "\n"
+    return mock
+
+
+class TestOverwrite:
+    """Realises the --overwrite scenarios from issue #785.
+
+    Scenario map:
+      R1 -- test_overwrite_no_existing_row_behaves_like_normal_run
+      R2 -- test_overwrite_preserves_cycle_id_and_timestamps
+      R3 -- test_overwrite_other_rows_unchanged (via _read_existing_pdd_record)
+      R4 -- test_overwrite_replace_called_not_append; the CAS retry is in the
+            shell script and is tested in tests/test_metrics_replace_script.py
+      R5 -- test_no_overwrite_uses_append_not_replace
+      R6 -- covered by existing TestBackfill tests (backfill unchanged)
+    """
+
+    def test_read_existing_pdd_record_found(self):
+        """_read_existing_pdd_record returns the matching record from the ledger."""
+        git_fetch_ok = MagicMock(returncode=0)
+        git_show_ok = _make_ledger_response(1)
+
+        with patch(
+            "calculate_pdd_measurements.subprocess.run",
+            side_effect=[git_fetch_ok, git_show_ok],
+        ):
+            rec = _read_existing_pdd_record(1, {})
+
+        assert rec is not None
+        assert rec["github_issue_number"] == 1
+        assert rec["cycle_id"] == _EXISTING_CYCLE_ID
+
+    def test_read_existing_pdd_record_not_found(self):
+        """_read_existing_pdd_record returns None when no matching row exists."""
+        git_fetch_ok = MagicMock(returncode=0)
+        ledger = MagicMock(returncode=0, stdout=json.dumps({
+            "record_type": "pdd_measurements",
+            "github_issue_number": 999,
+            "cycle_id": "other",
+        }) + "\n")
+
+        with patch(
+            "calculate_pdd_measurements.subprocess.run",
+            side_effect=[git_fetch_ok, ledger],
+        ):
+            rec = _read_existing_pdd_record(1, {})
+
+        assert rec is None
+
+    def test_read_existing_pdd_record_fetch_fails_returns_none(self):
+        """_read_existing_pdd_record returns None when git fetch fails."""
+        with patch(
+            "calculate_pdd_measurements.subprocess.run",
+            return_value=MagicMock(returncode=1),
+        ):
+            rec = _read_existing_pdd_record(1, {})
+        assert rec is None
+
+    def test_replace_metrics_record_raises_on_script_failure(self, monkeypatch):
+        """_replace_metrics_record raises RuntimeError when the script exits non-zero."""
+        monkeypatch.setenv("REPO", "owner/repo")
+        script_fail = MagicMock(returncode=1, stdout="", stderr="push failed")
+        with patch("calculate_pdd_measurements.subprocess.run", return_value=script_fail):
+            with patch("os.path.isfile", return_value=True):
+                with pytest.raises(RuntimeError, match="replace-metrics-record.sh exited 1"):
+                    _replace_metrics_record({
+                        "record_type": "pdd_measurements",
+                        "github_issue_number": 1,
+                        "agent_id": AGENT_ID,
+                    })
+
+    def test_overwrite_no_existing_row_behaves_like_normal_run(self, capsys, monkeypatch):
+        """R1: --overwrite on unmeasured issue writes one row (same as normal run)."""
+        monkeypatch.setenv("REPO", "owner/repo")
+
+        fetch_resp = _make_issue_response(
+            _VALID_BODY,
+            labels=["prd-writer:approved", "classification: enhancement"],
+        )
+        # _read_existing_pdd_record: fetch fails -> no existing row
+        git_fetch_miss = MagicMock(returncode=1)
+        # _replace_metrics_record script call
+        replace_ok = MagicMock(returncode=0, stdout="replaced", stderr="")
+
+        written_records: list[dict] = []
+
+        def side_effect(cmd, **kwargs):
+            if isinstance(cmd, list) and cmd[:2] == ["gh", "api"]:
+                return fetch_resp
+            if isinstance(cmd, list) and cmd[:2] == ["git", "fetch"]:
+                return git_fetch_miss
+            if isinstance(cmd, list) and "replace-metrics-record.sh" in str(cmd):
+                record_path = cmd[-1]
+                with open(record_path) as f:
+                    written_records.append(json.loads(f.read().strip()))
+                return replace_ok
+            return MagicMock(returncode=0)
+
+        with patch("calculate_pdd_measurements.subprocess.run", side_effect=side_effect):
+            with patch("os.path.isfile", return_value=True):
+                sys.argv = ["calculate_pdd_measurements.py", "--issue", "1", "--overwrite"]
+                main()
+
+        assert len(written_records) == 1
+        rec = written_records[0]
+        assert rec["record_type"] == "pdd_measurements"
+        assert rec["github_issue_number"] == 1
+        captured = capsys.readouterr()
+        assert "AI_AGILE_STATUS: complete" in captured.err
+
+    def test_overwrite_preserves_cycle_id_and_timestamps(self, monkeypatch):
+        """R2: --overwrite on measured issue recomputes values but keeps original cycle_id and timestamps."""
+        monkeypatch.setenv("REPO", "owner/repo")
+
+        fetch_resp = _make_issue_response(
+            _VALID_BODY,
+            labels=["prd-writer:approved", "classification: enhancement"],
+        )
+        # _read_existing_pdd_record: fetch succeeds, show returns existing row
+        git_fetch_ok = MagicMock(returncode=0)
+        git_show_existing = _make_ledger_response(1)
+        replace_ok = MagicMock(returncode=0, stdout="replaced", stderr="")
+
+        written_records: list[dict] = []
+        fetch_count = [0]
+
+        def side_effect(cmd, **kwargs):
+            if isinstance(cmd, list) and cmd[:2] == ["gh", "api"]:
+                return fetch_resp
+            if isinstance(cmd, list) and cmd[:2] == ["git", "fetch"]:
+                return git_fetch_ok
+            if isinstance(cmd, list) and cmd[:2] == ["git", "show"]:
+                return git_show_existing
+            if isinstance(cmd, list) and "replace-metrics-record.sh" in str(cmd):
+                record_path = cmd[-1]
+                with open(record_path) as f:
+                    written_records.append(json.loads(f.read().strip()))
+                return replace_ok
+            return MagicMock(returncode=0)
+
+        with patch("calculate_pdd_measurements.subprocess.run", side_effect=side_effect):
+            with patch("os.path.isfile", return_value=True):
+                sys.argv = ["calculate_pdd_measurements.py", "--issue", "1", "--overwrite"]
+                main()
+
+        assert len(written_records) == 1
+        rec = written_records[0]
+        # Original cycle_id and timestamps preserved
+        assert rec["cycle_id"] == _EXISTING_CYCLE_ID
+        assert rec["timestamp_start"] == _EXISTING_TIMESTAMP_START
+        assert rec["timestamp_end"] == _EXISTING_TIMESTAMP_END
+        # Recomputed values present
+        assert "scenarios" in rec
+        assert "total_steps" in rec
+
+    def test_overwrite_existing_record_missing_field_fails_cleanly(self, monkeypatch, capsys):
+        """An existing row lacking a preserved field fails via _fail(), not a bare KeyError."""
+        monkeypatch.setenv("REPO", "owner/repo")
+        fetch_resp = _make_issue_response(
+            _VALID_BODY,
+            labels=["prd-writer:approved", "classification: enhancement"],
+        )
+        partial_row = MagicMock(returncode=0, stdout=json.dumps({
+            "record_type": "pdd_measurements",
+            "github_issue_number": 1,
+            "cycle_id": _EXISTING_CYCLE_ID,
+        }) + "\n")
+
+        def side_effect(cmd, **kwargs):
+            if isinstance(cmd, list) and cmd[:2] == ["gh", "api"]:
+                return fetch_resp
+            if isinstance(cmd, list) and cmd[:2] == ["git", "show"]:
+                return partial_row
+            return MagicMock(returncode=0)
+
+        with patch("calculate_pdd_measurements.subprocess.run", side_effect=side_effect):
+            with patch("os.path.isfile", return_value=True):
+                sys.argv = ["calculate_pdd_measurements.py", "--issue", "1", "--overwrite"]
+                with pytest.raises(SystemExit) as exc:
+                    main()
+
+        assert exc.value.code == 1
+        assert "has no timestamp_start" in capsys.readouterr().err
+
+    def test_overwrite_other_rows_not_in_replace_call(self, monkeypatch):
+        """R3: _read_existing_pdd_record returns only the target row; other rows untouched."""
+        monkeypatch.setenv("REPO", "owner/repo")
+
+        git_fetch_ok = MagicMock(returncode=0)
+        # Ledger has rows for issues 1, 2, and 3; we look up issue 1
+        rows = "\n".join([
+            json.dumps({"record_type": "pdd_measurements", "github_issue_number": 1,
+                        "cycle_id": _EXISTING_CYCLE_ID,
+                        "timestamp_start": _EXISTING_TIMESTAMP_START,
+                        "timestamp_end": _EXISTING_TIMESTAMP_END}),
+            json.dumps({"record_type": "pdd_measurements", "github_issue_number": 2,
+                        "cycle_id": "cid-2"}),
+            json.dumps({"record_type": "pdd_measurements", "github_issue_number": 3,
+                        "cycle_id": "cid-3"}),
+        ]) + "\n"
+        git_show_multi = MagicMock(returncode=0, stdout=rows)
+
+        with patch(
+            "calculate_pdd_measurements.subprocess.run",
+            side_effect=[git_fetch_ok, git_show_multi],
+        ):
+            rec = _read_existing_pdd_record(1, {})
+
+        # Only issue 1's record returned; issues 2 and 3 not affected
+        assert rec is not None
+        assert rec["github_issue_number"] == 1
+        assert rec["cycle_id"] == _EXISTING_CYCLE_ID
+
+    def test_overwrite_replace_called_not_append(self, monkeypatch):
+        """R4: When --overwrite is set, replace script is called (not append script)."""
+        monkeypatch.setenv("REPO", "owner/repo")
+
+        fetch_resp = _make_issue_response(
+            _VALID_BODY,
+            labels=["prd-writer:approved", "classification: enhancement"],
+        )
+        git_fetch_miss = MagicMock(returncode=1)
+        replace_ok = MagicMock(returncode=0, stdout="replaced", stderr="")
+
+        append_calls: list = []
+        replace_calls: list = []
+
+        def side_effect(cmd, **kwargs):
+            if isinstance(cmd, list) and cmd[:2] == ["gh", "api"]:
+                return fetch_resp
+            if isinstance(cmd, list) and cmd[:2] == ["git", "fetch"]:
+                return git_fetch_miss
+            if isinstance(cmd, list) and "append-metrics-record.sh" in str(cmd):
+                append_calls.append(cmd)
+                return MagicMock(returncode=0)
+            if isinstance(cmd, list) and "replace-metrics-record.sh" in str(cmd):
+                replace_calls.append(cmd)
+                return replace_ok
+            return MagicMock(returncode=0)
+
+        with patch("calculate_pdd_measurements.subprocess.run", side_effect=side_effect):
+            with patch("os.path.isfile", return_value=True):
+                sys.argv = ["calculate_pdd_measurements.py", "--issue", "1", "--overwrite"]
+                main()
+
+        assert append_calls == [], "append script must not be called when --overwrite is set"
+        assert len(replace_calls) == 1
+
+    def test_no_overwrite_uses_append_not_replace(self, monkeypatch):
+        """R5 (complementary): Without --overwrite the append path is used."""
+        monkeypatch.setenv("REPO", "owner/repo")
+
+        fetch_resp = _make_issue_response(
+            _VALID_BODY,
+            labels=["prd-writer:approved", "classification: enhancement"],
+        )
+        git_fetch_miss = MagicMock(returncode=1, stdout="", stderr="")
+        append_ok = MagicMock(returncode=0, stdout="appended", stderr="")
+
+        replace_calls: list = []
+
+        def side_effect(cmd, **kwargs):
+            if isinstance(cmd, list) and cmd[:2] == ["gh", "api"]:
+                return fetch_resp
+            if isinstance(cmd, list) and cmd[:2] == ["git", "fetch"]:
+                return git_fetch_miss
+            if isinstance(cmd, list) and "replace-metrics-record.sh" in str(cmd):
+                replace_calls.append(cmd)
+                return MagicMock(returncode=0)
+            if isinstance(cmd, list) and "append-metrics-record.sh" in str(cmd):
+                return append_ok
+            return MagicMock(returncode=0)
+
+        with patch("calculate_pdd_measurements.subprocess.run", side_effect=side_effect):
+            with patch("os.path.isfile", return_value=True):
+                sys.argv = ["calculate_pdd_measurements.py", "--issue", "1"]
+                main()
+
+        assert replace_calls == [], "replace script must not be called without --overwrite"
+
+    def test_replace_metrics_record_passes_issue_number_env(self, monkeypatch):
+        """replace-metrics-record.sh receives AI_AGILE_METRICS_ISSUE_NUMBER and RECORD_TYPE."""
+        monkeypatch.setenv("REPO", "owner/repo")
+
+        captured_env: dict = {}
+
+        def side_effect(cmd, **kwargs):
+            if isinstance(cmd, list) and "replace-metrics-record.sh" in str(cmd):
+                captured_env.update(kwargs.get("env", {}))
+                return MagicMock(returncode=0, stdout="replaced", stderr="")
+            return MagicMock(returncode=0)
+
+        with patch("calculate_pdd_measurements.subprocess.run", side_effect=side_effect):
+            with patch("os.path.isfile", return_value=True):
+                _replace_metrics_record({
+                    "record_type": "pdd_measurements",
+                    "github_issue_number": 42,
+                    "agent_id": AGENT_ID,
+                })
+
+        assert captured_env.get("AI_AGILE_METRICS_RECORD_TYPE") == "pdd_measurements"
+        assert captured_env.get("AI_AGILE_METRICS_ISSUE_NUMBER") == "42"
