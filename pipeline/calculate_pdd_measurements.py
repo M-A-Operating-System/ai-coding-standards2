@@ -805,9 +805,10 @@ def main() -> None:
                 _env[_key] = _val
         existing = _read_existing_pdd_record(args.issue, _env)
         if existing is not None:
-            record["cycle_id"] = existing["cycle_id"]
-            record["timestamp_start"] = existing["timestamp_start"]
-            record["timestamp_end"] = existing["timestamp_end"]
+            for _field in ("cycle_id", "timestamp_start", "timestamp_end"):
+                if existing.get(_field) is None:
+                    _fail(f"existing record for #{args.issue} has no {_field}; cannot overwrite")
+                record[_field] = existing[_field]
         try:
             _replace_metrics_record(record)
         except RuntimeError as exc:

@@ -1080,8 +1080,9 @@ class TestOverwrite:
       R1 -- test_overwrite_no_existing_row_behaves_like_normal_run
       R2 -- test_overwrite_preserves_cycle_id_and_timestamps
       R3 -- test_overwrite_other_rows_unchanged (via _read_existing_pdd_record)
-      R4 -- test_overwrite_replace_called_on_script_success (CAS retry is in the shell script)
-      R5 -- covered by TestPipelineIntegration.test_duplicate_cycle_id_skips_append
+      R4 -- test_overwrite_replace_called_not_append; the CAS retry is in the
+            shell script and is tested in tests/test_metrics_replace_script.py
+      R5 -- test_no_overwrite_uses_append_not_replace
       R6 -- covered by existing TestBackfill tests (backfill unchanged)
     """
 
@@ -1222,6 +1223,35 @@ class TestOverwrite:
         # Recomputed values present
         assert "scenarios" in rec
         assert "total_steps" in rec
+
+    def test_overwrite_existing_record_missing_field_fails_cleanly(self, monkeypatch, capsys):
+        """An existing row lacking a preserved field fails via _fail(), not a bare KeyError."""
+        monkeypatch.setenv("REPO", "owner/repo")
+        fetch_resp = _make_issue_response(
+            _VALID_BODY,
+            labels=["prd-writer:approved", "classification: enhancement"],
+        )
+        partial_row = MagicMock(returncode=0, stdout=json.dumps({
+            "record_type": "pdd_measurements",
+            "github_issue_number": 1,
+            "cycle_id": _EXISTING_CYCLE_ID,
+        }) + "\n")
+
+        def side_effect(cmd, **kwargs):
+            if isinstance(cmd, list) and cmd[:2] == ["gh", "api"]:
+                return fetch_resp
+            if isinstance(cmd, list) and cmd[:2] == ["git", "show"]:
+                return partial_row
+            return MagicMock(returncode=0)
+
+        with patch("calculate_pdd_measurements.subprocess.run", side_effect=side_effect):
+            with patch("os.path.isfile", return_value=True):
+                sys.argv = ["calculate_pdd_measurements.py", "--issue", "1", "--overwrite"]
+                with pytest.raises(SystemExit) as exc:
+                    main()
+
+        assert exc.value.code == 1
+        assert "has no timestamp_start" in capsys.readouterr().err
 
     def test_overwrite_other_rows_not_in_replace_call(self, monkeypatch):
         """R3: _read_existing_pdd_record returns only the target row; other rows untouched."""
