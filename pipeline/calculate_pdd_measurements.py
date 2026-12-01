@@ -24,6 +24,7 @@ both timestamps. The operation is idempotent and safe to run alongside live runs
 from __future__ import annotations
 
 import argparse
+import datetime
 import json
 import os
 import re
@@ -585,17 +586,29 @@ def _load_all_cycle_ids(env: dict) -> set:
     return cycle_ids
 
 
-def _backfill_one_issue(issue: dict, known_cycle_ids: set) -> bool:
+def _backfill_one_issue(
+    issue: dict,
+    known_cycle_ids: set,
+    from_date: datetime.date | None = None,
+    to_date: datetime.date | None = None,
+    env: dict | None = None,
+) -> bool:
     """Measure one issue for backfill. Returns True if a record was written.
 
     Raises ValueError with a human-readable reason when the issue cannot be
     measured (no artefact comment, malformed Gherkin, etc.). The caller is
     responsible for catching ValueError, logging it, and continuing the batch.
+
+    When from_date and to_date are provided, issues whose prd-writer artefact
+    comment was created outside the range are skipped (returns False). In-range
+    issues with an existing record are replaced; without one, a new record is
+    appended.
     """
     issue_number = issue["number"]
     cycle_id = str(uuid.uuid5(CYCLE_ID_NAMESPACE, f"pdd-measurements/issue-{issue_number}"))
+    has_range = from_date is not None and to_date is not None
 
-    if cycle_id in known_cycle_ids:
+    if not has_range and cycle_id in known_cycle_ids:
         print(f"backfill: issue #{issue_number}: already measured, skipping", file=sys.stderr)
         return False
 
@@ -612,6 +625,20 @@ def _backfill_one_issue(issue: dict, known_cycle_ids: set) -> bool:
 
     if artefact_created_at is None:
         raise ValueError("no prd-writer artefact comment found")
+
+    if has_range:
+        try:
+            artefact_date = datetime.date.fromisoformat(artefact_created_at[:10])
+        except ValueError:
+            raise ValueError(
+                f"artefact created_at has unparseable date: {artefact_created_at!r}"
+            )
+        if not (from_date <= artefact_date <= to_date):
+            print(
+                f"backfill: issue #{issue_number}: artefact date {artefact_date} outside range, skipping",
+                file=sys.stderr,
+            )
+            return False
 
     body = issue.get("body") or ""
     labels = [lbl["name"] for lbl in issue.get("labels", [])]
@@ -658,16 +685,39 @@ def _backfill_one_issue(issue: dict, known_cycle_ids: set) -> bool:
         record["decomposition_depth"] = None
     record.update(measurements)
 
-    try:
-        _append_metrics_record(record)
-    except RuntimeError as exc:
-        raise ValueError(f"failed to write metrics record: {exc}") from exc
+    if has_range:
+        _env = env or {}
+        existing = _read_existing_pdd_record(issue_number, _env)
+        if existing is not None:
+            for _field in ("cycle_id", "timestamp_start", "timestamp_end"):
+                if existing.get(_field) is None:
+                    raise ValueError(
+                        f"existing record for #{issue_number} has no {_field}; cannot replace"
+                    )
+                record[_field] = existing[_field]
+            try:
+                _replace_metrics_record(record)
+            except RuntimeError as exc:
+                raise ValueError(f"failed to replace metrics record: {exc}") from exc
+        else:
+            try:
+                _append_metrics_record(record)
+            except RuntimeError as exc:
+                raise ValueError(f"failed to write metrics record: {exc}") from exc
+    else:
+        try:
+            _append_metrics_record(record)
+        except RuntimeError as exc:
+            raise ValueError(f"failed to write metrics record: {exc}") from exc
 
     known_cycle_ids.add(cycle_id)
     return True
 
 
-def _run_backfill() -> None:
+def _run_backfill(
+    from_date: datetime.date | None = None,
+    to_date: datetime.date | None = None,
+) -> None:
     """Run the backfill pass over all prd-writer:approved issues."""
     repo = os.environ.get("REPO", "")
     if not repo:
@@ -675,9 +725,12 @@ def _run_backfill() -> None:
 
     env = _gh_env()
 
-    print("backfill: loading existing cycle IDs from ledger", file=sys.stderr)
-    known_cycle_ids = _load_all_cycle_ids(env)
-    print(f"backfill: {len(known_cycle_ids)} existing cycle IDs loaded", file=sys.stderr)
+    if from_date is None:
+        print("backfill: loading existing cycle IDs from ledger", file=sys.stderr)
+        known_cycle_ids = _load_all_cycle_ids(env)
+        print(f"backfill: {len(known_cycle_ids)} existing cycle IDs loaded", file=sys.stderr)
+    else:
+        known_cycle_ids = set()
 
     try:
         issues = _fetch_all_approved_issues()
@@ -692,7 +745,7 @@ def _run_backfill() -> None:
     for issue in issues:
         issue_number = issue["number"]
         try:
-            did_write = _backfill_one_issue(issue, known_cycle_ids)
+            did_write = _backfill_one_issue(issue, known_cycle_ids, from_date, to_date, env)
             if did_write:
                 print(f"backfill: issue #{issue_number}: measured", file=sys.stderr)
                 written += 1
@@ -727,10 +780,41 @@ def main() -> None:
             "with the recomputed one, preserving the original cycle_id and timestamps"
         ),
     )
+    parser.add_argument(
+        "--from", dest="from_date", metavar="YYYY-MM-DD",
+        help="Start date (inclusive) for date range backfill; requires --backfill and --to",
+    )
+    parser.add_argument(
+        "--to", dest="to_date", metavar="YYYY-MM-DD",
+        help="End date (inclusive) for date range backfill; requires --backfill and --from",
+    )
     args = parser.parse_args()
 
+    if (args.from_date is not None or args.to_date is not None) and not args.backfill:
+        parser.error("--from and --to require --backfill")
+
     if args.backfill:
-        _run_backfill()
+        from_date: datetime.date | None = None
+        to_date: datetime.date | None = None
+        if args.from_date is not None or args.to_date is not None:
+            if args.from_date is None or args.to_date is None:
+                parser.error("--from and --to must be used together")
+            try:
+                from_date = datetime.date.fromisoformat(args.from_date)
+            except ValueError:
+                _fail(f"--from: invalid date {args.from_date!r}; expected YYYY-MM-DD")
+            try:
+                to_date = datetime.date.fromisoformat(args.to_date)
+            except ValueError:
+                _fail(f"--to: invalid date {args.to_date!r}; expected YYYY-MM-DD")
+            today = datetime.date.today()
+            if from_date > today:
+                _fail(f"--from {args.from_date!r} is a future date")
+            if to_date > today:
+                _fail(f"--to {args.to_date!r} is a future date")
+            if from_date > to_date:
+                _fail(f"--from {args.from_date!r} is after --to {args.to_date!r}")
+        _run_backfill(from_date, to_date)
         return
 
     if args.issue is None:
