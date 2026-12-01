@@ -377,14 +377,15 @@ def _append_metrics_record(record: dict) -> None:
 
     Raises RuntimeError when the write did not land (exit non-zero).
     """
-    ai_agile_root = os.environ.get("AI_AGILE_ROOT", "")
-    if ai_agile_root:
-        script = os.path.join(ai_agile_root, "scripts", "append-metrics-record.sh")
-    else:
-        script = os.path.join(
-            os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-            "scripts", "append-metrics-record.sh",
-        )
+    # append-metrics-record.sh lives only in this submodule -- it is never
+    # symlinked or copied into a consuming repo's own scripts/ -- so it must
+    # be resolved relative to this file, not AI_AGILE_ROOT (which names the
+    # consuming repo's root). aggregate-metrics.sh and the orchestrator's own
+    # _orchestration_script_path() resolve it the same way.
+    script = os.path.join(
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+        "scripts", "append-metrics-record.sh",
+    )
 
     if not os.path.isfile(script):
         raise RuntimeError(f"append-metrics-record.sh not found at {script}")
