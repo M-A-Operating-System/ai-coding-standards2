@@ -1371,3 +1371,280 @@ class TestOverwrite:
 
         assert captured_env.get("AI_AGILE_METRICS_RECORD_TYPE") == "pdd_measurements"
         assert captured_env.get("AI_AGILE_METRICS_ISSUE_NUMBER") == "42"
+
+
+_RANGE_FROM = "2026-11-01"
+_RANGE_TO = "2026-11-30"
+_IN_RANGE_CREATED_AT = "2026-11-15T10:00:00Z"
+_OUT_OF_RANGE_CREATED_AT = "2026-10-01T10:00:00Z"
+
+
+class TestDateRangeValidation:
+    """Realises AC4 scenarios from date-range-parameters-and-backfill-from-to.md.
+
+    Scenario: inverted date range exits non-zero without touching the ledger
+      -> test_inverted_date_range_exits_nonzero
+      -> test_inverted_range_does_not_touch_ledger
+    Scenario: future date exits non-zero without touching the ledger
+      -> test_future_from_date_exits_nonzero
+      -> test_future_to_date_exits_nonzero
+    Scenario: unparseable date exits non-zero without touching the ledger
+      -> test_unparseable_from_date_exits_nonzero
+      -> test_unparseable_to_date_exits_nonzero
+    """
+
+    def _run_with_args(self, argv):
+        sys.argv = argv
+        with pytest.raises(SystemExit) as exc_info:
+            main()
+        return exc_info.value.code
+
+    def test_inverted_date_range_exits_nonzero(self):
+        code = self._run_with_args([
+            "calculate_pdd_measurements.py", "--backfill",
+            "--from", "2026-11-30", "--to", "2026-11-01",
+        ])
+        assert code != 0
+
+    def test_future_from_date_exits_nonzero(self):
+        code = self._run_with_args([
+            "calculate_pdd_measurements.py", "--backfill",
+            "--from", "2099-01-01", "--to", "2099-01-02",
+        ])
+        assert code != 0
+
+    def test_future_to_date_exits_nonzero(self):
+        code = self._run_with_args([
+            "calculate_pdd_measurements.py", "--backfill",
+            "--from", "2026-01-01", "--to", "2099-12-31",
+        ])
+        assert code != 0
+
+    def test_unparseable_from_date_exits_nonzero(self):
+        code = self._run_with_args([
+            "calculate_pdd_measurements.py", "--backfill",
+            "--from", "not-a-date", "--to", "2026-11-30",
+        ])
+        assert code != 0
+
+    def test_unparseable_to_date_exits_nonzero(self):
+        code = self._run_with_args([
+            "calculate_pdd_measurements.py", "--backfill",
+            "--from", "2026-11-01", "--to", "2026/11/30",
+        ])
+        assert code != 0
+
+    def test_inverted_range_does_not_touch_ledger(self, monkeypatch):
+        """Scenario: inverted date range exits before any ledger I/O."""
+        monkeypatch.setenv("REPO", "owner/repo")
+        subprocess_calls: list = []
+
+        def side_effect(cmd, **kwargs):
+            subprocess_calls.append(cmd)
+            return MagicMock(returncode=0)
+
+        with patch("calculate_pdd_measurements.subprocess.run", side_effect=side_effect):
+            sys.argv = [
+                "calculate_pdd_measurements.py", "--backfill",
+                "--from", "2026-11-30", "--to", "2026-11-01",
+            ]
+            with pytest.raises(SystemExit):
+                main()
+
+        assert subprocess_calls == [], "no subprocess calls expected before date validation fails"
+
+
+class TestDateRangeBackfill:
+    """Realises AC2 and AC3 scenarios from date-range-parameters-and-backfill-from-to.md.
+
+    Scenario: backfill with date range replaces existing rows for in-range issues
+      -> test_range_replaces_existing_in_range_row
+    Scenario: backfill with date range writes new rows for unmeasured in-range issues
+      -> test_range_writes_new_in_range_row
+    Scenario: backfill with date range leaves out-of-range rows unchanged
+      -> test_range_skips_out_of_range_issue
+    Scenario: malformed in-range issue is logged and skipped without aborting the run
+      -> test_range_malformed_issue_logged_and_skipped
+    """
+
+    def _make_in_range_comments_resp(self) -> MagicMock:
+        mock = MagicMock()
+        mock.stdout = json.dumps([
+            {"body": _ARTEFACT_COMMENT_BODY, "created_at": _IN_RANGE_CREATED_AT},
+        ])
+        mock.returncode = 0
+        return mock
+
+    def _make_out_of_range_comments_resp(self) -> MagicMock:
+        mock = MagicMock()
+        mock.stdout = json.dumps([
+            {"body": _ARTEFACT_COMMENT_BODY, "created_at": _OUT_OF_RANGE_CREATED_AT},
+        ])
+        mock.returncode = 0
+        return mock
+
+    def test_range_replaces_existing_in_range_row(self, monkeypatch):
+        """AC2: in-range issue with an existing row is replaced, not skipped."""
+        monkeypatch.setenv("REPO", "owner/repo")
+        issue = _make_approved_issue(100, _VALID_BODY)
+        known: set = set()
+
+        existing_cycle_id = str(uuid.uuid5(CYCLE_ID_NAMESPACE, "pdd-measurements/issue-100"))
+        existing_ts_start = "2026-11-01T08:00:00Z"
+        existing_ts_end = "2026-11-01T08:00:01Z"
+
+        replace_calls: list = []
+        append_calls: list = []
+
+        def side_effect(cmd, **kwargs):
+            if isinstance(cmd, list) and cmd[:2] == ["gh", "api"] and "comments" in str(cmd):
+                return self._make_in_range_comments_resp()
+            if isinstance(cmd, list) and cmd[:2] == ["git", "fetch"]:
+                return MagicMock(returncode=0)
+            if isinstance(cmd, list) and cmd[:2] == ["git", "show"]:
+                ledger_row = json.dumps({
+                    "record_type": "pdd_measurements",
+                    "github_issue_number": 100,
+                    "cycle_id": existing_cycle_id,
+                    "timestamp_start": existing_ts_start,
+                    "timestamp_end": existing_ts_end,
+                })
+                return MagicMock(returncode=0, stdout=ledger_row + "\n")
+            if isinstance(cmd, list) and "replace-metrics-record.sh" in str(cmd):
+                record_path = cmd[-1]
+                with open(record_path) as f:
+                    replace_calls.append(json.loads(f.read().strip()))
+                return MagicMock(returncode=0, stdout="replaced", stderr="")
+            if isinstance(cmd, list) and "append-metrics-record.sh" in str(cmd):
+                append_calls.append(cmd)
+                return MagicMock(returncode=0)
+            return MagicMock(returncode=0)
+
+        import datetime as _dt
+        from_date = _dt.date.fromisoformat(_RANGE_FROM)
+        to_date = _dt.date.fromisoformat(_RANGE_TO)
+
+        with patch("calculate_pdd_measurements.subprocess.run", side_effect=side_effect):
+            with patch("os.path.isfile", return_value=True):
+                result = _backfill_one_issue(issue, known, from_date, to_date, {})
+
+        assert result is True
+        assert append_calls == [], "append must not be called when existing row is found"
+        assert len(replace_calls) == 1
+        rec = replace_calls[0]
+        assert rec["cycle_id"] == existing_cycle_id
+        assert rec["timestamp_start"] == existing_ts_start
+        assert rec["timestamp_end"] == existing_ts_end
+        assert "scenarios" in rec
+
+    def test_range_writes_new_in_range_row(self, monkeypatch):
+        """AC2: in-range issue with no existing row gets a new row appended."""
+        monkeypatch.setenv("REPO", "owner/repo")
+        issue = _make_approved_issue(101, _VALID_BODY)
+        known: set = set()
+        append_calls: list = []
+
+        def side_effect(cmd, **kwargs):
+            if isinstance(cmd, list) and cmd[:2] == ["gh", "api"] and "comments" in str(cmd):
+                return self._make_in_range_comments_resp()
+            if isinstance(cmd, list) and cmd[:2] == ["git", "fetch"]:
+                return MagicMock(returncode=1)
+            if isinstance(cmd, list) and "append-metrics-record.sh" in str(cmd):
+                record_path = cmd[-1]
+                with open(record_path) as f:
+                    append_calls.append(json.loads(f.read().strip()))
+                return MagicMock(returncode=0, stdout="appended", stderr="")
+            return MagicMock(returncode=0)
+
+        import datetime as _dt
+        from_date = _dt.date.fromisoformat(_RANGE_FROM)
+        to_date = _dt.date.fromisoformat(_RANGE_TO)
+
+        with patch("calculate_pdd_measurements.subprocess.run", side_effect=side_effect):
+            with patch("os.path.isfile", return_value=True):
+                result = _backfill_one_issue(issue, known, from_date, to_date, {})
+
+        assert result is True
+        assert len(append_calls) == 1
+        assert append_calls[0]["github_issue_number"] == 101
+
+    def test_range_skips_out_of_range_issue(self, monkeypatch):
+        """AC2: out-of-range issue is skipped and its existing row is not modified."""
+        monkeypatch.setenv("REPO", "owner/repo")
+        issue = _make_approved_issue(102, _VALID_BODY)
+        known: set = set()
+
+        replace_calls: list = []
+        append_calls: list = []
+
+        def side_effect(cmd, **kwargs):
+            if isinstance(cmd, list) and cmd[:2] == ["gh", "api"] and "comments" in str(cmd):
+                return self._make_out_of_range_comments_resp()
+            if isinstance(cmd, list) and "replace-metrics-record.sh" in str(cmd):
+                replace_calls.append(cmd)
+                return MagicMock(returncode=0)
+            if isinstance(cmd, list) and "append-metrics-record.sh" in str(cmd):
+                append_calls.append(cmd)
+                return MagicMock(returncode=0)
+            return MagicMock(returncode=0)
+
+        import datetime as _dt
+        from_date = _dt.date.fromisoformat(_RANGE_FROM)
+        to_date = _dt.date.fromisoformat(_RANGE_TO)
+
+        with patch("calculate_pdd_measurements.subprocess.run", side_effect=side_effect):
+            result = _backfill_one_issue(issue, known, from_date, to_date, {})
+
+        assert result is False
+        assert replace_calls == []
+        assert append_calls == []
+
+    def test_range_malformed_issue_logged_and_skipped(self, capsys, monkeypatch):
+        """AC3: malformed in-range issue logs to stderr and batch continues."""
+        monkeypatch.setenv("REPO", "owner/repo")
+
+        malformed_body = "## Acceptance criteria (Gherkin)\n\n#### Scenario: Empty\n"
+        good_body = _VALID_BODY
+
+        issues_data = json.dumps([
+            _make_approved_issue(110, malformed_body),
+            _make_approved_issue(111, good_body),
+        ])
+        approved_resp = MagicMock(returncode=0, stdout=issues_data)
+        written_records: list = []
+
+        def side_effect(cmd, **kwargs):
+            if isinstance(cmd, list) and cmd[:2] == ["gh", "api"]:
+                url = cmd[2] if len(cmd) > 2 else ""
+                if "per_page" in url:
+                    return approved_resp
+                if "comments" in url:
+                    return MagicMock(
+                        returncode=0,
+                        stdout=json.dumps([
+                            {"body": _ARTEFACT_COMMENT_BODY, "created_at": _IN_RANGE_CREATED_AT},
+                        ]),
+                    )
+                return MagicMock(returncode=0, stdout=json.dumps({}))
+            if isinstance(cmd, list) and cmd[:2] == ["git", "fetch"]:
+                return MagicMock(returncode=1)
+            if isinstance(cmd, list) and "append-metrics-record.sh" in str(cmd):
+                record_path = cmd[-1]
+                with open(record_path) as f:
+                    written_records.append(json.loads(f.read().strip()))
+                return MagicMock(returncode=0, stdout="appended", stderr="")
+            return MagicMock(returncode=0)
+
+        with patch("calculate_pdd_measurements.subprocess.run", side_effect=side_effect):
+            with patch("os.path.isfile", return_value=True):
+                sys.argv = [
+                    "calculate_pdd_measurements.py", "--backfill",
+                    "--from", _RANGE_FROM, "--to", _RANGE_TO,
+                ]
+                main()
+
+        captured = capsys.readouterr()
+        assert "110" in captured.err
+        assert "skipped" in captured.err.lower() or "invalid gherkin" in captured.err.lower()
+        assert len(written_records) == 1
+        assert written_records[0]["github_issue_number"] == 111
