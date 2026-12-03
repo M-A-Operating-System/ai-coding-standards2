@@ -19,6 +19,21 @@ exits cleanly without appending any record.
 skips any that already have a pdd_measurements record in the ledger, and writes
 measurements for the rest using the prd-writer artefact comment's created_at as
 both timestamps. The operation is idempotent and safe to run alongside live runs.
+
+--dry-run reports which rows would be replaced or written without committing any
+change to the ledger. Works with --issue N --overwrite and with
+--backfill --from ... --to ... (or plain --backfill). The planned operations are
+printed to stdout; omitting --dry-run preserves full write behavior.
+
+Idempotency semantics:
+  pdd_measurements records are replaceable derived data: re-running the script
+  with --overwrite on an already-measured issue rewrites the row in place,
+  preserving the original cycle_id and timestamps. This is safe to repeat.
+
+  Step records (written by pipeline agents via append-metrics-record.sh) are
+  strictly append-only observed events: each run appends a new row; no row is
+  ever updated or deleted. Deduplication is the caller's responsibility via
+  cycle_id.
 """
 
 from __future__ import annotations
@@ -592,6 +607,7 @@ def _backfill_one_issue(
     from_date: datetime.date | None = None,
     to_date: datetime.date | None = None,
     env: dict | None = None,
+    dry_run: bool = False,
 ) -> bool:
     """Measure one issue for backfill. Returns True if a record was written.
 
@@ -695,20 +711,32 @@ def _backfill_one_issue(
                         f"existing record for #{issue_number} has no {_field}; cannot replace"
                     )
                 record[_field] = existing[_field]
-            try:
-                _replace_metrics_record(record)
-            except RuntimeError as exc:
-                raise ValueError(f"failed to replace metrics record: {exc}") from exc
+            if dry_run:
+                print(
+                    f"dry-run: issue #{issue_number}: would replace row"
+                    f" (cycle_id={record['cycle_id']!r})"
+                )
+            else:
+                try:
+                    _replace_metrics_record(record)
+                except RuntimeError as exc:
+                    raise ValueError(f"failed to replace metrics record: {exc}") from exc
+        else:
+            if dry_run:
+                print(f"dry-run: issue #{issue_number}: would write new row")
+            else:
+                try:
+                    _append_metrics_record(record)
+                except RuntimeError as exc:
+                    raise ValueError(f"failed to write metrics record: {exc}") from exc
+    else:
+        if dry_run:
+            print(f"dry-run: issue #{issue_number}: would write new row")
         else:
             try:
                 _append_metrics_record(record)
             except RuntimeError as exc:
                 raise ValueError(f"failed to write metrics record: {exc}") from exc
-    else:
-        try:
-            _append_metrics_record(record)
-        except RuntimeError as exc:
-            raise ValueError(f"failed to write metrics record: {exc}") from exc
 
     known_cycle_ids.add(cycle_id)
     return True
@@ -717,6 +745,7 @@ def _backfill_one_issue(
 def _run_backfill(
     from_date: datetime.date | None = None,
     to_date: datetime.date | None = None,
+    dry_run: bool = False,
 ) -> None:
     """Run the backfill pass over all prd-writer:approved issues."""
     repo = os.environ.get("REPO", "")
@@ -745,9 +774,12 @@ def _run_backfill(
     for issue in issues:
         issue_number = issue["number"]
         try:
-            did_write = _backfill_one_issue(issue, known_cycle_ids, from_date, to_date, env)
+            did_write = _backfill_one_issue(
+                issue, known_cycle_ids, from_date, to_date, env, dry_run=dry_run,
+            )
             if did_write:
-                print(f"backfill: issue #{issue_number}: measured", file=sys.stderr)
+                action = "would measure" if dry_run else "measured"
+                print(f"backfill: issue #{issue_number}: {action}", file=sys.stderr)
                 written += 1
             else:
                 skipped += 1
@@ -788,6 +820,15 @@ def main() -> None:
         "--to", dest="to_date", metavar="YYYY-MM-DD",
         help="End date (inclusive) for date range backfill; requires --backfill and --from",
     )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        dest="dry_run",
+        help=(
+            "Report planned ledger changes without committing any. "
+            "Works with --issue N --overwrite and with --backfill."
+        ),
+    )
     args = parser.parse_args()
 
     if (args.from_date is not None or args.to_date is not None) and not args.backfill:
@@ -814,7 +855,7 @@ def main() -> None:
                 _fail(f"--to {args.to_date!r} is a future date")
             if from_date > to_date:
                 _fail(f"--from {args.from_date!r} is after --to {args.to_date!r}")
-        _run_backfill(from_date, to_date)
+        _run_backfill(from_date, to_date, dry_run=args.dry_run)
         return
 
     if args.issue is None:
@@ -893,10 +934,21 @@ def main() -> None:
                 if existing.get(_field) is None:
                     _fail(f"existing record for #{args.issue} has no {_field}; cannot overwrite")
                 record[_field] = existing[_field]
-        try:
-            _replace_metrics_record(record)
-        except RuntimeError as exc:
-            _fail(f"failed to replace metrics record: {exc}")
+        if args.dry_run:
+            if existing is not None:
+                print(
+                    f"dry-run: issue #{args.issue}: would replace row"
+                    f" (cycle_id={record['cycle_id']!r})"
+                )
+            else:
+                print(f"dry-run: issue #{args.issue}: would write new row")
+        else:
+            try:
+                _replace_metrics_record(record)
+            except RuntimeError as exc:
+                _fail(f"failed to replace metrics record: {exc}")
+    elif args.dry_run:
+        print(f"dry-run: issue #{args.issue}: would write new row")
     else:
         try:
             _append_metrics_record(record)
