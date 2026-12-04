@@ -45,16 +45,16 @@
     },
     {
       "id": "STD-DATA-007",
-      "title": "Entity tables carry the core columns {prefix}_id, {prefix}_code, {prefix}_name, {prefix}_state",
-      "description": "Every column is prefixed with the table's singular entity name (e.g. `order_id`, `order_status`). Every entity base table carries the four core columns: `{prefix}_id` (surrogate primary key, see DATA-008), `{prefix}_code` (short unique code), `{prefix}_name` (display name), and `{prefix}_state` (lifecycle/status). Optional standard columns use conventional `{prefix}_` names where present (e.g. `{prefix}_description`, `{prefix}_order`). Join and audit tables are exempt from the core set.",
-      "rationale": "A guaranteed core set (id/code/name/state) lets lookups, display, and lifecycle handling work uniformly across every entity; missing core columns force per-entity special cases.",
+      "title": "Entity tables carry the core columns {prefix}_id, {prefix}_code, {prefix}_name, {prefix}_status",
+      "description": "Every column is prefixed with the table's singular entity name (e.g. `order_id`, `order_status`). Every entity base table carries the four core columns: `{prefix}_id` (surrogate primary key, see DATA-008), `{prefix}_code` (short unique code), `{prefix}_name` (display name), and `{prefix}_status` (lifecycle/status). Optional standard columns use conventional `{prefix}_` names where present (e.g. `{prefix}_description`, `{prefix}_order`). Join and audit tables are exempt from the core set.",
+      "rationale": "A guaranteed core set (id/code/name/status) lets lookups, display, and lifecycle handling work uniformly across every entity; missing core columns force per-entity special cases.",
       "acceptance_criteria": [
-        "Every new entity base table in the diff has `{prefix}_id`, `{prefix}_code`, `{prefix}_name`, and `{prefix}_state` columns.",
-        "All columns on a new table in the diff are prefixed with the entity's singular name (no bare `name`/`code`/`state`).",
+        "Every new entity base table in the diff has `{prefix}_id`, `{prefix}_code`, `{prefix}_name`, and `{prefix}_status` columns.",
+        "All columns on a new table in the diff are prefixed with the entity's singular name (no bare `name`/`code`/`status`).",
         "Optional standard columns in the diff use the conventional `{prefix}_` names."
       ],
       "anti_patterns": [
-        "An entity table missing a `{prefix}_code`, `{prefix}_name`, or `{prefix}_state` column, or a bare unprefixed column name."
+        "An entity table missing a `{prefix}_code`, `{prefix}_name`, or `{prefix}_status` column, or a bare unprefixed column name."
       ],
       "adr_overridable": true,
       "applies_to": [

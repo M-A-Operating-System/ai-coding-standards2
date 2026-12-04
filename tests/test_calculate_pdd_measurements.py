@@ -1912,3 +1912,60 @@ class TestDryRun:
         assert "pdd_measurements" in doc
         assert "replaceable" in doc
         assert "append-only" in doc
+
+
+class TestAppendMetricsRecordScriptPath:
+    def test_ignores_ai_agile_root_pointed_at_the_consuming_repo(self, monkeypatch, tmp_path):
+        """Regression (issue #874): append-metrics-record.sh lives only in this
+        submodule and is never symlinked into a consuming repo, so resolving it
+        under AI_AGILE_ROOT (the consuming repo's root, per convention) finds
+        nothing there. It must resolve relative to this file instead, exactly
+        as aggregate-metrics.sh and the orchestrator's own
+        _orchestration_script_path() do."""
+        from calculate_pdd_measurements import _append_metrics_record
+        import calculate_pdd_measurements as m
+
+        monkeypatch.setenv("AI_AGILE_ROOT", str(tmp_path))
+
+        captured_cmd: list = []
+
+        def fake_run(cmd, **kwargs):
+            captured_cmd.extend(cmd)
+            return MagicMock(returncode=0, stdout="appended", stderr="")
+
+        with patch.object(m.subprocess, "run", side_effect=fake_run):
+            _append_metrics_record({"agent_id": "x", "github_issue_number": 1})
+
+        expected_script = os.path.join(
+            os.path.dirname(os.path.dirname(os.path.abspath(m.__file__))),
+            "scripts", "append-metrics-record.sh",
+        )
+        assert captured_cmd[1] == expected_script
+        assert not captured_cmd[1].startswith(str(tmp_path))
+
+
+class TestReplaceMetricsRecordScriptPath:
+    def test_ignores_ai_agile_root_pointed_at_the_consuming_repo(self, monkeypatch, tmp_path):
+        """Regression: replace-metrics-record.sh lives only in this submodule,
+        like append-metrics-record.sh, so it must resolve relative to this file
+        and never under AI_AGILE_ROOT (the consuming repo's root)."""
+        from calculate_pdd_measurements import _replace_metrics_record
+        import calculate_pdd_measurements as m
+
+        monkeypatch.setenv("AI_AGILE_ROOT", str(tmp_path))
+
+        captured_cmd: list = []
+
+        def fake_run(cmd, **kwargs):
+            captured_cmd.extend(cmd)
+            return MagicMock(returncode=0, stdout="replaced", stderr="")
+
+        with patch.object(m.subprocess, "run", side_effect=fake_run):
+            _replace_metrics_record({"agent_id": "x", "github_issue_number": 1})
+
+        expected_script = os.path.join(
+            os.path.dirname(os.path.dirname(os.path.abspath(m.__file__))),
+            "scripts", "replace-metrics-record.sh",
+        )
+        assert captured_cmd[1] == expected_script
+        assert not captured_cmd[1].startswith(str(tmp_path))
