@@ -19,11 +19,27 @@ exits cleanly without appending any record.
 skips any that already have a pdd_measurements record in the ledger, and writes
 measurements for the rest using the prd-writer artefact comment's created_at as
 both timestamps. The operation is idempotent and safe to run alongside live runs.
+
+--dry-run reports which rows would be replaced or written without committing any
+change to the ledger. Works with --issue N --overwrite and with
+--backfill --from ... --to ... (or plain --backfill). The planned operations are
+printed to stdout; omitting --dry-run preserves full write behavior.
+
+Idempotency semantics:
+  pdd_measurements records are replaceable derived data: re-running the script
+  with --overwrite on an already-measured issue rewrites the row in place,
+  preserving the original cycle_id and timestamps. This is safe to repeat.
+
+  Step records (written by pipeline agents via append-metrics-record.sh) are
+  strictly append-only observed events: each run appends a new row; no row is
+  ever updated or deleted. Deduplication is the caller's responsibility via
+  cycle_id.
 """
 
 from __future__ import annotations
 
 import argparse
+import datetime
 import json
 import os
 import re
@@ -338,6 +354,34 @@ def _compute_hierarchy(
     return parent_num, root_num, depth
 
 
+def _read_existing_pdd_record(issue_number: int, env: dict) -> dict | None:
+    """Return the pdd_measurements record for issue_number from the ledger, or None."""
+    fetch = subprocess.run(
+        ["git", "fetch", "origin", METRICS_BRANCH],
+        capture_output=True, text=True, env=env,
+    )
+    if fetch.returncode != 0:
+        return None
+    result = subprocess.run(
+        ["git", "show", f"origin/{METRICS_BRANCH}:{METRICS_RECORDS_FILE}"],
+        capture_output=True, text=True, env=env,
+    )
+    if result.returncode != 0:
+        return None
+    for line in result.stdout.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            rec = json.loads(line)
+            if (rec.get("record_type") == "pdd_measurements" and
+                    rec.get("github_issue_number") == issue_number):
+                return rec
+        except (json.JSONDecodeError, ValueError):
+            continue
+    return None
+
+
 def _ledger_has_cycle_id(cycle_id: str, env: dict) -> bool:
     """Return True if cycle_id already exists in the metrics ledger.
 
@@ -438,6 +482,66 @@ def _append_metrics_record(record: dict) -> None:
         )
 
 
+def _replace_metrics_record(record: dict) -> None:
+    """Replace the existing pdd_measurements row for the issue in the ledger.
+
+    Uses replace-metrics-record.sh which re-reads the ledger on each push
+    rejection, so concurrent appends to other rows are never lost.
+    Raises RuntimeError when the write did not land (exit non-zero).
+    """
+    # replace-metrics-record.sh lives only in this submodule, like
+    # append-metrics-record.sh, so resolve it relative to this file and never
+    # under AI_AGILE_ROOT (which names the consuming repo's root).
+    script = os.path.join(
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+        "scripts", "replace-metrics-record.sh",
+    )
+
+    if not os.path.isfile(script):
+        raise RuntimeError(f"replace-metrics-record.sh not found at {script}")
+
+    record_line = json.dumps(record, separators=(",", ":")) + "\n"
+    commit_message = (
+        f"metrics: {record.get('agent_id', 'step')} "
+        f"on #{record.get('github_issue_number')} (overwrite)"
+    )
+
+    env = {}
+    for key in ("PATH", "HOME", "GH_TOKEN", "GITHUB_TOKEN",
+                "AI_AGILE_BOT_TOKEN", "LANG", "LC_ALL", "LC_CTYPE",
+                *_NETWORK_ENV_KEYS):
+        val = os.environ.get(key)
+        if val is not None:
+            env[key] = val
+    env["AI_AGILE_METRICS_BRANCH"] = METRICS_BRANCH
+    env["AI_AGILE_METRICS_FILE"] = METRICS_RECORDS_FILE
+    env["AI_AGILE_METRICS_COMMIT_MESSAGE"] = commit_message
+    env["AI_AGILE_METRICS_RECORD_TYPE"] = "pdd_measurements"
+    env["AI_AGILE_METRICS_ISSUE_NUMBER"] = str(record.get("github_issue_number", ""))
+
+    with tempfile.NamedTemporaryFile(
+        "w", suffix=".jsonl", delete=False, encoding="utf-8",
+    ) as record_file:
+        record_file.write(record_line)
+        record_path = record_file.name
+    try:
+        result = subprocess.run(
+            ["bash", script, record_path],
+            env=env, capture_output=True, text=True, timeout=300,
+        )
+    finally:
+        try:
+            os.unlink(record_path)
+        except OSError:
+            pass
+
+    if result.returncode != 0:
+        raise RuntimeError(
+            f"replace-metrics-record.sh exited {result.returncode}: "
+            f"{(result.stderr or result.stdout).strip()[:500]}"
+        )
+
+
 def _fetch_all_approved_issues() -> list:
     """Return all issues (open and closed) carrying 'prd-writer:approved'."""
     repo = os.environ.get("REPO", "")
@@ -497,17 +601,30 @@ def _load_all_cycle_ids(env: dict) -> set:
     return cycle_ids
 
 
-def _backfill_one_issue(issue: dict, known_cycle_ids: set) -> bool:
+def _backfill_one_issue(
+    issue: dict,
+    known_cycle_ids: set,
+    from_date: datetime.date | None = None,
+    to_date: datetime.date | None = None,
+    env: dict | None = None,
+    dry_run: bool = False,
+) -> bool:
     """Measure one issue for backfill. Returns True if a record was written.
 
     Raises ValueError with a human-readable reason when the issue cannot be
     measured (no artefact comment, malformed Gherkin, etc.). The caller is
     responsible for catching ValueError, logging it, and continuing the batch.
+
+    When from_date and to_date are provided, issues whose prd-writer artefact
+    comment was created outside the range are skipped (returns False). In-range
+    issues with an existing record are replaced; without one, a new record is
+    appended.
     """
     issue_number = issue["number"]
     cycle_id = str(uuid.uuid5(CYCLE_ID_NAMESPACE, f"pdd-measurements/issue-{issue_number}"))
+    has_range = from_date is not None and to_date is not None
 
-    if cycle_id in known_cycle_ids:
+    if not has_range and cycle_id in known_cycle_ids:
         print(f"backfill: issue #{issue_number}: already measured, skipping", file=sys.stderr)
         return False
 
@@ -524,6 +641,20 @@ def _backfill_one_issue(issue: dict, known_cycle_ids: set) -> bool:
 
     if artefact_created_at is None:
         raise ValueError("no prd-writer artefact comment found")
+
+    if has_range:
+        try:
+            artefact_date = datetime.date.fromisoformat(artefact_created_at[:10])
+        except ValueError:
+            raise ValueError(
+                f"artefact created_at has unparseable date: {artefact_created_at!r}"
+            )
+        if not (from_date <= artefact_date <= to_date):
+            print(
+                f"backfill: issue #{issue_number}: artefact date {artefact_date} outside range, skipping",
+                file=sys.stderr,
+            )
+            return False
 
     body = issue.get("body") or ""
     labels = [lbl["name"] for lbl in issue.get("labels", [])]
@@ -570,16 +701,52 @@ def _backfill_one_issue(issue: dict, known_cycle_ids: set) -> bool:
         record["decomposition_depth"] = None
     record.update(measurements)
 
-    try:
-        _append_metrics_record(record)
-    except RuntimeError as exc:
-        raise ValueError(f"failed to write metrics record: {exc}") from exc
+    if has_range:
+        _env = env or {}
+        existing = _read_existing_pdd_record(issue_number, _env)
+        if existing is not None:
+            for _field in ("cycle_id", "timestamp_start", "timestamp_end"):
+                if existing.get(_field) is None:
+                    raise ValueError(
+                        f"existing record for #{issue_number} has no {_field}; cannot replace"
+                    )
+                record[_field] = existing[_field]
+            if dry_run:
+                print(
+                    f"dry-run: issue #{issue_number}: would replace row"
+                    f" (cycle_id={record['cycle_id']!r})"
+                )
+            else:
+                try:
+                    _replace_metrics_record(record)
+                except RuntimeError as exc:
+                    raise ValueError(f"failed to replace metrics record: {exc}") from exc
+        else:
+            if dry_run:
+                print(f"dry-run: issue #{issue_number}: would write new row")
+            else:
+                try:
+                    _append_metrics_record(record)
+                except RuntimeError as exc:
+                    raise ValueError(f"failed to write metrics record: {exc}") from exc
+    else:
+        if dry_run:
+            print(f"dry-run: issue #{issue_number}: would write new row")
+        else:
+            try:
+                _append_metrics_record(record)
+            except RuntimeError as exc:
+                raise ValueError(f"failed to write metrics record: {exc}") from exc
 
     known_cycle_ids.add(cycle_id)
     return True
 
 
-def _run_backfill() -> None:
+def _run_backfill(
+    from_date: datetime.date | None = None,
+    to_date: datetime.date | None = None,
+    dry_run: bool = False,
+) -> None:
     """Run the backfill pass over all prd-writer:approved issues."""
     repo = os.environ.get("REPO", "")
     if not repo:
@@ -587,9 +754,12 @@ def _run_backfill() -> None:
 
     env = _gh_env()
 
-    print("backfill: loading existing cycle IDs from ledger", file=sys.stderr)
-    known_cycle_ids = _load_all_cycle_ids(env)
-    print(f"backfill: {len(known_cycle_ids)} existing cycle IDs loaded", file=sys.stderr)
+    if from_date is None:
+        print("backfill: loading existing cycle IDs from ledger", file=sys.stderr)
+        known_cycle_ids = _load_all_cycle_ids(env)
+        print(f"backfill: {len(known_cycle_ids)} existing cycle IDs loaded", file=sys.stderr)
+    else:
+        known_cycle_ids = set()
 
     try:
         issues = _fetch_all_approved_issues()
@@ -604,9 +774,12 @@ def _run_backfill() -> None:
     for issue in issues:
         issue_number = issue["number"]
         try:
-            did_write = _backfill_one_issue(issue, known_cycle_ids)
+            did_write = _backfill_one_issue(
+                issue, known_cycle_ids, from_date, to_date, env, dry_run=dry_run,
+            )
             if did_write:
-                print(f"backfill: issue #{issue_number}: measured", file=sys.stderr)
+                action = "would measure" if dry_run else "measured"
+                print(f"backfill: issue #{issue_number}: {action}", file=sys.stderr)
                 written += 1
             else:
                 skipped += 1
@@ -631,10 +804,58 @@ def main() -> None:
         action="store_true",
         help="Retroactively measure all prd-writer:approved issues not yet in the ledger",
     )
+    parser.add_argument(
+        "--overwrite",
+        action="store_true",
+        help=(
+            "Replace the existing pdd_measurements row for --issue N (if any) "
+            "with the recomputed one, preserving the original cycle_id and timestamps"
+        ),
+    )
+    parser.add_argument(
+        "--from", dest="from_date", metavar="YYYY-MM-DD",
+        help="Start date (inclusive) for date range backfill; requires --backfill and --to",
+    )
+    parser.add_argument(
+        "--to", dest="to_date", metavar="YYYY-MM-DD",
+        help="End date (inclusive) for date range backfill; requires --backfill and --from",
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        dest="dry_run",
+        help=(
+            "Report planned ledger changes without committing any. "
+            "Works with --issue N --overwrite and with --backfill."
+        ),
+    )
     args = parser.parse_args()
 
+    if (args.from_date is not None or args.to_date is not None) and not args.backfill:
+        parser.error("--from and --to require --backfill")
+
     if args.backfill:
-        _run_backfill()
+        from_date: datetime.date | None = None
+        to_date: datetime.date | None = None
+        if args.from_date is not None or args.to_date is not None:
+            if args.from_date is None or args.to_date is None:
+                parser.error("--from and --to must be used together")
+            try:
+                from_date = datetime.date.fromisoformat(args.from_date)
+            except ValueError:
+                _fail(f"--from: invalid date {args.from_date!r}; expected YYYY-MM-DD")
+            try:
+                to_date = datetime.date.fromisoformat(args.to_date)
+            except ValueError:
+                _fail(f"--to: invalid date {args.to_date!r}; expected YYYY-MM-DD")
+            today = datetime.date.today()
+            if from_date > today:
+                _fail(f"--from {args.from_date!r} is a future date")
+            if to_date > today:
+                _fail(f"--to {args.to_date!r} is a future date")
+            if from_date > to_date:
+                _fail(f"--from {args.from_date!r} is after --to {args.to_date!r}")
+        _run_backfill(from_date, to_date, dry_run=args.dry_run)
         return
 
     if args.issue is None:
@@ -700,10 +921,48 @@ def main() -> None:
         record["decomposition_depth"] = None
     record.update(measurements)
 
-    try:
-        _append_metrics_record(record)
-    except RuntimeError as exc:
-        _fail(f"failed to write metrics record: {exc}")
+    if args.overwrite:
+        _env: dict[str, str] = {}
+        for _key in ("PATH", "HOME", "GH_TOKEN", "GITHUB_TOKEN",
+                     "AI_AGILE_BOT_TOKEN", *_NETWORK_ENV_KEYS):
+            _val = os.environ.get(_key)
+            if _val is not None:
+                _env[_key] = _val
+        existing = _read_existing_pdd_record(args.issue, _env)
+        if existing is not None:
+            for _field in ("cycle_id", "timestamp_start", "timestamp_end"):
+                if existing.get(_field) is None:
+                    _fail(f"existing record for #{args.issue} has no {_field}; cannot overwrite")
+                record[_field] = existing[_field]
+        if args.dry_run:
+            if existing is not None:
+                print(
+                    f"dry-run: issue #{args.issue}: would replace row"
+                    f" (cycle_id={record['cycle_id']!r})"
+                )
+            else:
+                print(f"dry-run: issue #{args.issue}: would write new row")
+        else:
+            try:
+                _replace_metrics_record(record)
+            except RuntimeError as exc:
+                _fail(f"failed to replace metrics record: {exc}")
+    elif args.dry_run:
+        _env_dr: dict[str, str] = {}
+        for _key in ("PATH", "HOME", "GH_TOKEN", "GITHUB_TOKEN",
+                     "AI_AGILE_BOT_TOKEN", *_NETWORK_ENV_KEYS):
+            _val = os.environ.get(_key)
+            if _val is not None:
+                _env_dr[_key] = _val
+        if _ledger_has_cycle_id(record["cycle_id"], _env_dr):
+            print(f"dry-run: issue #{args.issue}: would skip (already measured)")
+        else:
+            print(f"dry-run: issue #{args.issue}: would write new row")
+    else:
+        try:
+            _append_metrics_record(record)
+        except RuntimeError as exc:
+            _fail(f"failed to write metrics record: {exc}")
 
     print(json.dumps(measurements, indent=2))
     print("AI_AGILE_STATUS: complete", file=sys.stderr, flush=True)
