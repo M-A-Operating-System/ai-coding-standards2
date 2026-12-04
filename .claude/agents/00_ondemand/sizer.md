@@ -612,14 +612,16 @@ echo "$CURRENT_BODY" | grep -q "ai-agile/epic-tracker/v1 START" && HAS_TRACKER=1
 add whichever of `epic` and `blocked` are absent.
 
 **If the tracking table is missing**, reconstruct it from the sub-issues API
-and write it to the parent issue body using `gh issue edit` (the same
-mechanism Step 4e uses):
+and build the new parent body. You never edit the body yourself: the new body
+is returned in `body_write` (Step 5b), and the orchestrator applies it.
 
 ```bash
-SUB_ISSUES_JSON=$(gh api "repos/$REPO/issues/$ISSUE_NUMBER/sub_issues" \
-  --jq '[.[] | {number: .number, title: .title}]')
+if ! SUB_ISSUES_JSON=$(gh api "repos/$REPO/issues/$ISSUE_NUMBER/sub_issues" \
+  --jq '[.[] | {number: .number, title: .title}]'); then
+  SUB_ISSUES_JSON=""
+fi
 
-TOTAL=$(echo "$SUB_ISSUES_JSON" | jq 'length')
+TOTAL=$(echo "$SUB_ISSUES_JSON" | jq 'length' 2>/dev/null || echo 0)
 TRACKER_ROWS=""
 for I in $(seq 0 $((TOTAL - 1))); do
   PART=$((I + 1))
@@ -651,9 +653,12 @@ _Each sub-issue runs its own full pipeline (classifier -> prd-writer -> coder ->
 
 ${CURRENT_BODY}
 BODY
-
-gh issue edit "$ISSUE_NUMBER" --repo "$REPO" --body-file "$BODY_FILE"
 ```
+
+If the sub-issues fetch failed or returned no sub-issues (`TOTAL` is 0), do
+not build a table from nothing. Write `outcome: "blocked"` with a `message`
+naming the failed call (`gh api repos/$REPO/issues/$ISSUE_NUMBER/sub_issues`)
+and stop, the same way Step 0b blocks on an API failure.
 
 ### Step 5b — Write result
 
@@ -677,13 +682,17 @@ If labels or tracking table were missing (after applying remediation above):
   "outcome": "complete",
   "summary": "Step 0 found a prior decomposition via REST API (result: non-zero) -> proceeding to Step 5 (re-run-after-review); applied missing items (labels: {LIST_OF_ADDED_LABELS}, tracking table: {yes/no}); decomposition confirmed by the human; sub-issues will each run their own pipeline.",
   "output": "## Sizing: decomposition confirmed\n\nSub-issue breakdown accepted. Each sub-issue will run its own full pipeline (classifier -> prd-writer -> coder -> review -> merge).\n\nThis parent epic (#${ISSUE_NUMBER}) remains open and blocked by its sub-issues. It will be closed automatically once all sub-issues are closed.",
-  "label_requests": [{"issue": null, "add": ["epic", "blocked"], "remove": []}]
+  "label_requests": [{"issue": null, "add": [{ADD_LABELS}], "remove": []}],
+  "body_write": {"target": "issue", "mode": "replace", "body": "<contents of $BODY_FILE>"}
 }
 ```
 
-Only include `label_requests` when labels are actually missing, and only add
-the labels that are absent. Do not include `label_requests` at all when labels
-are already present.
+`{ADD_LABELS}` is the comma-separated, quoted list of labels found absent in
+Step 5a (for example `"epic"`, `"blocked"`, or both). Only include
+`label_requests` when labels are actually missing, and do not include it at
+all when labels are already present. Only include `body_write` when the
+tracking table was missing and rebuilt in Step 5a; its `body` is the full
+contents of `$BODY_FILE`. Omit it when the table was already present.
 
 ---
 
