@@ -45,7 +45,7 @@ delivery).
 Check whether this is a first run or a revision after human rejection.
 
 ```bash
-gh api "repos/$REPO/issues/$ISSUE_NUMBER/comments" --paginate --jq '.[]' | jq -rs '[.[] | select(.body | contains("ai-agile/artefact/v1 by 01_product_docs/prd-docs-updater")) ] | last | .created_at // ""'
+gh api "repos/$REPO/issues/$ISSUE_NUMBER/comments" --paginate --jq '.[]' | jq -rs '[.[] | select(.body | test("^<!-- ai-agile/artefact/v1 by 01_product_docs/prd-docs-updater")) ] | last | .created_at // ""'
 ```
 
 Record that output as `PREV_ARTEFACT_TIME`. If it is **non-empty**, read the

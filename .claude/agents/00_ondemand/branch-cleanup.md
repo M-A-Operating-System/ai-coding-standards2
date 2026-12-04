@@ -27,7 +27,7 @@ Check whether you already posted a recommendation in this session:
 
 ```bash
 PRIOR_REPORT=$(gh issue view "$ISSUE_NUMBER" --repo "$REPO" --json comments \
-  --jq '[.comments[] | select(.body | contains("ai-agile/artefact/v1 by 00_ondemand/branch-cleanup"))] | last // empty')
+  --jq '[.comments[] | select(.body | test("^<!-- ai-agile/artefact/v1 by 00_ondemand/branch-cleanup"))] | last // empty')
 ```
 
 **If `$PRIOR_REPORT` is empty:** this is a first run. Go to Step 1 (propose).
