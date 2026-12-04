@@ -42,15 +42,26 @@ authoritative state is always GitHub, not what you recall.
 # is refused in restricted sessions). Anchor the match to the start of the
 # comment body so metrics comments that embed the Step 0 command verbatim
 # cannot produce a false positive.
-PRIOR_DECOMP=$(gh api "repos/$REPO/issues/$ISSUE_NUMBER/comments" --paginate \
+# --paginate applies the jq filter once per page, so sum the per-page counts
+# into a single integer (an issue with more than 30 comments spans pages).
+if PRIOR_COUNTS=$(gh api "repos/$REPO/issues/$ISSUE_NUMBER/comments" --paginate \
   --jq '[.[]
         | select(
             (.body | test("^<!-- ai-agile/artefact/v1 by 00_ondemand/sizer -->"))
             and
             (.body | contains("Sizing: decomposed into"))
           )
-        ] | length')
+        ] | length'); then
+  PRIOR_DECOMP=$(echo "$PRIOR_COUNTS" | awk 'BEGIN{s=0}{s+=$1}END{print s}')
+else
+  PRIOR_DECOMP="ERROR"
+fi
 ```
+
+If `$PRIOR_DECOMP` is `ERROR`, the comments lookup failed: write
+`outcome: "blocked"` with a `message` naming the failed call
+(`gh api repos/$REPO/issues/$ISSUE_NUMBER/comments`) and stop. Never treat a
+failed lookup as "no prior decomposition".
 
 Record the result: `PRIOR_DECOMP` is the value returned by the bash command
 above. Do not use any other source to determine whether a prior decomposition
@@ -597,8 +608,10 @@ either is absent.
 ### Step 5a — Verify labels and tracking table
 
 ```bash
-ISSUE_STATE=$(gh api "repos/$REPO/issues/$ISSUE_NUMBER" \
-  --jq '{labels: [.labels[].name], body: .body}')
+if ! ISSUE_STATE=$(gh api "repos/$REPO/issues/$ISSUE_NUMBER" \
+  --jq '{labels: [.labels[].name], body: .body}'); then
+  ISSUE_STATE=""
+fi
 
 HAS_EPIC=$(echo "$ISSUE_STATE" | jq '.labels | map(select(. == "epic")) | length')
 HAS_BLOCKED=$(echo "$ISSUE_STATE" | jq '.labels | map(select(. == "blocked")) | length')
@@ -607,6 +620,11 @@ CURRENT_BODY=$(echo "$ISSUE_STATE" | jq -r '.body')
 HAS_TRACKER=0
 echo "$CURRENT_BODY" | grep -q "ai-agile/epic-tracker/v1 START" && HAS_TRACKER=1
 ```
+
+If the `ISSUE_STATE` fetch failed (`ISSUE_STATE` is empty), write
+`outcome: "blocked"` with a `message` naming the failed call
+(`gh api repos/$REPO/issues/$ISSUE_NUMBER`) and stop; do not continue with an
+empty state.
 
 **If labels are missing**, include a `label_requests` entry in the result to
 add whichever of `epic` and `blocked` are absent.
