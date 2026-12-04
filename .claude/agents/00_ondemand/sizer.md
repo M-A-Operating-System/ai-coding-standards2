@@ -38,10 +38,14 @@ authoritative state is always GitHub, not what you recall.
 # Has the sizer already posted a *decomposition* artefact on this issue?
 # Match specifically on "Sizing: decomposed into" so a prior pass-through
 # comment ("fits one development cycle") does not incorrectly trigger Step 5.
-PRIOR_DECOMP=$(gh issue view "$ISSUE_NUMBER" --repo "$REPO" --json comments \
-  --jq '[.comments[]
+# Use the REST API (not gh issue view --json comments, which uses GraphQL and
+# is refused in restricted sessions). Anchor the match to the start of the
+# comment body so metrics comments that embed the Step 0 command verbatim
+# cannot produce a false positive.
+PRIOR_DECOMP=$(gh api "repos/$REPO/issues/$ISSUE_NUMBER/comments" --paginate \
+  --jq '[.[]
         | select(
-            (.body | contains("ai-agile/artefact/v1 by 00_ondemand/sizer"))
+            (.body | test("^<!-- ai-agile/artefact/v1 by 00_ondemand/sizer -->"))
             and
             (.body | contains("Sizing: decomposed into"))
           )
@@ -252,7 +256,7 @@ sizing note:
 ```json
 {
   "outcome": "complete",
-  "summary": "Step 0 found no prior decomposition (gh issue view returned 0) -> proceeding through normal sizing; issue fits one development cycle.",
+  "summary": "Step 0 found no prior decomposition (REST API returned 0) -> proceeding through normal sizing; issue fits one development cycle.",
   "output": "## Sizing: fits one development cycle\n\nThis issue is appropriately sized for a single development cycle."
 }
 ```
@@ -428,10 +432,41 @@ else
 fi
 ```
 
-If this fails, do not continue to Step 4d: write `outcome: "blocked"` with a
-summary naming the API error, the same way Step 0b blocks on an unconfirmable
-branch/PR state. A decomposition whose sub-issues cannot land anywhere safe
-is not a completed decomposition.
+If this fails, do not continue to Step 4d. By this point the sub-issues from
+Steps 4b and 4c are already created and linked. Build a decomposition output
+and write a blocked result that includes the `output` field (so a re-run will
+find PRIOR_DECOMP = 1 via Step 0 and proceed to Step 5) and `label_requests`
+(so the orchestrator still applies `epic` and `blocked` even on this blocked
+run):
+
+```bash
+# Build a minimal decomposition table for the output field
+TOTAL=${#SUB_ISSUE_NUMBERS[@]}
+TABLE_ROWS=""
+for I in "${!SUB_ISSUE_NUMBERS[@]}"; do
+  PART=$((I + 1))
+  TABLE_ROWS+="| ${PART}/${TOTAL} | #${SUB_ISSUE_NUMBERS[$I]} | ${SUB_ISSUE_TITLES[$I]} | — |
+"
+done
+```
+
+Then use the `Write` tool to create `$AI_AGILE_SCRATCH/result.json` with
+`output` set to the decomposition text (starting with
+`## Sizing: decomposed into ${TOTAL} sub-issues`) and `label_requests` for
+`epic` and `blocked`:
+
+```json
+{
+  "outcome": "blocked",
+  "summary": "Step 0 found no prior decomposition (REST API returned 0) -> decomposed issue into {TOTAL} sub-issues; integration branch creation failed before labels and tracking table could be applied.",
+  "message": "Integration branch creation failed: {API_ERROR}. Re-run to retry and complete the decomposition.",
+  "output": "## Sizing: decomposed into {TOTAL} sub-issues\n\nSub-issues were created but integration branch creation failed. Re-run to retry branch creation and apply the tracking table.\n\n| Part | Issue | Scope | Depends on |\n|------|-------|-------|------------|\n{TABLE_ROWS}",
+  "label_requests": [{"issue": null, "add": ["epic", "blocked"], "remove": []}]
+}
+```
+
+A decomposition whose sub-issues cannot land anywhere safe is not a completed
+decomposition, but the sub-issues have been created and must be tracked.
 
 ### 4d — Label the parent as epic and blocked
 
@@ -539,7 +574,7 @@ human confirms the breakdown:
 ```json
 {
   "outcome": "review",
-  "summary": "Step 0 found no prior decomposition (gh issue view returned 0) -> decomposed issue into {TOTAL} sub-issues; parent labeled epic and blocked.",
+  "summary": "Step 0 found no prior decomposition (REST API returned 0) -> decomposed issue into {TOTAL} sub-issues; parent labeled epic and blocked.",
   "message": "Decomposition plan posted — review sub-issues and apply sizer:approved to confirm.",
   "output": "{the decomposition plan body above}",
   "label_requests": [{"issue": null, "add": ["epic", "blocked"], "remove": []}]
@@ -554,19 +589,101 @@ The human applied `sizer:approved`, confirming the breakdown is
 acceptable. The sub-issues are now live and will each start their own
 pipeline when `issue-classifier` picks them up.
 
-The sub-issue relationships created in Step 4c and the tracking table
-in the parent body accurately describe the parent's state. No further
-changes are needed to the parent body.
+**Before declaring completion, verify that the epic labels and tracking table
+are present.** A prior run may have blocked at Step 4c2 (branch creation
+failure) before it could apply them. Do not report "no changes needed" when
+either is absent.
 
-Use the `Write` tool to create `$AI_AGILE_SCRATCH/result.json`:
+### Step 5a — Verify labels and tracking table
+
+```bash
+ISSUE_STATE=$(gh api "repos/$REPO/issues/$ISSUE_NUMBER" \
+  --jq '{labels: [.labels[].name], body: .body}')
+
+HAS_EPIC=$(echo "$ISSUE_STATE" | jq '.labels | map(select(. == "epic")) | length')
+HAS_BLOCKED=$(echo "$ISSUE_STATE" | jq '.labels | map(select(. == "blocked")) | length')
+CURRENT_BODY=$(echo "$ISSUE_STATE" | jq -r '.body')
+
+HAS_TRACKER=0
+echo "$CURRENT_BODY" | grep -q "ai-agile/epic-tracker/v1 START" && HAS_TRACKER=1
+```
+
+**If labels are missing**, include a `label_requests` entry in the result to
+add whichever of `epic` and `blocked` are absent.
+
+**If the tracking table is missing**, reconstruct it from the sub-issues API
+and write it to the parent issue body using `gh issue edit` (the same
+mechanism Step 4e uses):
+
+```bash
+SUB_ISSUES_JSON=$(gh api "repos/$REPO/issues/$ISSUE_NUMBER/sub_issues" \
+  --jq '[.[] | {number: .number, title: .title}]')
+
+TOTAL=$(echo "$SUB_ISSUES_JSON" | jq 'length')
+TRACKER_ROWS=""
+for I in $(seq 0 $((TOTAL - 1))); do
+  PART=$((I + 1))
+  SUB_NUM=$(echo "$SUB_ISSUES_JSON" | jq -r ".[$I].number")
+  SUB_TITLE=$(echo "$SUB_ISSUES_JSON" | jq -r ".[$I].title")
+  TRACKER_ROWS+="| ${PART}/${TOTAL} | #${SUB_NUM} | ${SUB_TITLE} | open |
+"
+done
+
+BLOCKED_BY_LIST=$(echo "$SUB_ISSUES_JSON" | jq -r 'map("#\(.number)") | join(" ")')
+
+BODY_FILE="${AI_AGILE_SCRATCH:-/tmp}/sizer-step5-body.md"
+cat > "$BODY_FILE" <<BODY
+<!-- ai-agile/epic-tracker/v1 START -->
+## Decomposition tracker
+
+This epic is **blocked by** the sub-issues below and will close automatically
+when all of them are closed.
+
+**Blocked by:** ${BLOCKED_BY_LIST}
+
+| Part | Issue | Scope | Status |
+|------|-------|-------|--------|
+${TRACKER_ROWS}
+_Each sub-issue runs its own full pipeline (classifier -> prd-writer -> coder -> review -> merge)._
+<!-- ai-agile/epic-tracker/v1 END -->
+
+---
+
+${CURRENT_BODY}
+BODY
+
+gh issue edit "$ISSUE_NUMBER" --repo "$REPO" --body-file "$BODY_FILE"
+```
+
+### Step 5b — Write result
+
+Collect any missing labels into an `ADD_LABELS` list (only the labels actually
+absent). Write the result once all remediation has been applied:
+
+If labels were present **and** the tracking table was present (nothing to do):
 
 ```json
 {
   "outcome": "complete",
-  "summary": "Step 0 found a prior decomposition via gh issue view (result: non-zero) -> proceeding to Step 5 (re-run-after-review); decomposition confirmed by the human; sub-issues will each run their own pipeline.",
+  "summary": "Step 0 found a prior decomposition via REST API (result: non-zero) -> proceeding to Step 5 (re-run-after-review); labels and tracking table verified present; decomposition confirmed by the human; sub-issues will each run their own pipeline.",
   "output": "## Sizing: decomposition confirmed\n\nSub-issue breakdown accepted. Each sub-issue will run its own full pipeline (classifier -> prd-writer -> coder -> review -> merge).\n\nThis parent epic (#${ISSUE_NUMBER}) remains open and blocked by its sub-issues. It will be closed automatically once all sub-issues are closed."
 }
 ```
+
+If labels or tracking table were missing (after applying remediation above):
+
+```json
+{
+  "outcome": "complete",
+  "summary": "Step 0 found a prior decomposition via REST API (result: non-zero) -> proceeding to Step 5 (re-run-after-review); applied missing items (labels: {LIST_OF_ADDED_LABELS}, tracking table: {yes/no}); decomposition confirmed by the human; sub-issues will each run their own pipeline.",
+  "output": "## Sizing: decomposition confirmed\n\nSub-issue breakdown accepted. Each sub-issue will run its own full pipeline (classifier -> prd-writer -> coder -> review -> merge).\n\nThis parent epic (#${ISSUE_NUMBER}) remains open and blocked by its sub-issues. It will be closed automatically once all sub-issues are closed.",
+  "label_requests": [{"issue": null, "add": ["epic", "blocked"], "remove": []}]
+}
+```
+
+Only include `label_requests` when labels are actually missing, and only add
+the labels that are absent. Do not include `label_requests` at all when labels
+are already present.
 
 ---
 
