@@ -7543,9 +7543,9 @@ def _apply_outcome_policy(
             agent_def.agent, final_status, verdict, computed_status, work_item.number,
         )
 
-    _prior_marker = f"ai-agile/artefact/v1 by {agent_def.agent}"
+    _prior_marker = f"<!-- ai-agile/artefact/v1 by {agent_def.agent}"
     try:
-        _prior_rerun = any(_prior_marker in b for b in gh.list_comment_bodies(work_item.number))
+        _prior_rerun = any(b.startswith(_prior_marker) for b in gh.list_comment_bodies(work_item.number))
     except Exception as exc:
         log.warning(
             "  could not check for a prior artefact on #%d: %s -- rendering as a first run",
