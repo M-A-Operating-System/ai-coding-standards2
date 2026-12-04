@@ -1648,3 +1648,225 @@ class TestDateRangeBackfill:
         assert "skipped" in captured.err.lower() or "invalid gherkin" in captured.err.lower()
         assert len(written_records) == 1
         assert written_records[0]["github_issue_number"] == 111
+
+
+class TestDryRun:
+    """Realises the dry-run scenarios from docs/features/dry-run-mode-and-module-docstring.md.
+
+    Scenario: dry-run on issue-overwrite mode reports replacements without committing
+      -> test_dry_run_overwrite_existing_reports_replace_no_write
+      -> test_dry_run_overwrite_no_existing_reports_write_no_write
+
+    Scenario: dry-run on backfill mode reports writes without committing
+      -> test_dry_run_backfill_reports_writes_no_commit
+
+    Scenario: module docstring describes idempotency semantics for both record types
+      -> test_module_docstring_idempotency_semantics
+    """
+
+    def test_dry_run_overwrite_existing_reports_replace_no_write(self, capsys, monkeypatch):
+        """Scenario: dry-run on issue-overwrite mode reports replacements without committing."""
+        monkeypatch.setenv("REPO", "owner/repo")
+
+        fetch_resp = _make_issue_response(
+            _VALID_BODY,
+            labels=["prd-writer:approved", "classification: enhancement"],
+        )
+        git_fetch_ok = MagicMock(returncode=0)
+        git_show_existing = _make_ledger_response(1)
+
+        replace_calls: list = []
+        append_calls: list = []
+
+        def side_effect(cmd, **kwargs):
+            if isinstance(cmd, list) and cmd[:2] == ["gh", "api"]:
+                return fetch_resp
+            if isinstance(cmd, list) and cmd[:2] == ["git", "fetch"]:
+                return git_fetch_ok
+            if isinstance(cmd, list) and cmd[:2] == ["git", "show"]:
+                return git_show_existing
+            if isinstance(cmd, list) and "replace-metrics-record.sh" in str(cmd):
+                replace_calls.append(cmd)
+                return MagicMock(returncode=0)
+            if isinstance(cmd, list) and "append-metrics-record.sh" in str(cmd):
+                append_calls.append(cmd)
+                return MagicMock(returncode=0)
+            return MagicMock(returncode=0)
+
+        with patch("calculate_pdd_measurements.subprocess.run", side_effect=side_effect):
+            with patch("os.path.isfile", return_value=True):
+                sys.argv = [
+                    "calculate_pdd_measurements.py", "--issue", "1",
+                    "--overwrite", "--dry-run",
+                ]
+                main()
+
+        captured = capsys.readouterr()
+        assert replace_calls == [], "ledger must not be written in dry-run mode"
+        assert append_calls == [], "ledger must not be written in dry-run mode"
+        assert "dry-run" in captured.out
+        assert "would replace" in captured.out
+        assert "AI_AGILE_STATUS: complete" in captured.err
+
+    def test_dry_run_overwrite_no_existing_reports_write_no_write(self, capsys, monkeypatch):
+        """dry-run --overwrite on unmeasured issue reports 'would write', touches nothing."""
+        monkeypatch.setenv("REPO", "owner/repo")
+
+        fetch_resp = _make_issue_response(
+            _VALID_BODY,
+            labels=["prd-writer:approved", "classification: enhancement"],
+        )
+        git_fetch_miss = MagicMock(returncode=1)
+
+        replace_calls: list = []
+        append_calls: list = []
+
+        def side_effect(cmd, **kwargs):
+            if isinstance(cmd, list) and cmd[:2] == ["gh", "api"]:
+                return fetch_resp
+            if isinstance(cmd, list) and cmd[:2] == ["git", "fetch"]:
+                return git_fetch_miss
+            if isinstance(cmd, list) and "replace-metrics-record.sh" in str(cmd):
+                replace_calls.append(cmd)
+                return MagicMock(returncode=0)
+            if isinstance(cmd, list) and "append-metrics-record.sh" in str(cmd):
+                append_calls.append(cmd)
+                return MagicMock(returncode=0)
+            return MagicMock(returncode=0)
+
+        with patch("calculate_pdd_measurements.subprocess.run", side_effect=side_effect):
+            with patch("os.path.isfile", return_value=True):
+                sys.argv = [
+                    "calculate_pdd_measurements.py", "--issue", "1",
+                    "--overwrite", "--dry-run",
+                ]
+                main()
+
+        captured = capsys.readouterr()
+        assert replace_calls == [], "ledger must not be written in dry-run mode"
+        assert append_calls == [], "ledger must not be written in dry-run mode"
+        assert "dry-run" in captured.out
+        assert "would write" in captured.out
+        assert "AI_AGILE_STATUS: complete" in captured.err
+
+    def test_dry_run_no_overwrite_reports_write_no_write(self, capsys, monkeypatch):
+        """dry-run without --overwrite reports 'would write', touches nothing."""
+        monkeypatch.setenv("REPO", "owner/repo")
+
+        fetch_resp = _make_issue_response(
+            _VALID_BODY,
+            labels=["prd-writer:approved", "classification: enhancement"],
+        )
+        append_calls: list = []
+
+        def side_effect(cmd, **kwargs):
+            if isinstance(cmd, list) and cmd[:2] == ["gh", "api"]:
+                return fetch_resp
+            if isinstance(cmd, list) and "append-metrics-record.sh" in str(cmd):
+                append_calls.append(cmd)
+                return MagicMock(returncode=0)
+            return MagicMock(returncode=0)
+
+        with patch("calculate_pdd_measurements.subprocess.run", side_effect=side_effect):
+            with patch("os.path.isfile", return_value=True):
+                sys.argv = [
+                    "calculate_pdd_measurements.py", "--issue", "1", "--dry-run",
+                ]
+                main()
+
+        captured = capsys.readouterr()
+        assert append_calls == [], "ledger must not be written in dry-run mode"
+        assert "dry-run" in captured.out
+        assert "would write" in captured.out
+        assert "AI_AGILE_STATUS: complete" in captured.err
+
+    def test_dry_run_backfill_reports_writes_no_commit(self, capsys, monkeypatch):
+        """Scenario: dry-run on backfill mode reports writes without committing."""
+        monkeypatch.setenv("REPO", "owner/repo")
+
+        issues_data = json.dumps([
+            _make_approved_issue(200, _VALID_BODY),
+            _make_approved_issue(201, _VALID_BODY),
+        ])
+        approved_resp = MagicMock(returncode=0, stdout=issues_data)
+        append_calls: list = []
+
+        def side_effect(cmd, **kwargs):
+            if isinstance(cmd, list) and cmd[:2] == ["gh", "api"]:
+                url = cmd[2] if len(cmd) > 2 else ""
+                if "per_page" in url:
+                    return approved_resp
+                if "comments" in url:
+                    return _make_comments_response(_IN_RANGE_CREATED_AT)
+                return MagicMock(returncode=0, stdout=json.dumps({}))
+            if isinstance(cmd, list) and cmd[:2] == ["git", "fetch"]:
+                return MagicMock(returncode=1)
+            if isinstance(cmd, list) and "append-metrics-record.sh" in str(cmd):
+                append_calls.append(cmd)
+                return MagicMock(returncode=0)
+            return MagicMock(returncode=0)
+
+        with patch("calculate_pdd_measurements.subprocess.run", side_effect=side_effect):
+            with patch("os.path.isfile", return_value=True):
+                sys.argv = [
+                    "calculate_pdd_measurements.py", "--backfill",
+                    "--from", _RANGE_FROM, "--to", _RANGE_TO,
+                    "--dry-run",
+                ]
+                main()
+
+        captured = capsys.readouterr()
+        assert append_calls == [], "ledger must not be written in dry-run mode"
+        assert "dry-run" in captured.out
+        assert "would write" in captured.out
+        assert "AI_AGILE_STATUS: complete" in captured.err
+
+    def test_dry_run_backfill_one_issue_replace(self, monkeypatch):
+        """_backfill_one_issue in dry-run mode reports replace without calling the script."""
+        monkeypatch.setenv("REPO", "owner/repo")
+        issue = _make_approved_issue(300, _VALID_BODY)
+        known: set = set()
+        replace_calls: list = []
+
+        existing_cycle_id = str(uuid.uuid5(CYCLE_ID_NAMESPACE, "pdd-measurements/issue-300"))
+        existing_ts = "2026-11-01T08:00:00Z"
+
+        def side_effect(cmd, **kwargs):
+            if isinstance(cmd, list) and cmd[:2] == ["gh", "api"] and "comments" in str(cmd):
+                return _make_comments_response(_IN_RANGE_CREATED_AT)
+            if isinstance(cmd, list) and cmd[:2] == ["git", "fetch"]:
+                return MagicMock(returncode=0)
+            if isinstance(cmd, list) and cmd[:2] == ["git", "show"]:
+                ledger_row = json.dumps({
+                    "record_type": "pdd_measurements",
+                    "github_issue_number": 300,
+                    "cycle_id": existing_cycle_id,
+                    "timestamp_start": existing_ts,
+                    "timestamp_end": existing_ts,
+                })
+                return MagicMock(returncode=0, stdout=ledger_row + "\n")
+            if isinstance(cmd, list) and "replace-metrics-record.sh" in str(cmd):
+                replace_calls.append(cmd)
+                return MagicMock(returncode=0)
+            return MagicMock(returncode=0)
+
+        import datetime as _dt
+        from_date = _dt.date.fromisoformat(_RANGE_FROM)
+        to_date = _dt.date.fromisoformat(_RANGE_TO)
+
+        with patch("calculate_pdd_measurements.subprocess.run", side_effect=side_effect):
+            with patch("os.path.isfile", return_value=True):
+                result = _backfill_one_issue(
+                    issue, known, from_date, to_date, {}, dry_run=True,
+                )
+
+        assert result is True
+        assert replace_calls == [], "replace script must not be called in dry-run"
+
+    def test_module_docstring_idempotency_semantics(self):
+        """Scenario: module docstring states idempotency semantics for both record types."""
+        import calculate_pdd_measurements as _mod
+        doc = _mod.__doc__ or ""
+        assert "pdd_measurements" in doc
+        assert "replaceable" in doc
+        assert "append-only" in doc
