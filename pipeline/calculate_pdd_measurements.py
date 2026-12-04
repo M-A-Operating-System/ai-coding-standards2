@@ -948,7 +948,16 @@ def main() -> None:
             except RuntimeError as exc:
                 _fail(f"failed to replace metrics record: {exc}")
     elif args.dry_run:
-        print(f"dry-run: issue #{args.issue}: would write new row")
+        _env_dr: dict[str, str] = {}
+        for _key in ("PATH", "HOME", "GH_TOKEN", "GITHUB_TOKEN",
+                     "AI_AGILE_BOT_TOKEN", *_NETWORK_ENV_KEYS):
+            _val = os.environ.get(_key)
+            if _val is not None:
+                _env_dr[_key] = _val
+        if _ledger_has_cycle_id(record["cycle_id"], _env_dr):
+            print(f"dry-run: issue #{args.issue}: would skip (already measured)")
+        else:
+            print(f"dry-run: issue #{args.issue}: would write new row")
     else:
         try:
             _append_metrics_record(record)

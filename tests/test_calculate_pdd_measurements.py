@@ -1780,6 +1780,48 @@ class TestDryRun:
         assert "would write" in captured.out
         assert "AI_AGILE_STATUS: complete" in captured.err
 
+    def test_dry_run_no_overwrite_already_measured_reports_skip(self, capsys, monkeypatch):
+        """dry-run without --overwrite on an already-measured issue reports 'would skip'."""
+        monkeypatch.setenv("REPO", "owner/repo")
+
+        fetch_resp = _make_issue_response(
+            _VALID_BODY,
+            labels=["prd-writer:approved", "classification: enhancement"],
+        )
+        existing_cycle_id = str(
+            uuid.uuid5(CYCLE_ID_NAMESPACE, "pdd-measurements/issue-1")
+        )
+        append_calls: list = []
+
+        def side_effect(cmd, **kwargs):
+            if isinstance(cmd, list) and cmd[:2] == ["gh", "api"]:
+                return fetch_resp
+            if isinstance(cmd, list) and cmd[:2] == ["git", "fetch"]:
+                return MagicMock(returncode=0, stdout="", stderr="")
+            if isinstance(cmd, list) and cmd[:2] == ["git", "show"]:
+                return MagicMock(
+                    returncode=0,
+                    stdout=json.dumps({"cycle_id": existing_cycle_id}) + "\n",
+                )
+            if isinstance(cmd, list) and "append-metrics-record.sh" in str(cmd):
+                append_calls.append(cmd)
+                return MagicMock(returncode=0)
+            return MagicMock(returncode=0)
+
+        with patch("calculate_pdd_measurements.subprocess.run", side_effect=side_effect):
+            with patch("os.path.isfile", return_value=True):
+                sys.argv = [
+                    "calculate_pdd_measurements.py", "--issue", "1", "--dry-run",
+                ]
+                main()
+
+        captured = capsys.readouterr()
+        assert append_calls == [], "ledger must not be written in dry-run mode"
+        assert "dry-run" in captured.out
+        assert "would skip" in captured.out
+        assert "already measured" in captured.out
+        assert "AI_AGILE_STATUS: complete" in captured.err
+
     def test_dry_run_backfill_reports_writes_no_commit(self, capsys, monkeypatch):
         """Scenario: dry-run on backfill mode reports writes without committing."""
         monkeypatch.setenv("REPO", "owner/repo")
