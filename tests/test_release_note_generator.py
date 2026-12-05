@@ -37,6 +37,7 @@ from release_note_generator import (
     CATEGORY_ORDER,
     EXCLUDED_LABELS,
     PARENT_ISSUE_LABEL_PREFIX,
+    RELEASE_NOTES_MAX_CHARS,
     classify_issue,
     collate,
     collect_merged_prs,
@@ -191,6 +192,42 @@ class TestExtractReleaseNotesSection:
         result = extract_release_notes_section(body)
         assert result == 'Short summary.'
         assert 'Other content.' not in result
+
+    def test_text_under_cap_unchanged(self):
+        """Scenario: Text under 600 characters is returned unchanged (issue #740)."""
+        text = 'x' * (RELEASE_NOTES_MAX_CHARS - 1)
+        body = f'### Release Notes\n\n{text}\n'
+        result = extract_release_notes_section(body, 'https://github.com/o/r/issues/1')
+        assert result == text
+        assert len(result) == RELEASE_NOTES_MAX_CHARS - 1
+
+    def test_text_exactly_at_cap_unchanged(self):
+        """Scenario: Text of exactly 600 characters is returned unchanged (issue #740)."""
+        text = 'x' * RELEASE_NOTES_MAX_CHARS
+        body = f'### Release Notes\n\n{text}\n'
+        result = extract_release_notes_section(body, 'https://github.com/o/r/issues/1')
+        assert result == text
+        assert len(result) == RELEASE_NOTES_MAX_CHARS
+
+    def test_issue_body_over_cap_truncated_with_link(self):
+        """Scenario: Issue-body text over 600 characters is cut to 600 with a source link (issue #740)."""
+        text = 'a' * (RELEASE_NOTES_MAX_CHARS + 50)
+        issue_url = 'https://github.com/owner/repo/issues/42'
+        body = f'### Release Notes\n\n{text}\n'
+        result = extract_release_notes_section(body, issue_url)
+        expected_cut = 'a' * RELEASE_NOTES_MAX_CHARS
+        assert result == f'{expected_cut} [more]({issue_url})'
+        link_prefix = result[: RELEASE_NOTES_MAX_CHARS]
+        assert len(link_prefix.rstrip()) <= RELEASE_NOTES_MAX_CHARS
+
+    def test_text_over_cap_trailing_whitespace_stripped_before_link(self):
+        """Trailing whitespace in the truncated portion is stripped before appending the link (issue #740)."""
+        text = 'b' * (RELEASE_NOTES_MAX_CHARS - 2) + '  ' + 'b' * 10
+        issue_url = 'https://github.com/owner/repo/issues/99'
+        body = f'### Release Notes\n\n{text}\n'
+        result = extract_release_notes_section(body, issue_url)
+        cut_part = result.split(' [more]')[0]
+        assert not cut_part.endswith(' ')
 
 
 # ---------------------------------------------------------------------------
@@ -635,6 +672,21 @@ class TestCollateHotfix:
         assert entry['category'] == 'HOTFIX'
         assert entry['release_notes'] is None
         assert entry['pr_title'] == 'Critical bug fix'
+
+    def test_hotfix_pr_body_over_cap_truncated_with_pr_link(self):
+        """Scenario: HOTFIX PR-body text over 600 characters is cut to 600 with the PR link (issue #740)."""
+        long_text = 'h' * (RELEASE_NOTES_MAX_CHARS + 100)
+        pr_url = 'https://github.com/owner/repo/pull/70'
+        body = f'### Release Notes\n\n{long_text}\n\n### Details\n\nmore.'
+        pr = _make_pr(70, merged_at='2026-10-04T10:00:00Z', body=body, title='Hotfix PR')
+        pr['html_url'] = pr_url
+        client = self._make_client([pr])
+        entries, _, _ = collate(client, 'owner/repo', _START, _END)
+        assert len(entries) == 1
+        entry = entries[0]
+        assert entry['category'] == 'HOTFIX'
+        expected_cut = 'h' * RELEASE_NOTES_MAX_CHARS
+        assert entry['release_notes'] == f'{expected_cut} [more]({pr_url})'
 
 
 # ---------------------------------------------------------------------------
