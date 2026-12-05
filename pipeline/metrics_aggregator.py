@@ -810,6 +810,127 @@ def compute_weekly_aggregates(records: list, now: datetime) -> list:
     return compute_period_aggregates(records, now, period="week")
 
 
+def _buckets_in_range(
+    from_date: datetime,
+    to_date: datetime,
+    period: str,
+    now: Optional[datetime] = None,
+) -> list:
+    """Return (start, end) pairs for complete buckets overlapping [from_date, to_date].
+
+    A bucket overlaps the range when bucket_start <= to_date AND bucket_end >= from_date.
+    Incomplete buckets (bucket_end >= now) are excluded when now is provided.
+    Returns oldest first.
+    """
+    bucket_fn = _BUCKET_FUNCS[period]
+    step = _WALK_STEPS[period]
+    limit = _WALK_LIMITS[period]
+
+    results = []
+    for i in range(limit):
+        # bucket_fn(D) returns the previous complete bucket relative to D.
+        # Passing from_date + step*(i+1) makes it walk forward from the bucket
+        # that contains from_date.
+        bucket_start, bucket_end = bucket_fn(from_date + step * (i + 1))
+        if bucket_start > to_date:
+            break
+        if bucket_end < from_date:
+            continue
+        if now is not None and bucket_end >= now:
+            continue
+        results.append((bucket_start, bucket_end))
+
+    return results
+
+
+def _bucket_step_records(records: list, bucket_start: datetime, bucket_end: datetime) -> list:
+    """Filter records to only step records (non-aggregate, non-event, non-pdd) in the bucket."""
+    return [
+        r for r in records
+        if not _is_aggregate(r)
+        and not r.get("event")
+        and r.get("record_type") != "pdd_measurements"
+        and _in_bucket(r, bucket_start, bucket_end)
+    ]
+
+
+def _compute_one_bucket(
+    records: list,
+    bucket_start: datetime,
+    bucket_end: datetime,
+    period: str,
+    github_issues: Optional[list],
+) -> list:
+    """Compute per-agent and blended rows for a single bucket. Returns [] if no data."""
+    bucket_records = _bucket_step_records(records, bucket_start, bucket_end)
+
+    lifecycle_counts = None
+    if github_issues is not None:
+        lifecycle_counts = compute_lifecycle_counts(github_issues, bucket_start, bucket_end)
+
+    has_github_activity = (
+        lifecycle_counts is not None
+        and any(v > 0 for v in lifecycle_counts.values())
+    )
+
+    if not (bucket_records or has_github_activity):
+        return []
+
+    result = []
+    if bucket_records:
+        result.extend(compute_per_agent_records(bucket_records, bucket_start, bucket_end, period))
+    result.append(
+        compute_blended_record(bucket_records, bucket_start, bucket_end, period,
+                               lifecycle_counts=lifecycle_counts)
+    )
+    return result
+
+
+def compute_latest_bucket_records(
+    records: list,
+    now: datetime,
+    period: str = "week",
+    github_issues: Optional[list] = None,
+) -> list:
+    """Compute aggregate records for the latest complete bucket of the given period.
+
+    Unlike compute_period_aggregates, this always computes the latest bucket
+    regardless of whether it has already been aggregated, enabling the shell to
+    do an idempotent replace: compare new rows against stored rows and only
+    commit when they differ (issue #817).
+
+    Returns [] when the latest bucket has no step records and no GitHub activity.
+    """
+    bucket_fn = _BUCKET_FUNCS[period]
+    bucket_start, bucket_end = bucket_fn(now)
+    return _compute_one_bucket(records, bucket_start, bucket_end, period, github_issues)
+
+
+def compute_range_aggregates(
+    records: list,
+    from_date: datetime,
+    to_date: datetime,
+    period: str = "week",
+    github_issues: Optional[list] = None,
+    now: Optional[datetime] = None,
+) -> list:
+    """Compute aggregate records for all complete buckets in [from_date, to_date].
+
+    Does not stop at already-aggregated buckets: every bucket in the range is
+    recomputed so the caller can replace existing rows (issue #817).
+
+    Buckets with neither step records nor GitHub activity produce no rows; their
+    existing ledger rows must be removed by the caller (replace with empty).
+
+    Returns records oldest-first.
+    """
+    buckets = _buckets_in_range(from_date, to_date, period, now=now)
+    result = []
+    for bucket_start, bucket_end in buckets:
+        result.extend(_compute_one_bucket(records, bucket_start, bucket_end, period, github_issues))
+    return result
+
+
 # ---------------------------------------------------------------------------
 # CLI
 # ---------------------------------------------------------------------------
@@ -826,12 +947,48 @@ def main() -> None:
         "--now", default=None,
         help="Override current UTC time in ISO 8601 format (for testing/backfills)",
     )
+    parser.add_argument(
+        "--from", dest="from_date", default=None, metavar="DATE",
+        help="Start of date range YYYY-MM-DD (range run; requires --to)",
+    )
+    parser.add_argument(
+        "--to", dest="to_date", default=None, metavar="DATE",
+        help="End of date range YYYY-MM-DD (range run; requires --from)",
+    )
+    parser.add_argument(
+        "--list-buckets", action="store_true",
+        help="Print bucket boundaries as TSV (timestamp_start TAB timestamp_end) and exit without reading the ledger",
+    )
     args = parser.parse_args()
 
     if args.now:
         now = datetime.fromisoformat(args.now.rstrip("Z") + "+00:00")
     else:
         now = datetime.now(timezone.utc)
+
+    from_date = None
+    to_date = None
+    if args.from_date:
+        from_date = datetime.strptime(args.from_date, "%Y-%m-%d").replace(tzinfo=timezone.utc)
+    if args.to_date:
+        to_date = datetime.strptime(args.to_date, "%Y-%m-%d").replace(
+            hour=23, minute=59, second=59, microsecond=999999, tzinfo=timezone.utc,
+        )
+
+    if args.list_buckets:
+        if from_date is not None and to_date is not None:
+            buckets = _buckets_in_range(from_date, to_date, args.period, now=now)
+        else:
+            bucket_fn = _BUCKET_FUNCS[args.period]
+            start, end = bucket_fn(now)
+            buckets = [(start, end)]
+        for start, end in buckets:
+            print(
+                start.strftime("%Y-%m-%dT%H:%M:%SZ")
+                + "\t"
+                + end.strftime("%Y-%m-%dT%H:%M:%SZ")
+            )
+        return
 
     records = read_records()
 
@@ -848,9 +1005,15 @@ def main() -> None:
             )
             github_failed = True
 
-    aggregates = compute_period_aggregates(
-        records, now, period=args.period, github_issues=github_issues
-    )
+    if from_date is not None and to_date is not None:
+        aggregates = compute_range_aggregates(
+            records, from_date, to_date, period=args.period,
+            github_issues=github_issues, now=now,
+        )
+    else:
+        aggregates = compute_latest_bucket_records(
+            records, now, period=args.period, github_issues=github_issues,
+        )
 
     for rec in aggregates:
         print(json.dumps(rec, separators=(",", ":")))
