@@ -834,6 +834,9 @@ def _buckets_in_range(
         bucket_start, bucket_end = bucket_fn(from_date + step * (i + 1))
         if bucket_start > to_date:
             break
+        # Defensive: with a midnight from_date and bucket ends at 23:59:59 the walk
+        # always starts at or after from_date's bucket, so this does not fire for
+        # the CLI today; it guards callers that pass a from_date later in the day.
         if bucket_end < from_date:
             continue
         if now is not None and bucket_end >= now:

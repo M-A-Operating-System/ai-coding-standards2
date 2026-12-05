@@ -279,24 +279,42 @@ fi
 # ---------------------------------------------------------------------------
 if (( DRY_RUN )); then
     echo "aggregate-metrics: DRY RUN -- would process ${bucket_count} bucket(s) for period '${PERIOD}':" >&2
+    # Name exactly what would change: the stored rows that would be replaced and
+    # the recomputed rows that would be added, per bucket (STD-ARCH-036).
+    existing_file="${tmpdir}/existing_rows.jsonl"
+    printf '%s\n' "$existing_normalized" > "$existing_file"
     for bstart in "${bucket_starts[@]}"; do
-        bucket_new_count=$(python3 -I -c "
+        python3 -I -c "
 import json, sys
-period, bstart = sys.argv[1], sys.argv[2]
-count = 0
-for line in sys.stdin:
-    line = line.strip()
-    if not line:
-        continue
-    try:
-        r = json.loads(line)
-        if r.get('period') == period and r.get('timestamp_start') == bstart:
-            count += 1
-    except Exception:
-        pass
-print(count)
-" "$PERIOD" "$bstart" < "$records_file" 2>/dev/null || echo 0)
-        echo "  bucket ${bstart}: ${bucket_new_count} new row(s)" >&2
+period, bstart, existing_path, new_path = sys.argv[1:5]
+
+def rows(path):
+    out = []
+    with open(path) as fh:
+        for line in fh:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                r = json.loads(line)
+            except Exception:
+                continue
+            if r.get('period') == period and r.get('timestamp_start') == bstart:
+                out.append(r)
+    return out
+
+def label(r):
+    return 'agent_id=%s period=%s timestamp_start=%s timestamp_end=%s' % (
+        r.get('agent_id'), r.get('period'), r.get('timestamp_start'), r.get('timestamp_end'))
+
+old_rows = rows(existing_path)
+new_rows = rows(new_path)
+print('  bucket %s: replace %d existing row(s), add %d new row(s)' % (bstart, len(old_rows), len(new_rows)), file=sys.stderr)
+for r in old_rows:
+    print('    remove: ' + label(r), file=sys.stderr)
+for r in new_rows:
+    print('    add:    ' + label(r), file=sys.stderr)
+" "$PERIOD" "$bstart" "$existing_file" "$records_file" || echo "  bucket ${bstart}: (could not summarise rows)" >&2
     done
     if (( rows_changed == 0 )); then
         echo "aggregate-metrics: DRY RUN -- rows are identical to stored rows; no commit would occur" >&2

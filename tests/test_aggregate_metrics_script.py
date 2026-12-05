@@ -543,6 +543,31 @@ class TestDryRun:
         # No new commits.
         assert _commit_count(agg_env["remote"]) == 1
 
+    def test_dry_run_names_the_rows_it_would_remove_and_add(self, agg_env):
+        """STD-ARCH-036: the dry run names exactly which rows would change."""
+        # The ledger already holds a BUCKET1 row that the run would replace.
+        _seed_ledger(agg_env["remote"], agg_env["clone"],
+                     _make_records((BUCKET1_START, BUCKET1_END)))
+        commits_before = _commit_count(agg_env["remote"])
+        records = _make_records(
+            (BUCKET1_START, BUCKET1_END),
+            (BUCKET2_START, BUCKET2_END),
+        )
+        res = _run_agg(agg_env, records, extra_args=["--from", RANGE_FROM, "--to", RANGE_TO, "--dry-run"])
+
+        assert res.returncode == 0, res.stderr
+        err = res.stderr
+        # BUCKET1: one stored row replaced by one new row.
+        assert f"bucket {BUCKET1_START}: replace 1 existing row(s), add 1 new row(s)" in err
+        assert f"remove: agent_id=metrics-aggregator period=week timestamp_start={BUCKET1_START}" in err
+        assert f"add:    agent_id=metrics-aggregator period=week timestamp_start={BUCKET1_START}" in err
+        # BUCKET2: nothing stored yet, one row added.
+        assert f"bucket {BUCKET2_START}: replace 0 existing row(s), add 1 new row(s)" in err
+        assert f"add:    agent_id=metrics-aggregator period=week timestamp_start={BUCKET2_START}" in err
+        assert f"remove: agent_id=metrics-aggregator period=week timestamp_start={BUCKET2_START}" not in err
+        # Nothing was committed.
+        assert _commit_count(agg_env["remote"]) == commits_before
+
     def test_dry_run_scheduled_no_commit(self, agg_env):
         """--dry-run for scheduled run: no commit."""
         records = _make_records((BUCKET1_START, BUCKET1_END))
@@ -603,6 +628,24 @@ class TestDateValidation:
     def test_unparseable_to_date_exits_nonzero(self, agg_env):
         """Unparseable --to date: non-zero exit."""
         res = self._run_validation(agg_env, "2026-09-14", "nope")
+        assert res.returncode != 0
+        assert "AI_AGILE_STATUS:" not in res.stdout
+
+    def test_missing_from_exits_nonzero(self, agg_env):
+        """--to without --from: non-zero exit and no status line."""
+        script_env = {
+            "PATH": os.environ["PATH"],
+            "HOME": os.environ.get("HOME", str(agg_env["clone"])),
+            "GIT_COMMITTER_NAME": "t",
+            "GIT_COMMITTER_EMAIL": "t@t",
+            "GIT_AUTHOR_NAME": "t",
+            "GIT_AUTHOR_EMAIL": "t@t",
+        }
+        res = subprocess.run(
+            ["bash", str(agg_env["scripts_dir"] / "aggregate-metrics.sh"),
+             "--to", "2026-09-20"],
+            env=script_env, cwd=str(agg_env["clone"]), capture_output=True, text=True,
+        )
         assert res.returncode != 0
         assert "AI_AGILE_STATUS:" not in res.stdout
 
