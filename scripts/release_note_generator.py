@@ -45,6 +45,8 @@ _RELEASE_NOTES_RE = re.compile(
     re.DOTALL | re.IGNORECASE,
 )
 
+RELEASE_NOTES_MAX_CHARS = 600
+
 EXCLUDED_LABELS = frozenset({'dependencies', 'ignore-for-release'})
 
 # Mirror of pipeline_orchestrator.PARENT_ISSUE_LABEL_PREFIX; keep in sync.
@@ -99,15 +101,26 @@ def parse_closing_refs(body, default_repo):
     return refs
 
 
-def extract_release_notes_section(body):
-    """Return text under a '### Release Notes' heading, or None if absent/empty."""
+def extract_release_notes_section(body, source_url=None):
+    """Return text under a '### Release Notes' heading, or None if absent/empty.
+
+    When the extracted text exceeds RELEASE_NOTES_MAX_CHARS, it is cut to that
+    length, trailing whitespace is stripped, and a [more](<source_url>) link is
+    appended.
+    """
     if not body:
         return None
     m = _RELEASE_NOTES_RE.search(body)
     if not m:
         return None
     text = m.group(1).strip()
-    return text if text else None
+    if not text:
+        return None
+    if len(text) > RELEASE_NOTES_MAX_CHARS:
+        text = text[:RELEASE_NOTES_MAX_CHARS].rstrip()
+        if source_url:
+            text = f'{text} [more]({source_url})'
+    return text
 
 
 def classify_issue(issue_labels, pr_labels):
@@ -272,7 +285,9 @@ def collate(client, repo, start, end):
         pr_labels = [lbl['name'] for lbl in closing_prs[0].get('labels', [])]
         category = classify_issue(issue_labels, pr_labels)
 
-        release_notes = extract_release_notes_section(issue.get('body') or '')
+        release_notes = extract_release_notes_section(
+            issue.get('body') or '', issue['html_url']
+        )
         pr_title = closing_prs[0].get('title', '')
 
         if release_notes is None:
@@ -312,7 +327,9 @@ def collate(client, repo, start, end):
             'issue_title': None,
             'issue_url': None,
             'category': 'HOTFIX',
-            'release_notes': extract_release_notes_section(pr.get('body') or ''),
+            'release_notes': extract_release_notes_section(
+                pr.get('body') or '', pr.get('html_url', '')
+            ),
             'pr_title': pr.get('title', ''),
             'pr_url': pr.get('html_url', ''),
             'pr_numbers': [pr['number']],
