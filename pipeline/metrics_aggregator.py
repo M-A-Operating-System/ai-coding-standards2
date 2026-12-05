@@ -51,6 +51,7 @@ Usage:
 
 import argparse
 import json
+import os
 import subprocess
 import sys
 import uuid
@@ -63,13 +64,10 @@ METRICS_RECORDS_FILE = "records.jsonl"
 # Reserved agent_id written into all blended aggregate rows.
 METRICS_AGGREGATOR_ID = "metrics-aggregator"
 
-# Agents counted as value-add (issue-level contribution to ratio_value_add-issue).
-# "sizer" is included because it contributes when triggered; if it did not run
-# for an issue, it contributes 0 (no records to sum).
-_VALUE_ADD_AGENTS = frozenset({
-    "issue-classifier", "sizer", "prd-writer", "prd-docs-updater",
-})
-_CODER_AGENT = "03_execute/coder"
+# Path to pipeline.json relative to this module (issue #762: supersedes issue
+# #130's value_classification approach; value_add is now declared per-agent in
+# pipeline.json instead of hardcoded here).
+_PIPELINE_JSON_PATH = os.path.join(os.path.dirname(__file__), "pipeline.json")
 
 # Issue classifications that count toward each side of ratio_classification_mix.
 _FEATURE_RESEARCH_CLASSIFICATIONS = frozenset({"enhancement", "spike"})
@@ -314,18 +312,49 @@ def compute_per_agent_records(
 # Blended metric helpers
 # ---------------------------------------------------------------------------
 
-def compute_value_add_ratio(bucket_records: list) -> Optional[float]:
+def _load_value_add_map(pipeline_path: str = _PIPELINE_JSON_PATH) -> dict:
+    """Return {agent_id: value_add_enum} from pipeline.json.
+
+    Loads the per-agent value_add classifications declared in pipeline.json
+    (issue #762). An agent absent from pipeline.json is not in the returned
+    dict; callers treat a missing key as NEVER.
+    """
+    try:
+        with open(pipeline_path) as f:
+            pipeline = json.load(f)
+    except (OSError, json.JSONDecodeError):
+        return {}
+    result = {}
+    for flow in (pipeline.get("flows") or {}).values():
+        for step in (flow.get("steps") or []):
+            agent_id = step.get("agent")
+            value_add = step.get("value_add")
+            if agent_id and value_add:
+                result[agent_id] = value_add
+    return result
+
+
+def compute_value_add_ratio(
+    bucket_records: list,
+    value_add_map: Optional[dict] = None,
+) -> Optional[float]:
     """ratio_value_add-issue: average (value_add / total) cost ratio across issues.
 
-    value_add definition (PRD, issue #533):
-      - Non-spike: issue-classifier + sizer (if present) + prd-writer +
-        prd-docs-updater + FIRST 03_execute/coder invocation (by timestamp_start).
-      - Spike: issue-classifier + prd-writer + prd-docs-updater only -- no
-        coder step exists for spike issues.
+    value_add_cost per issue is computed from per-agent value_add declared in
+    pipeline.json (issue #762): ALL agents contribute every invocation's cost;
+    FIRST agents contribute only the earliest-timestamped invocation per issue;
+    NEVER agents (and any agent_id absent from pipeline.json) contribute 0.
+    Spike and non-spike issues use the same computation -- no classification
+    branches.
+
+    value_add_map overrides the pipeline.json load (used in tests).
 
     Unit: total_cost_usd (USD).  A separate token-count view would be stored as
     a distinct, explicitly named field, never as a replacement for this ratio.
     """
+    if value_add_map is None:
+        value_add_map = _load_value_add_map()
+
     by_issue: dict = {}
     for rec in bucket_records:
         num = rec.get("github_issue_number")
@@ -339,30 +368,24 @@ def compute_value_add_ratio(bucket_records: list) -> Optional[float]:
         if total_cost == 0:
             continue
 
-        classification = None
+        value_add_cost = 0.0
+        # Group records by agent_id to apply FIRST/ALL logic per agent.
+        by_agent: dict = {}
         for r in recs:
-            c = r.get("classification")
-            if c:
-                classification = c
-                break
+            aid = r.get("agent_id")
+            if aid:
+                by_agent.setdefault(aid, []).append(r)
 
-        value_add_base = sum(
-            _float(r.get("total_cost_usd"))
-            for r in recs
-            if r.get("agent_id") in _VALUE_ADD_AGENTS
-        )
+        for aid, agent_recs in by_agent.items():
+            classification = value_add_map.get(aid)
+            if classification == "ALL":
+                value_add_cost += sum(_float(r.get("total_cost_usd")) for r in agent_recs)
+            elif classification == "FIRST":
+                earliest = min(agent_recs, key=lambda r: r.get("timestamp_start") or "")
+                value_add_cost += _float(earliest.get("total_cost_usd"))
+            # NEVER or absent: contributes 0
 
-        if classification == "spike":
-            value_add = value_add_base
-        else:
-            coder_recs = [r for r in recs if r.get("agent_id") == _CODER_AGENT]
-            first_coder_cost = 0.0
-            if coder_recs:
-                first_coder = min(coder_recs, key=lambda r: r.get("timestamp_start") or "")
-                first_coder_cost = _float(first_coder.get("total_cost_usd"))
-            value_add = value_add_base + first_coder_cost
-
-        ratios.append(value_add / total_cost)
+        ratios.append(value_add_cost / total_cost)
 
     if not ratios:
         return None

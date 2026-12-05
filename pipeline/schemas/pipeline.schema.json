@@ -570,6 +570,12 @@
           "description": "Ordered repo-relative script paths the orchestrator runs after this step's result is recorded. A non-zero exit transitions the step from complete to failed."
         },
 
+        "value_add": {
+          "type": "string",
+          "enum": ["NEVER", "FIRST", "ALL"],
+          "description": "Whether invocations of this step count toward the value_add_cost numerator in ratio_value_add-issue. NEVER: this step never contributes (default for overhead, review, and infrastructure steps). FIRST: only the earliest-timestamped invocation per issue counts (e.g. coder, prd-docs-updater -- the first run is value-add; re-invocations are remediation overhead). ALL: every invocation per issue counts (e.g. prd-writer, sizer -- repeated runs all add value). Absent means the step was declared before this field existed; validate.py requires it on all steps."
+        },
+
         "description": {
           "type": "string",
           "minLength": 1,

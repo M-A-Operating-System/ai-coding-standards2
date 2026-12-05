@@ -27,9 +27,9 @@ METRIC PRIORITY ORDER (v1)
 3. Duration by agent_id (bar chart).
 4. Throughput: issues per week (count_issues from blended rows).
 5. Cost per completed issue (ave_cost_usd-issue).
-6. Value-add ratio (ratio_value_add-issue) -- spike carve-out applied by
-   metrics-aggregator; values here reflect that definition directly and
-   are not recomputed.
+6. Value-add ratio (ratio_value_add-issue) -- per-agent value_add from
+   pipeline.json applied by metrics-aggregator; values here reflect that
+   definition directly and are not recomputed.
 7. Classification mix (ratio_classification_mix) -- spike carve-out applied
    by metrics-aggregator; values here reflect that definition directly and
    are not recomputed.

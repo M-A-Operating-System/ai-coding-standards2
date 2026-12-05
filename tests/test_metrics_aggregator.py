@@ -1,20 +1,23 @@
-"""Tests for the weekly metrics aggregator (issue #533).
+"""Tests for the weekly metrics aggregator (issue #533; value_add field issue #762).
 
 Covers the acceptance criteria from the issue:
 - Weekly aggregate records appended with correct agent_id, period, and
   timestamp_start/timestamp_end bucket boundaries.
-- Value-add ratio computed correctly for regular issues.
-- Spike carve-out applied (no coder cost counted for spike-classified issues).
+- Value-add ratio computed from per-agent value_add declared in pipeline.json
+  (issue #762): NEVER contributes 0, FIRST counts only the earliest run per
+  agent per issue, ALL counts every run.  Full phase-prefixed agent_id strings
+  are used throughout; spike and non-spike issues use the same computation.
 - Classification-mix ratio computed across issue classifications.
 - Per-agent breakdown rows present alongside blended weekly total.
 - Cost and token fields use unambiguous field names.
 - Missing or null field values do not abort aggregation.
 - Idempotency: second run returns [] when bucket already aggregated.
+- pipeline/validate.py rejects a step with absent or invalid value_add.
 
 Traceability to feature scenarios (docs/features/weekly-aggregation-...md):
   Scenario 1 (weekly aggregate appended)   -> TestWeeklyAggregation
   Scenario 2 (value-add ratio, regular)    -> TestValueAddRatio.test_regular_issue
-  Scenario 3 (spike carve-out)             -> TestValueAddRatio.test_spike_carve_out
+  Scenario 3 (spike identical to regular)  -> TestValueAddRatio.test_spike_same_as_regular
   Scenario 4 (classification mix)          -> TestClassificationMix
   Scenario 5 (per-agent breakdown)         -> TestPerAgentBreakdown
   Scenario 6 (unambiguous field names)     -> TestFieldNames
@@ -36,6 +39,7 @@ from metrics_aggregator import (
     METRICS_AGGREGATOR_ID,
     _BUCKET_FUNCS,
     _WALK_LIMITS,
+    _load_value_add_map,
     _parse_ts,
     already_aggregated,
     compute_blended_record,
@@ -49,6 +53,7 @@ from metrics_aggregator import (
     read_records,
     week_bucket,
 )
+import validate as pipeline_validate
 
 
 def _utc(text: str) -> datetime:
@@ -146,7 +151,7 @@ class TestAlreadyAggregated:
         assert already_aggregated([existing], _utc(_BUCKET_START), "week") is True
 
     def test_ignores_raw_records(self):
-        raw = _raw_record("issue-classifier", _IN_BUCKET_TS)
+        raw = _raw_record("01_product_docs/issue-classifier", _IN_BUCKET_TS)
         assert already_aggregated([raw], _utc(_BUCKET_START), "week") is False
 
     def test_different_period_not_matched(self):
@@ -162,12 +167,12 @@ class TestWeeklyAggregation:
     """Scenario 1: weekly aggregate records appended with correct shape."""
 
     def test_returns_empty_when_no_bucket_records(self):
-        records = [_raw_record("issue-classifier", _OUT_TS)]
+        records = [_raw_record("01_product_docs/issue-classifier", _OUT_TS)]
         result = compute_weekly_aggregates(records, _NOW)
         assert result == []
 
     def test_returns_empty_when_already_aggregated(self):
-        records = [_raw_record("issue-classifier", _IN_BUCKET_TS)]
+        records = [_raw_record("01_product_docs/issue-classifier", _IN_BUCKET_TS)]
         # First run
         result1 = compute_weekly_aggregates(records, _NOW)
         assert result1
@@ -177,7 +182,7 @@ class TestWeeklyAggregation:
         assert result2 == []
 
     def test_blended_row_fields(self):
-        records = [_raw_record("issue-classifier", _IN_BUCKET_TS)]
+        records = [_raw_record("01_product_docs/issue-classifier", _IN_BUCKET_TS)]
         result = compute_weekly_aggregates(records, _NOW)
         blended = next(r for r in result if r["agent_id"] == METRICS_AGGREGATOR_ID)
         assert blended["period"] == "week"
@@ -185,22 +190,22 @@ class TestWeeklyAggregation:
         assert blended["timestamp_end"] == _BUCKET_END
 
     def test_per_agent_row_fields(self):
-        records = [_raw_record("issue-classifier", _IN_BUCKET_TS)]
+        records = [_raw_record("01_product_docs/issue-classifier", _IN_BUCKET_TS)]
         result = compute_weekly_aggregates(records, _NOW)
         agent_rows = [r for r in result if r["agent_id"] != METRICS_AGGREGATOR_ID]
         assert len(agent_rows) == 1
         row = agent_rows[0]
-        assert row["agent_id"] == "issue-classifier"
+        assert row["agent_id"] == "01_product_docs/issue-classifier"
         assert row["period"] == "week"
         assert row["timestamp_start"] == _BUCKET_START
         assert row["timestamp_end"] == _BUCKET_END
 
     def test_excludes_records_outside_bucket(self):
-        in_rec  = _raw_record("issue-classifier", _IN_BUCKET_TS)
-        out_rec = _raw_record("prd-writer", _OUT_TS)
+        in_rec  = _raw_record("01_product_docs/issue-classifier", _IN_BUCKET_TS)
+        out_rec = _raw_record("01_product_docs/prd-writer", _OUT_TS)
         result = compute_weekly_aggregates([in_rec, out_rec], _NOW)
         agent_ids = {r["agent_id"] for r in result if r["agent_id"] != METRICS_AGGREGATOR_ID}
-        assert "prd-writer" not in agent_ids
+        assert "01_product_docs/prd-writer" not in agent_ids
 
     def test_excludes_schedule_bookkeeping_records(self):
         claim = {
@@ -222,59 +227,83 @@ class TestWeeklyAggregation:
         assert result == []
 
 
+# Minimal value_add_map used by TestValueAddRatio tests (full phase-prefixed IDs,
+# matching the pipeline.json declarations from issue #762).
+_TEST_VALUE_ADD_MAP = {
+    "01_product_docs/issue-classifier": "FIRST",
+    "00_ondemand/sizer": "ALL",
+    "01_product_docs/prd-writer": "ALL",
+    "01_product_docs/prd-docs-updater": "FIRST",
+    "03_execute/coder": "FIRST",
+    "03_execute/pr-reviewer": "FIRST",
+    "04_evaluate/coder": "NEVER",
+}
+
+
 class TestValueAddRatio:
-    """Scenarios 2 and 3: value-add ratio and spike carve-out."""
+    """Scenarios 2 and 3: value-add ratio using per-agent value_add from pipeline.json
+    (issue #762).  All fixtures use full phase-prefixed agent_id strings (R11)."""
 
     def test_regular_issue(self):
-        # issue-classifier=1, prd-writer=1, prd-docs-updater=1, coder=2 => value_add=5
-        # total = 9 (first coder=2, second coder=3 excluded from value_add, pr-reviewer=1)
+        # 01_product_docs/issue-classifier=1 (FIRST), 01_product_docs/prd-writer=1
+        # (ALL), 01_product_docs/prd-docs-updater=1 (FIRST), 03_execute/coder first
+        # run=2 (FIRST -- only earliest counts), second coder run=3 (not counted),
+        # 03_execute/pr-reviewer=1 (FIRST -- counted once)
+        # value_add = 1+1+1+2+1 = 6; total = 1+1+1+2+3+1 = 9
         records = [
-            _raw_record("issue-classifier",  _IN_BUCKET_TS, total_cost_usd=1.0),
-            _raw_record("prd-writer",         _IN_BUCKET_TS, total_cost_usd=1.0),
-            _raw_record("prd-docs-updater",   _IN_BUCKET_TS, total_cost_usd=1.0),
-            _raw_record("03_execute/coder",   _IN_BUCKET_TS, total_cost_usd=2.0,
+            _raw_record("01_product_docs/issue-classifier", _IN_BUCKET_TS,
+                        total_cost_usd=1.0),
+            _raw_record("01_product_docs/prd-writer", _IN_BUCKET_TS,
+                        total_cost_usd=1.0),
+            _raw_record("01_product_docs/prd-docs-updater", _IN_BUCKET_TS,
+                        total_cost_usd=1.0),
+            _raw_record("03_execute/coder", _IN_BUCKET_TS, total_cost_usd=2.0,
                         timestamp_start="2026-10-01T10:00:00Z",
                         timestamp_end="2026-10-01T10:00:00Z"),
-            _raw_record("03_execute/coder",   "2026-10-01T11:00:00Z",
-                        total_cost_usd=3.0,  # second coder run -- NOT value-add
+            _raw_record("03_execute/coder", "2026-10-01T11:00:00Z",
+                        total_cost_usd=3.0,
                         timestamp_start="2026-10-01T11:00:00Z",
                         timestamp_end="2026-10-01T11:00:00Z"),
             _raw_record("03_execute/pr-reviewer", _IN_BUCKET_TS, total_cost_usd=1.0),
         ]
-        ratio = compute_value_add_ratio(records)
-        # value_add = 1+1+1+2 = 5; total = 1+1+1+2+3+1 = 9
+        ratio = compute_value_add_ratio(records, _TEST_VALUE_ADD_MAP)
+        # value_add = 1+1+1+2+1 = 6; total = 9
         assert ratio is not None
-        assert abs(ratio - 5.0 / 9.0) < 1e-9
+        assert abs(ratio - 6.0 / 9.0) < 1e-9
 
-    def test_spike_carve_out(self):
-        # For spike: no coder step counted
-        records = [
-            _raw_record("issue-classifier", _IN_BUCKET_TS, total_cost_usd=1.0,
-                        classification="spike"),
-            _raw_record("prd-writer",        _IN_BUCKET_TS, total_cost_usd=1.0,
-                        classification="spike"),
-            _raw_record("prd-docs-updater",  _IN_BUCKET_TS, total_cost_usd=1.0,
-                        classification="spike"),
-            _raw_record("03_execute/pr-reviewer", _IN_BUCKET_TS, total_cost_usd=1.0,
-                        classification="spike"),
+    def test_spike_same_as_regular(self):
+        # Spike and non-spike use the same computation (R12e): no classification branch.
+        records_non_spike = [
+            _raw_record("01_product_docs/issue-classifier", _IN_BUCKET_TS,
+                        total_cost_usd=1.0, classification="bug"),
+            _raw_record("01_product_docs/prd-writer", _IN_BUCKET_TS,
+                        total_cost_usd=1.0, classification="bug"),
         ]
-        ratio = compute_value_add_ratio(records)
-        # value_add = 3 (no coder); total = 4
-        assert ratio is not None
-        assert abs(ratio - 0.75) < 1e-9
+        records_spike = [
+            _raw_record("01_product_docs/issue-classifier", _IN_BUCKET_TS,
+                        total_cost_usd=1.0, classification="spike"),
+            _raw_record("01_product_docs/prd-writer", _IN_BUCKET_TS,
+                        total_cost_usd=1.0, classification="spike"),
+        ]
+        ratio_non_spike = compute_value_add_ratio(records_non_spike, _TEST_VALUE_ADD_MAP)
+        ratio_spike = compute_value_add_ratio(records_spike, _TEST_VALUE_ADD_MAP)
+        assert ratio_non_spike is not None
+        assert ratio_spike is not None
+        assert abs(ratio_non_spike - ratio_spike) < 1e-9
 
     def test_only_first_coder_counted(self):
         ts1 = "2026-10-01T08:00:00Z"
         ts2 = "2026-10-01T12:00:00Z"
         records = [
-            _raw_record("issue-classifier", _IN_BUCKET_TS, total_cost_usd=1.0),
+            _raw_record("01_product_docs/issue-classifier", _IN_BUCKET_TS,
+                        total_cost_usd=1.0),
             _raw_record("03_execute/coder", ts1, total_cost_usd=2.0,
                         timestamp_start=ts1, timestamp_end=ts1),
             _raw_record("03_execute/coder", ts2, total_cost_usd=5.0,
                         timestamp_start=ts2, timestamp_end=ts2),
         ]
-        ratio = compute_value_add_ratio(records)
-        # value_add = 1 + 2 = 3; total = 1 + 2 + 5 = 8
+        ratio = compute_value_add_ratio(records, _TEST_VALUE_ADD_MAP)
+        # value_add = 1 (FIRST) + 2 (FIRST, earliest coder) = 3; total = 8
         assert ratio is not None
         assert abs(ratio - 3.0 / 8.0) < 1e-9
 
@@ -283,8 +312,8 @@ class TestValueAddRatio:
             {
                 "timestamp_start": _IN_BUCKET_TS,
                 "timestamp_end": _IN_BUCKET_TS,
-                "agent_id": "issue-classifier",
-                "github_issue_number": None,  # no issue
+                "agent_id": "01_product_docs/issue-classifier",
+                "github_issue_number": None,
                 "total_cost_usd": 1.0,
                 "cycle_id": "c",
                 "duration_ms": 0,
@@ -295,27 +324,189 @@ class TestValueAddRatio:
                 "classification": None,
             }
         ]
-        assert compute_value_add_ratio(records) is None
+        assert compute_value_add_ratio(records, _TEST_VALUE_ADD_MAP) is None
 
     def test_zero_cost_issue_skipped(self):
-        records = [_raw_record("issue-classifier", _IN_BUCKET_TS, total_cost_usd=0.0)]
-        assert compute_value_add_ratio(records) is None
+        records = [_raw_record("01_product_docs/issue-classifier", _IN_BUCKET_TS,
+                               total_cost_usd=0.0)]
+        assert compute_value_add_ratio(records, _TEST_VALUE_ADD_MAP) is None
 
     def test_multiple_issues_averaged(self):
-        # Issue 1: value_add=2, total=4 -> ratio=0.5
-        # Issue 2: value_add=3, total=3 -> ratio=1.0
+        # Custom map: issue-classifier=FIRST, pr-reviewer=NEVER.
+        # Issue 1: issue-classifier(FIRST)=2 -> value_add=2; pr-reviewer(NEVER)=2
+        # contributes 0; total=4 -> ratio=0.5
+        # Issue 2: issue-classifier(FIRST)=3 -> value_add=3; total=3 -> ratio=1.0
         # Average = 0.75
+        value_add_map = {
+            "01_product_docs/issue-classifier": "FIRST",
+            "03_execute/pr-reviewer": "NEVER",
+        }
         records = [
-            _raw_record("issue-classifier", _IN_BUCKET_TS, github_issue_number=1,
-                        total_cost_usd=2.0),
-            _raw_record("03_execute/pr-reviewer", _IN_BUCKET_TS, github_issue_number=1,
-                        total_cost_usd=2.0),
-            _raw_record("issue-classifier", _IN_BUCKET_TS, github_issue_number=2,
-                        total_cost_usd=3.0),
+            _raw_record("01_product_docs/issue-classifier", _IN_BUCKET_TS,
+                        github_issue_number=1, total_cost_usd=2.0),
+            _raw_record("03_execute/pr-reviewer", _IN_BUCKET_TS,
+                        github_issue_number=1, total_cost_usd=2.0),
+            _raw_record("01_product_docs/issue-classifier", _IN_BUCKET_TS,
+                        github_issue_number=2, total_cost_usd=3.0),
         ]
-        ratio = compute_value_add_ratio(records)
+        ratio = compute_value_add_ratio(records, value_add_map)
         assert ratio is not None
         assert abs(ratio - 0.75) < 1e-9
+
+
+class TestValueAddRatioR12:
+    """Acceptance-criteria tests R12a-R12h from issue #762."""
+
+    def test_r12a_never_agent_contributes_zero(self):
+        """R12a: NEVER agent contributes 0 to value_add_cost."""
+        value_add_map = {"01_product_docs/issue-classifier": "NEVER"}
+        records = [
+            _raw_record("01_product_docs/issue-classifier", _IN_BUCKET_TS,
+                        total_cost_usd=5.0),
+        ]
+        ratio = compute_value_add_ratio(records, value_add_map)
+        # value_add_cost = 0, total = 5 -> ratio = 0.0
+        assert ratio is not None
+        assert abs(ratio - 0.0) < 1e-9
+
+    def test_r12b_first_agent_counted_once_across_multiple_runs(self):
+        """R12b: FIRST agent counts only the earliest-timestamped record per issue."""
+        ts_early = "2026-10-01T08:00:00Z"
+        ts_late = "2026-10-01T16:00:00Z"
+        value_add_map = {"03_execute/coder": "FIRST"}
+        records = [
+            _raw_record("03_execute/coder", ts_early, total_cost_usd=2.0,
+                        timestamp_start=ts_early, timestamp_end=ts_early),
+            _raw_record("03_execute/coder", ts_late, total_cost_usd=10.0,
+                        timestamp_start=ts_late, timestamp_end=ts_late),
+        ]
+        ratio = compute_value_add_ratio(records, value_add_map)
+        # value_add_cost = 2.0 (earliest only); total = 12.0
+        assert ratio is not None
+        assert abs(ratio - 2.0 / 12.0) < 1e-9
+
+    def test_r12c_all_agent_counted_on_every_run(self):
+        """R12c: ALL agent counts total_cost_usd from every invocation."""
+        value_add_map = {"01_product_docs/prd-writer": "ALL"}
+        records = [
+            _raw_record("01_product_docs/prd-writer", _IN_BUCKET_TS,
+                        total_cost_usd=3.0),
+            _raw_record("01_product_docs/prd-writer", _IN_BUCKET_TS,
+                        total_cost_usd=4.0),
+        ]
+        ratio = compute_value_add_ratio(records, value_add_map)
+        # value_add_cost = 3+4 = 7; total = 7 -> ratio = 1.0
+        assert ratio is not None
+        assert abs(ratio - 1.0) < 1e-9
+
+    def test_r12d_absent_agent_id_contributes_zero(self):
+        """R12d: agent_id not in pipeline.json contributes 0 to value_add_cost."""
+        value_add_map = {}  # no agents declared
+        records = [
+            _raw_record("some/unknown-agent", _IN_BUCKET_TS, total_cost_usd=5.0),
+        ]
+        ratio = compute_value_add_ratio(records, value_add_map)
+        # value_add_cost = 0; total = 5 -> ratio = 0.0
+        assert ratio is not None
+        assert abs(ratio - 0.0) < 1e-9
+
+    def test_r12e_spike_and_non_spike_identical_records_produce_identical_cost(self):
+        """R12e: spike and non-spike issues with identical records produce identical
+        value_add_cost (no classification-dependent branches)."""
+        value_add_map = {
+            "01_product_docs/issue-classifier": "FIRST",
+            "01_product_docs/prd-writer": "ALL",
+        }
+        spike_records = [
+            _raw_record("01_product_docs/issue-classifier", _IN_BUCKET_TS,
+                        total_cost_usd=1.0, classification="spike"),
+            _raw_record("01_product_docs/prd-writer", _IN_BUCKET_TS,
+                        total_cost_usd=2.0, classification="spike"),
+        ]
+        non_spike_records = [
+            _raw_record("01_product_docs/issue-classifier", _IN_BUCKET_TS,
+                        total_cost_usd=1.0, classification="bug"),
+            _raw_record("01_product_docs/prd-writer", _IN_BUCKET_TS,
+                        total_cost_usd=2.0, classification="bug"),
+        ]
+        ratio_spike = compute_value_add_ratio(spike_records, value_add_map)
+        ratio_non_spike = compute_value_add_ratio(non_spike_records, value_add_map)
+        assert ratio_spike is not None
+        assert ratio_non_spike is not None
+        assert abs(ratio_spike - ratio_non_spike) < 1e-9
+
+    def test_r12h_pr_reviewer_three_runs_counts_only_earliest(self):
+        """R12h: 03_execute/pr-reviewer (FIRST) with three records counts only the
+        earliest-timestamped record."""
+        ts1 = "2026-10-01T08:00:00Z"
+        ts2 = "2026-10-01T12:00:00Z"
+        ts3 = "2026-10-01T18:00:00Z"
+        value_add_map = {"03_execute/pr-reviewer": "FIRST"}
+        records = [
+            _raw_record("03_execute/pr-reviewer", ts1, total_cost_usd=1.0,
+                        timestamp_start=ts1, timestamp_end=ts1),
+            _raw_record("03_execute/pr-reviewer", ts2, total_cost_usd=2.0,
+                        timestamp_start=ts2, timestamp_end=ts2),
+            _raw_record("03_execute/pr-reviewer", ts3, total_cost_usd=3.0,
+                        timestamp_start=ts3, timestamp_end=ts3),
+        ]
+        ratio = compute_value_add_ratio(records, value_add_map)
+        # value_add_cost = 1.0 (earliest); total = 6.0
+        assert ratio is not None
+        assert abs(ratio - 1.0 / 6.0) < 1e-9
+
+
+class TestValidatePipeline:
+    """R12f and R12g: pipeline/validate.py rejects steps with absent or invalid
+    value_add fields (issue #762)."""
+
+    def _make_pipeline_with_step(self, step_extra: dict) -> dict:
+        """Minimal pipeline.json dict with one agent step carrying step_extra fields."""
+        step = {
+            "agent": "03_execute/coder",
+            "phase": "03_execute",
+            "trigger": {"label": "create-pr:complete"},
+            "human_gate_after": False,
+            "dependencies": [],
+            "expected_effect": {"commits": True},
+            "description": "test step",
+        }
+        step.update(step_extra)
+        return {
+            "flows": {
+                "test-flow": {
+                    "description": "test",
+                    "trigger": {"kind": "issue"},
+                    "steps": [step],
+                }
+            },
+            "budgets": {"max_turns": 10, "max_wall_seconds": 60},
+        }
+
+    def test_r12f_absent_value_add_fails_validation(self):
+        """R12f: a step without value_add fails validate_value_add_field."""
+        pipeline = self._make_pipeline_with_step({})
+        errors = pipeline_validate.validate_value_add_field(pipeline)
+        assert any("value_add" in e for e in errors)
+
+    def test_r12g_integer_value_add_fails_validation(self):
+        """R12g: value_add set to an integer fails validate_value_add_field."""
+        pipeline = self._make_pipeline_with_step({"value_add": 1})
+        errors = pipeline_validate.validate_value_add_field(pipeline)
+        assert any("value_add" in e for e in errors)
+
+    def test_r12g_lowercase_value_add_fails_validation(self):
+        """R12g: value_add set to a lowercase string fails validate_value_add_field."""
+        pipeline = self._make_pipeline_with_step({"value_add": "first"})
+        errors = pipeline_validate.validate_value_add_field(pipeline)
+        assert any("value_add" in e for e in errors)
+
+    def test_valid_value_add_passes_validation(self):
+        """A step with a valid value_add passes validate_value_add_field."""
+        for value in ("NEVER", "FIRST", "ALL"):
+            pipeline = self._make_pipeline_with_step({"value_add": value})
+            errors = pipeline_validate.validate_value_add_field(pipeline)
+            assert errors == [], f"expected no errors for value_add={value!r}, got: {errors}"
 
 
 class TestClassificationMix:
@@ -323,9 +514,9 @@ class TestClassificationMix:
 
     def test_all_feature_research(self):
         records = [
-            _raw_record("issue-classifier", _IN_BUCKET_TS,
+            _raw_record("01_product_docs/issue-classifier", _IN_BUCKET_TS,
                         github_issue_number=1, classification="enhancement"),
-            _raw_record("issue-classifier", _IN_BUCKET_TS,
+            _raw_record("01_product_docs/issue-classifier", _IN_BUCKET_TS,
                         github_issue_number=2, classification="spike"),
         ]
         ratio = compute_classification_mix(records)
@@ -333,13 +524,13 @@ class TestClassificationMix:
 
     def test_mixed_portfolio(self):
         records = [
-            _raw_record("issue-classifier", _IN_BUCKET_TS,
+            _raw_record("01_product_docs/issue-classifier", _IN_BUCKET_TS,
                         github_issue_number=1, classification="enhancement"),
-            _raw_record("issue-classifier", _IN_BUCKET_TS,
+            _raw_record("01_product_docs/issue-classifier", _IN_BUCKET_TS,
                         github_issue_number=2, classification="spike"),
-            _raw_record("issue-classifier", _IN_BUCKET_TS,
+            _raw_record("01_product_docs/issue-classifier", _IN_BUCKET_TS,
                         github_issue_number=3, classification="bug"),
-            _raw_record("issue-classifier", _IN_BUCKET_TS,
+            _raw_record("01_product_docs/issue-classifier", _IN_BUCKET_TS,
                         github_issue_number=4, classification="tech-debt"),
         ]
         # feature_research=2, corrective=2, total=4 -> 0.5
@@ -349,9 +540,9 @@ class TestClassificationMix:
 
     def test_null_classification_excluded(self):
         records = [
-            _raw_record("issue-classifier", _IN_BUCKET_TS,
+            _raw_record("01_product_docs/issue-classifier", _IN_BUCKET_TS,
                         github_issue_number=1, classification="enhancement"),
-            _raw_record("issue-classifier", _IN_BUCKET_TS,
+            _raw_record("01_product_docs/issue-classifier", _IN_BUCKET_TS,
                         github_issue_number=2, classification=None),  # excluded
         ]
         ratio = compute_classification_mix(records)
@@ -360,16 +551,16 @@ class TestClassificationMix:
 
     def test_returns_none_when_no_classified_issues(self):
         records = [
-            _raw_record("issue-classifier", _IN_BUCKET_TS, classification=None)
+            _raw_record("01_product_docs/issue-classifier", _IN_BUCKET_TS, classification=None)
         ]
         assert compute_classification_mix(records) is None
 
     def test_each_issue_counted_once(self):
         # Same issue seen from two records -- should count once.
         records = [
-            _raw_record("issue-classifier", _IN_BUCKET_TS,
+            _raw_record("01_product_docs/issue-classifier", _IN_BUCKET_TS,
                         github_issue_number=1, classification="bug"),
-            _raw_record("prd-writer", _IN_BUCKET_TS,
+            _raw_record("01_product_docs/prd-writer", _IN_BUCKET_TS,
                         github_issue_number=1, classification="bug"),
         ]
         ratio = compute_classification_mix(records)
@@ -463,24 +654,24 @@ class TestPerAgentBreakdown:
 
     def test_one_row_per_agent(self):
         records = [
-            _raw_record("issue-classifier", _IN_BUCKET_TS, total_cost_usd=1.0),
-            _raw_record("prd-writer",        _IN_BUCKET_TS, total_cost_usd=2.0),
+            _raw_record("01_product_docs/issue-classifier", _IN_BUCKET_TS, total_cost_usd=1.0),
+            _raw_record("01_product_docs/prd-writer",        _IN_BUCKET_TS, total_cost_usd=2.0),
         ]
         result = compute_weekly_aggregates(records, _NOW)
         agent_rows = [r for r in result if r["agent_id"] != METRICS_AGGREGATOR_ID]
         agent_ids = {r["agent_id"] for r in agent_rows}
-        assert agent_ids == {"issue-classifier", "prd-writer"}
+        assert agent_ids == {"01_product_docs/issue-classifier", "01_product_docs/prd-writer"}
 
     def test_blended_row_present(self):
-        records = [_raw_record("issue-classifier", _IN_BUCKET_TS)]
+        records = [_raw_record("01_product_docs/issue-classifier", _IN_BUCKET_TS)]
         result = compute_weekly_aggregates(records, _NOW)
         blended_rows = [r for r in result if r["agent_id"] == METRICS_AGGREGATOR_ID]
         assert len(blended_rows) == 1
 
     def test_per_agent_cost_sum(self):
         records = [
-            _raw_record("issue-classifier", _IN_BUCKET_TS, total_cost_usd=1.5),
-            _raw_record("issue-classifier", _IN_BUCKET_TS, total_cost_usd=0.5),
+            _raw_record("01_product_docs/issue-classifier", _IN_BUCKET_TS, total_cost_usd=1.5),
+            _raw_record("01_product_docs/issue-classifier", _IN_BUCKET_TS, total_cost_usd=0.5),
         ]
         start, end = week_bucket(_NOW)
         rows = compute_per_agent_records(records, start, end, "week")
@@ -490,7 +681,7 @@ class TestPerAgentBreakdown:
 
     def test_per_agent_token_sums(self):
         r = _raw_record(
-            "prd-writer", _IN_BUCKET_TS,
+            "01_product_docs/prd-writer", _IN_BUCKET_TS,
             input_tokens=100, output_tokens=50,
             cache_creation_input_tokens=10, cache_read_input_tokens=20,
         )
@@ -503,8 +694,8 @@ class TestPerAgentBreakdown:
 
     def test_blended_cost_sum_across_agents(self):
         records = [
-            _raw_record("issue-classifier", _IN_BUCKET_TS, total_cost_usd=1.0),
-            _raw_record("prd-writer",        _IN_BUCKET_TS, total_cost_usd=2.0),
+            _raw_record("01_product_docs/issue-classifier", _IN_BUCKET_TS, total_cost_usd=1.0),
+            _raw_record("01_product_docs/prd-writer",        _IN_BUCKET_TS, total_cost_usd=2.0),
         ]
         start, end = week_bucket(_NOW)
         blended = compute_blended_record(records, start, end, "week")
@@ -515,7 +706,7 @@ class TestFieldNames:
     """Scenario 6: unambiguous field names for cost vs token metrics."""
 
     def test_cost_fields_contain_cost_usd(self):
-        records = [_raw_record("issue-classifier", _IN_BUCKET_TS, total_cost_usd=1.0)]
+        records = [_raw_record("01_product_docs/issue-classifier", _IN_BUCKET_TS, total_cost_usd=1.0)]
         result = compute_weekly_aggregates(records, _NOW)
         for row in result:
             for key in row:
@@ -525,7 +716,7 @@ class TestFieldNames:
                     )
 
     def test_token_fields_end_with_tokens(self):
-        records = [_raw_record("issue-classifier", _IN_BUCKET_TS)]
+        records = [_raw_record("01_product_docs/issue-classifier", _IN_BUCKET_TS)]
         result = compute_weekly_aggregates(records, _NOW)
         for row in result:
             for key in row:
@@ -535,7 +726,7 @@ class TestFieldNames:
                     )
 
     def test_no_field_implies_tokens_are_cost(self):
-        records = [_raw_record("issue-classifier", _IN_BUCKET_TS)]
+        records = [_raw_record("01_product_docs/issue-classifier", _IN_BUCKET_TS)]
         result = compute_weekly_aggregates(records, _NOW)
         for row in result:
             for key in row:
@@ -550,12 +741,12 @@ class TestMissingNullFields:
     """Scenario 7: missing or null fields do not abort aggregation."""
 
     def test_null_classification_no_error(self):
-        records = [_raw_record("issue-classifier", _IN_BUCKET_TS, classification=None)]
+        records = [_raw_record("01_product_docs/issue-classifier", _IN_BUCKET_TS, classification=None)]
         result = compute_weekly_aggregates(records, _NOW)
         assert result  # did not raise
 
     def test_missing_total_cost_usd(self):
-        rec = _raw_record("issue-classifier", _IN_BUCKET_TS)
+        rec = _raw_record("01_product_docs/issue-classifier", _IN_BUCKET_TS)
         del rec["total_cost_usd"]
         result = compute_weekly_aggregates([rec], _NOW)
         assert result
@@ -563,26 +754,26 @@ class TestMissingNullFields:
         assert blended["sum_cost_usd"] == 0.0
 
     def test_missing_duration_ms(self):
-        rec = _raw_record("issue-classifier", _IN_BUCKET_TS)
+        rec = _raw_record("01_product_docs/issue-classifier", _IN_BUCKET_TS)
         del rec["duration_ms"]
         result = compute_weekly_aggregates([rec], _NOW)
         assert result
 
     def test_null_retry_count(self):
-        rec = _raw_record("issue-classifier", _IN_BUCKET_TS)
+        rec = _raw_record("01_product_docs/issue-classifier", _IN_BUCKET_TS)
         rec["retry_count"] = None
         result = compute_weekly_aggregates([rec], _NOW)
         assert result
 
     def test_null_num_turns(self):
-        rec = _raw_record("issue-classifier", _IN_BUCKET_TS)
+        rec = _raw_record("01_product_docs/issue-classifier", _IN_BUCKET_TS)
         rec["num_turns"] = None
         result = compute_weekly_aggregates([rec], _NOW)
         assert result
 
     def test_multiple_records_some_missing_fields(self):
-        r1 = _raw_record("issue-classifier", _IN_BUCKET_TS, total_cost_usd=1.0)
-        r2 = _raw_record("prd-writer", _IN_BUCKET_TS)
+        r1 = _raw_record("01_product_docs/issue-classifier", _IN_BUCKET_TS, total_cost_usd=1.0)
+        r2 = _raw_record("01_product_docs/prd-writer", _IN_BUCKET_TS)
         del r2["total_cost_usd"]  # missing
         result = compute_weekly_aggregates([r1, r2], _NOW)
         assert result
@@ -595,7 +786,7 @@ class TestIdempotency:
     """P-11 idempotency: a re-run does not double-apply the aggregation."""
 
     def test_second_run_returns_empty(self):
-        records = [_raw_record("issue-classifier", _IN_BUCKET_TS)]
+        records = [_raw_record("01_product_docs/issue-classifier", _IN_BUCKET_TS)]
         first_pass = compute_weekly_aggregates(records, _NOW)
         assert first_pass
         second_pass = compute_weekly_aggregates(records + first_pass, _NOW)
@@ -603,7 +794,7 @@ class TestIdempotency:
 
     def test_required_schema_fields_present_in_blended(self):
         """Blended row satisfies METRICS_SCHEMA required fields."""
-        records = [_raw_record("issue-classifier", _IN_BUCKET_TS)]
+        records = [_raw_record("01_product_docs/issue-classifier", _IN_BUCKET_TS)]
         result = compute_weekly_aggregates(records, _NOW)
         blended = next(r for r in result if r["agent_id"] == METRICS_AGGREGATOR_ID)
         required = [
@@ -617,7 +808,7 @@ class TestIdempotency:
 
     def test_required_schema_fields_present_in_per_agent(self):
         """Per-agent rows satisfy METRICS_SCHEMA required fields."""
-        records = [_raw_record("issue-classifier", _IN_BUCKET_TS)]
+        records = [_raw_record("01_product_docs/issue-classifier", _IN_BUCKET_TS)]
         result = compute_weekly_aggregates(records, _NOW)
         per_agent = next(r for r in result if r["agent_id"] != METRICS_AGGREGATOR_ID)
         required = [
@@ -633,7 +824,7 @@ class TestIdempotency:
 class TestCacheEfficiency:
     def test_ratio_computed_when_cache_present(self):
         rec = _raw_record(
-            "issue-classifier", _IN_BUCKET_TS,
+            "01_product_docs/issue-classifier", _IN_BUCKET_TS,
             cache_creation_input_tokens=100, cache_read_input_tokens=300,
         )
         start, end = week_bucket(_NOW)
@@ -644,7 +835,7 @@ class TestCacheEfficiency:
 
     def test_ratio_absent_when_no_cache(self):
         rec = _raw_record(
-            "issue-classifier", _IN_BUCKET_TS,
+            "01_product_docs/issue-classifier", _IN_BUCKET_TS,
             cache_creation_input_tokens=0, cache_read_input_tokens=0,
         )
         start, end = week_bucket(_NOW)
@@ -656,13 +847,13 @@ class TestBucketGenericPeriod:
     """The period field is a passthrough -- month aggregates would use the same functions."""
 
     def test_period_field_stored_in_per_agent_row(self):
-        records = [_raw_record("issue-classifier", _IN_BUCKET_TS)]
+        records = [_raw_record("01_product_docs/issue-classifier", _IN_BUCKET_TS)]
         start, end = week_bucket(_NOW)
         rows = compute_per_agent_records(records, start, end, "week")
         assert rows[0]["period"] == "week"
 
     def test_period_field_stored_in_blended_row(self):
-        records = [_raw_record("issue-classifier", _IN_BUCKET_TS)]
+        records = [_raw_record("01_product_docs/issue-classifier", _IN_BUCKET_TS)]
         start, end = week_bucket(_NOW)
         blended = compute_blended_record(records, start, end, "week")
         assert blended["period"] == "week"
@@ -694,13 +885,13 @@ class TestComputePeriodAggregates:
         return [{k: v for k, v in row.items() if k != "cycle_id"} for row in rows]
 
     def test_default_period_matches_compute_weekly_aggregates(self):
-        records = [_raw_record("issue-classifier", _IN_BUCKET_TS)]
+        records = [_raw_record("01_product_docs/issue-classifier", _IN_BUCKET_TS)]
         assert self._without_cycle_id(
             compute_period_aggregates(records, _NOW)
         ) == self._without_cycle_id(compute_weekly_aggregates(records, _NOW))
 
     def test_explicit_week_period_matches_compute_weekly_aggregates(self):
-        records = [_raw_record("issue-classifier", _IN_BUCKET_TS)]
+        records = [_raw_record("01_product_docs/issue-classifier", _IN_BUCKET_TS)]
         assert self._without_cycle_id(
             compute_period_aggregates(records, _NOW, period="week")
         ) == self._without_cycle_id(compute_weekly_aggregates(records, _NOW))
@@ -800,7 +991,7 @@ class TestDayBucket:
     def test_day_period_aggregates_with_day_bucket(self):
         # Records timestamped during yesterday are bucketed as period=day.
         yesterday_ts = "2026-10-06T15:00:00Z"
-        records = [_raw_record("issue-classifier", yesterday_ts)]
+        records = [_raw_record("01_product_docs/issue-classifier", yesterday_ts)]
         result = compute_period_aggregates(records, self._NOW_DAY, period="day")
         assert result
         blended = next(r for r in result if r["agent_id"] == METRICS_AGGREGATOR_ID)
@@ -809,7 +1000,7 @@ class TestDayBucket:
 
     def test_idempotency_for_day_period(self):
         yesterday_ts = "2026-10-06T15:00:00Z"
-        records = [_raw_record("issue-classifier", yesterday_ts)]
+        records = [_raw_record("01_product_docs/issue-classifier", yesterday_ts)]
         first = compute_period_aggregates(records, self._NOW_DAY, period="day")
         assert first
         second = compute_period_aggregates(records + first, self._NOW_DAY, period="day")
@@ -847,9 +1038,9 @@ class TestBoundedBackwardWalk:
 
     def test_three_missing_weekly_buckets_oldest_first(self):
         records = [
-            _raw_record("issue-classifier", self._WEEK0_TS),
-            _raw_record("issue-classifier", self._WEEK1_TS),
-            _raw_record("issue-classifier", self._WEEK2_TS),
+            _raw_record("01_product_docs/issue-classifier", self._WEEK0_TS),
+            _raw_record("01_product_docs/issue-classifier", self._WEEK1_TS),
+            _raw_record("01_product_docs/issue-classifier", self._WEEK2_TS),
         ]
         result = compute_period_aggregates(records, _NOW, period="week")
         blended = [r for r in result if r["agent_id"] == METRICS_AGGREGATOR_ID]
@@ -873,8 +1064,8 @@ class TestBoundedBackwardWalk:
             "timestamp_end":   "2026-09-20T23:59:59Z",
         }
         records = [
-            _raw_record("issue-classifier", self._WEEK0_TS),
-            _raw_record("issue-classifier", self._WEEK1_TS),
+            _raw_record("01_product_docs/issue-classifier", self._WEEK0_TS),
+            _raw_record("01_product_docs/issue-classifier", self._WEEK1_TS),
             existing_agg,
         ]
         result = compute_period_aggregates(records, _NOW, period="week")
@@ -898,7 +1089,7 @@ class TestBoundedBackwardWalk:
         assert _WALK_LIMITS["day"] == 366
 
     def test_single_missing_bucket_unchanged(self):
-        records = [_raw_record("issue-classifier", _IN_BUCKET_TS)]
+        records = [_raw_record("01_product_docs/issue-classifier", _IN_BUCKET_TS)]
         result = compute_period_aggregates(records, _NOW, period="week")
         blended = [r for r in result if r["agent_id"] == METRICS_AGGREGATOR_ID]
         assert len(blended) == 1
@@ -910,7 +1101,7 @@ class TestBoundedBackwardWalk:
         # Mon 2024-01-01 .. Sun 2024-01-07.
         custom_now = _utc("2024-01-14T12:00:00Z")
         week_ts = "2024-01-03T12:00:00Z"  # inside 2024-01-01 .. 2024-01-07
-        records = [_raw_record("issue-classifier", week_ts)]
+        records = [_raw_record("01_product_docs/issue-classifier", week_ts)]
         result = compute_period_aggregates(records, custom_now, period="week")
         blended = [r for r in result if r["agent_id"] == METRICS_AGGREGATOR_ID]
         assert len(blended) == 1
