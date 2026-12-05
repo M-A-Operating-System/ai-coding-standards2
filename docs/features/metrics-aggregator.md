@@ -59,3 +59,47 @@
 **Given** exactly one new weekly bucket period is due and no prior buckets are missing
 **When** aggregate-metrics.sh is invoked with default arguments
 **Then** exactly one git commit is created
+
+## Scenario: Agent with value_add NEVER is excluded from value_add_cost
+**Given** a pipeline.json where `01_product_docs/issue-classifier` has `value_add` = `NEVER`
+**And** an issue with a ledger record for `01_product_docs/issue-classifier` with nonzero `total_cost_usd`
+**When** compute_value_add_ratio() calculates value_add_cost for that issue
+**Then** `01_product_docs/issue-classifier` contributes 0 to value_add_cost
+
+## Scenario: Agent with value_add FIRST is counted once across multiple runs
+**Given** a pipeline.json where `03_execute/coder` has `value_add` = `FIRST`
+**And** an issue with two ledger records for `03_execute/coder` with distinct `timestamp_start` values
+**When** compute_value_add_ratio() calculates value_add_cost for that issue
+**Then** value_add_cost includes the `total_cost_usd` of the earlier-timestamped record only
+
+## Scenario: Agent with value_add ALL is counted on every run
+**Given** a pipeline.json where `01_product_docs/prd-writer` has `value_add` = `ALL`
+**And** an issue with two ledger records for `01_product_docs/prd-writer`
+**When** compute_value_add_ratio() calculates value_add_cost for that issue
+**Then** value_add_cost includes the `total_cost_usd` from both records
+
+## Scenario: Agent ID absent from pipeline.json contributes 0 to value_add_cost
+**Given** a ledger record whose `agent_id` is not present in pipeline.json
+**When** compute_value_add_ratio() calculates value_add_cost for the issue containing that record
+**Then** that record contributes 0 to value_add_cost
+
+## Scenario: Spike and non-spike issues with identical records produce identical value_add_cost
+**Given** a spike-classified issue and a non-spike-classified issue each with identical agent records and the same pipeline.json
+**When** compute_value_add_ratio() calculates value_add_cost for each
+**Then** both issues produce the same value_add_cost
+
+## Scenario: Pipeline JSON agent step without value_add field fails validation
+**Given** a pipeline.json where one agent step has no `value_add` field
+**When** pipeline/validate.py runs against that pipeline.json
+**Then** validate.py exits with a non-zero status code
+
+## Scenario: Pipeline JSON agent step with invalid value_add value fails validation
+**Given** a pipeline.json where one agent step has `value_add` set to an integer (e.g. 1) or a lowercase string (e.g. `first`)
+**When** pipeline/validate.py runs against that pipeline.json
+**Then** validate.py exits with a non-zero status code
+
+## Scenario: pr-reviewer with three runs counts only the earliest
+**Given** a pipeline.json where `03_execute/pr-reviewer` has `value_add` = `FIRST`
+**And** an issue with three ledger records for `03_execute/pr-reviewer` with distinct `timestamp_start` values
+**When** compute_value_add_ratio() calculates value_add_cost for that issue
+**Then** value_add_cost includes the `total_cost_usd` of the earliest-timestamped record only
