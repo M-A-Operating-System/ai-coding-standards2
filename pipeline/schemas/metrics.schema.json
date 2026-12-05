@@ -380,5 +380,53 @@
       "description": "sum_cache_read_input_tokens: cache_read_input_tokens summed across raw per-invocation records in the bucket.",
       "business_description": "Total tokens retrieved from Anthropic's prompt cache rather than reprocessed, summed across invocations in the period."
     }
+  },
+  "lifecycle_metrics": {
+    "$comment": "Issue-count metrics computed by metrics_aggregator.py onto a blended (agent_id=metrics-aggregator) aggregate row only -- not present on per-agent rows, and not present on raw per-invocation records. All five metrics are counts of distinct GitHub issues identified by issue number, independent of issue type, label or classification. Pull requests (items with a pull_request key in the GitHub issues API response) are never counted. This section is intentionally separate from derived_metrics: derived_metrics doubles as the report chart catalogue; these metrics are not yet wired to any chart (issue #783 promotes them). The four GitHub-sourced counts (count_issues_created, count_issues_complete, count_issues_cancelled, count_issues_open) are written only when the GitHub query succeeds; count_issues_worked is written from the metrics log on every run.",
+    "count_issues_created": {
+      "type": "integer",
+      "kind": "flow",
+      "source": "GitHub",
+      "unit": "issues",
+      "filter": "Issues whose created_at falls within the bucket; pull requests (items with a pull_request key) are excluded; each issue counts at most once.",
+      "description": "count_issues_created: the number of distinct GitHub issues (not pull requests) whose created_at timestamp falls within the bucket, computed from the GitHub issues API (all states) by metrics_aggregator.compute_lifecycle_counts.",
+      "business_description": "The number of new issues opened in the period -- a measure of incoming demand. Counts distinct issues of any type (epic, sub-issue, bug, enhancement, spike, etc.); pull requests are excluded."
+    },
+    "count_issues_complete": {
+      "type": "integer",
+      "kind": "flow",
+      "source": "GitHub",
+      "unit": "issues",
+      "filter": "Issues whose closed_at falls within the bucket and whose state_reason is 'completed'; pull requests are excluded; each issue counts at most once.",
+      "description": "count_issues_complete: the number of distinct GitHub issues (not pull requests) whose closed_at falls within the bucket and whose state_reason equals 'completed', computed from the GitHub issues API by metrics_aggregator.compute_lifecycle_counts.",
+      "business_description": "The number of issues closed as completed in the period -- a measure of delivery throughput. Counts distinct issues of any type; pull requests are excluded."
+    },
+    "count_issues_cancelled": {
+      "type": "integer",
+      "kind": "flow",
+      "source": "GitHub",
+      "unit": "issues",
+      "filter": "Issues whose closed_at falls within the bucket and whose state_reason is 'not_planned' or 'duplicate'; pull requests are excluded; each issue counts at most once.",
+      "description": "count_issues_cancelled: the number of distinct GitHub issues (not pull requests) whose closed_at falls within the bucket and whose state_reason is 'not_planned' or 'duplicate', computed from the GitHub issues API by metrics_aggregator.compute_lifecycle_counts.",
+      "business_description": "The number of issues closed as not planned or duplicate in the period -- a measure of backlog hygiene and scope changes. Counts distinct issues of any type; pull requests are excluded."
+    },
+    "count_issues_open": {
+      "type": "integer",
+      "kind": "stock",
+      "source": "GitHub",
+      "unit": "issues",
+      "filter": "Issues whose created_at is on or before the bucket end, and whose closed_at is null or falls after the bucket end; pull requests are excluded; each issue counts at most once.",
+      "description": "count_issues_open: the number of distinct GitHub issues (not pull requests) open at the bucket end -- created on or before bucket_end and not closed, or closed after bucket_end -- computed from the GitHub issues API by metrics_aggregator.compute_lifecycle_counts. Uses each issue's current state; a reopened issue is seen as never closed (known limitation).",
+      "business_description": "The backlog size at the end of the period: how many issues were open and unresolved. Counts distinct issues of any type; pull requests are excluded. A known limitation: an issue closed in one period and later reopened is counted as never closed."
+    },
+    "count_issues_worked": {
+      "type": "integer",
+      "kind": "flow",
+      "source": "metrics log",
+      "unit": "issues",
+      "filter": "Distinct github_issue_number integer values across the bucket's step records; aggregator rows (agent_id=metrics-aggregator) and pdd_measurements records (record_type=pdd_measurements) are not step records and are excluded; records without a github_issue_number are excluded; each issue counts at most once per bucket.",
+      "description": "count_issues_worked: the number of distinct github_issue_number values in the bucket's step records (agent invocations), computed by metrics_aggregator.compute_issues_worked from records.jsonl without any GitHub call. Legacy alias: count_issues (same value after pdd_measurements exclusion).",
+      "business_description": "The number of distinct issues the pipeline touched (ran at least one agent step for) in the period, derived from the metrics log. Counts distinct issues of any type; pull requests are excluded. Does not require a GitHub API call and is written on every aggregation run, including when the GitHub query fails."
+    }
   }
 }
