@@ -1365,6 +1365,26 @@ class TestComputeIssuesWorked:
         blended = next(r for r in result if r["agent_id"] == METRICS_AGGREGATOR_ID)
         assert blended["count_issues_worked"] == 1
 
+    def test_issue_in_two_buckets_counted_once_per_bucket(self):
+        # Feature scenario: issue #100 has step records in both a June week bucket
+        # and a July week bucket; count_issues_worked is 1 in each bucket separately.
+        # Uses _NOW (2026-10-05 Monday), so:
+        #   bucket i=0: 2026-09-28 .. 2026-10-04 (_IN_BUCKET_TS falls here)
+        #   bucket i=1: 2026-09-21 .. 2026-09-27 (earlier_ts falls here)
+        earlier_ts = "2026-09-24T12:00:00Z"
+        records = [
+            _raw_record("03_execute/coder", _IN_BUCKET_TS, github_issue_number=100),
+            _raw_record("03_execute/coder", earlier_ts, github_issue_number=100),
+        ]
+        result = compute_period_aggregates(records, _NOW)
+        blended_rows = [r for r in result if r["agent_id"] == METRICS_AGGREGATOR_ID]
+        assert len(blended_rows) == 2, "expected one blended row per bucket"
+        for row in blended_rows:
+            assert row["count_issues_worked"] == 1, (
+                f"bucket {row['timestamp_start']}: expected count_issues_worked=1, "
+                f"got {row['count_issues_worked']}"
+            )
+
 
 class TestPddMeasurementsExclusion:
     """pdd_measurements records are excluded from invocation buckets (issue #816).
@@ -1496,6 +1516,8 @@ class TestGitHubOnlyBuckets:
         blended = next((r for r in result if r["agent_id"] == METRICS_AGGREGATOR_ID), None)
         assert blended is not None
         assert blended["count_issues_created"] == 2
+        assert blended["count_issues_worked"] == 0
+        assert blended["count_invocations"] == 0
 
     def test_github_only_bucket_no_per_agent_rows(self):
         issues = [_gh_issue(1, _IN_BUCKET_TS)]
