@@ -322,7 +322,11 @@ def _load_value_add_map(pipeline_path: str = _PIPELINE_JSON_PATH) -> dict:
     try:
         with open(pipeline_path) as f:
             pipeline = json.load(f)
-    except (OSError, json.JSONDecodeError):
+    except (OSError, json.JSONDecodeError) as exc:
+        # Fail open (every agent counts as NEVER) but make the failure visible:
+        # a silently empty map would turn ratio_value_add-issue into 0.0.
+        print(f"WARNING: could not load value_add map from {pipeline_path}: {exc}",
+              file=sys.stderr)
         return {}
     result = {}
     for flow in (pipeline.get("flows") or {}).values():
@@ -381,7 +385,13 @@ def compute_value_add_ratio(
             if classification == "ALL":
                 value_add_cost += sum(_float(r.get("total_cost_usd")) for r in agent_recs)
             elif classification == "FIRST":
-                earliest = min(agent_recs, key=lambda r: r.get("timestamp_start") or "")
+                # A record without a timestamp sorts last, so it is never
+                # mistaken for the earliest run.
+                earliest = min(
+                    agent_recs,
+                    key=lambda r: (not r.get("timestamp_start"),
+                                   r.get("timestamp_start") or ""),
+                )
                 value_add_cost += _float(earliest.get("total_cost_usd"))
             # NEVER or absent: contributes 0
 

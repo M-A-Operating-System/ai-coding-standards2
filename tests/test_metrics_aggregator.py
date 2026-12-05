@@ -1106,3 +1106,54 @@ class TestBoundedBackwardWalk:
         blended = [r for r in result if r["agent_id"] == METRICS_AGGREGATOR_ID]
         assert len(blended) == 1
         assert blended[0]["timestamp_start"] == "2024-01-01T00:00:00Z"
+
+
+class TestLoadValueAddMap:
+    """Review findings on #762: exercise the real loader, its failure path, and
+    the FIRST null-timestamp guard."""
+
+    def test_loads_map_from_a_pipeline_json_file(self, tmp_path):
+        import json as _json
+        path = tmp_path / "pipeline.json"
+        path.write_text(_json.dumps({"flows": {"f": {"steps": [
+            {"agent": "01_product_docs/prd-writer", "value_add": "ALL"},
+            {"agent": "03_execute/coder", "value_add": "FIRST"},
+            {"agent": "03_execute/ci-gate", "value_add": "NEVER"},
+        ]}}}))
+        result = _load_value_add_map(str(path))
+        assert result["01_product_docs/prd-writer"] == "ALL"
+        assert result["03_execute/coder"] == "FIRST"
+        assert result["03_execute/ci-gate"] == "NEVER"
+
+    def test_real_pipeline_json_has_phase_prefixed_ids(self):
+        result = _load_value_add_map()
+        assert result.get("01_product_docs/prd-writer") == "ALL"
+        assert result.get("00_ondemand/sizer") == "ALL"
+        assert result.get("03_execute/coder") == "FIRST"
+        assert result.get("03_execute/pr-reviewer") == "FIRST"
+        assert set(result.values()) <= {"NEVER", "FIRST", "ALL"}
+
+    def test_unreadable_file_warns_and_returns_empty(self, tmp_path, capsys):
+        result = _load_value_add_map(str(tmp_path / "missing.json"))
+        assert result == {}
+        assert "could not load value_add map" in capsys.readouterr().err
+
+    def test_malformed_file_warns_and_returns_empty(self, tmp_path, capsys):
+        path = tmp_path / "pipeline.json"
+        path.write_text("{not json")
+        assert _load_value_add_map(str(path)) == {}
+        assert "could not load value_add map" in capsys.readouterr().err
+
+    def test_first_ignores_a_record_without_a_timestamp(self):
+        ts = "2026-10-01T08:00:00Z"
+        value_add_map = {"03_execute/coder": "FIRST"}
+        records = [
+            _raw_record("03_execute/coder", ts, total_cost_usd=7.0,
+                        timestamp_start=None, timestamp_end=None),
+            _raw_record("03_execute/coder", ts, total_cost_usd=2.0,
+                        timestamp_start=ts, timestamp_end=ts),
+        ]
+        ratio = compute_value_add_ratio(records, value_add_map)
+        # Earliest timestamped record (2.0) counts, not the null one (7.0).
+        assert ratio is not None
+        assert abs(ratio - 2.0 / 9.0) < 1e-9
