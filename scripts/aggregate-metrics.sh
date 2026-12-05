@@ -75,14 +75,29 @@ records_file="${tmpdir}/records.jsonl"
 # records) and stderr (diagnostics) go to separate files -- merging them
 # (issue #533 PR review, RV-004) would append any unexpected warning line
 # to the ledger as a garbage JSONL record.
-if ! python3 -I "$AGGREGATOR" --period "$PERIOD" >"$records_file" 2>"$stderr_file"; then
-    echo "aggregate-metrics: ERROR: metrics_aggregator.py failed:" >&2
-    cat -- "$stderr_file" >&2
-    echo "AI_AGILE_STATUS: blocked"
-    exit 0
+#
+# Exit code 2 means the GitHub issues query failed (issue #816): records are
+# still on stdout (count_issues_worked and invocation metrics), but the four
+# GitHub-sourced lifecycle counts were omitted.  Append the records but report
+# blocked so the step is retried or investigated.  Any other non-zero exit is a
+# hard failure: nothing was written and the step reports blocked immediately.
+GITHUB_FAILED=0
+_aggregator_exit=0
+python3 -I "$AGGREGATOR" --period "$PERIOD" >"$records_file" 2>"$stderr_file" \
+    || _aggregator_exit=$?
+if [[ $_aggregator_exit -ne 0 ]]; then
+    if [[ $_aggregator_exit -eq 2 ]]; then
+        GITHUB_FAILED=1
+        echo "aggregate-metrics: WARNING: GitHub issues query failed -- lifecycle counts omitted from new rows" >&2
+    else
+        echo "aggregate-metrics: ERROR: metrics_aggregator.py failed (exit ${_aggregator_exit}):" >&2
+        cat -- "$stderr_file" >&2
+        echo "AI_AGILE_STATUS: blocked"
+        exit 0
+    fi
 fi
 if [[ -s "$stderr_file" ]]; then
-    echo "aggregate-metrics: metrics_aggregator.py stderr (non-fatal):" >&2
+    echo "aggregate-metrics: metrics_aggregator.py stderr:" >&2
     cat -- "$stderr_file" >&2
 fi
 
@@ -150,7 +165,11 @@ summary = " ".join(f"{k}={rec.get(k)!r}" for k in fields)
 print(f"  {summary}", file=sys.stderr)
 ' "$line"
     done < "$records_file"
-    echo "AI_AGILE_STATUS: complete"
+    if (( GITHUB_FAILED )); then
+        echo "AI_AGILE_STATUS: blocked"
+    else
+        echo "AI_AGILE_STATUS: complete"
+    fi
     exit 0
 fi
 
@@ -182,5 +201,10 @@ for i in "${!bucket_files[@]}"; do
     appended_total=$(( appended_total + bucket_record_count ))
 done
 
-echo "aggregate-metrics: appended ${appended_total} record(s) across ${bucket_count} bucket(s)" >&2
-echo "AI_AGILE_STATUS: complete"
+if (( GITHUB_FAILED )); then
+    echo "aggregate-metrics: appended ${appended_total} record(s) across ${bucket_count} bucket(s) (blocked: GitHub issues query failed)" >&2
+    echo "AI_AGILE_STATUS: blocked"
+else
+    echo "aggregate-metrics: appended ${appended_total} record(s) across ${bucket_count} bucket(s)" >&2
+    echo "AI_AGILE_STATUS: complete"
+fi
