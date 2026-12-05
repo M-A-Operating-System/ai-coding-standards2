@@ -74,6 +74,10 @@ parser.add_argument("--to", dest="to_date", default=None)
 parser.add_argument("--list-buckets", action="store_true")
 args = parser.parse_args()
 
+# Record every invocation's argv so tests can assert how the script calls us.
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "argv.log"), "a") as _log:
+    _log.write(json.dumps(sys.argv[1:]) + "\\n")
+
 records_file = os.environ.get("FAKE_AGGREGATOR_RECORDS", "")
 rows = []
 if records_file and os.path.isfile(records_file):
@@ -316,6 +320,22 @@ class TestScheduledRun:
         assert BUCKET1_START in ledger
         # Seed commit + one replace commit.
         assert _commit_count(agg_env["remote"]) == 2
+
+    def test_scheduled_run_passes_the_same_now_to_every_aggregator_call(self, agg_env):
+        """A run captures one timestamp, so listing buckets and computing rows
+        cannot straddle a bucket boundary (review finding on #817)."""
+        records = _make_records((BUCKET1_START, BUCKET1_END))
+        res = _run_agg(agg_env, records)
+        assert res.returncode == 0, res.stderr
+
+        log = (agg_env["tmp"] / "pipeline" / "argv.log").read_text().splitlines()
+        calls = [json.loads(line) for line in log]
+        assert len(calls) >= 2, calls
+        nows = []
+        for argv in calls:
+            assert "--now" in argv, argv
+            nows.append(argv[argv.index("--now") + 1])
+        assert len(set(nows)) == 1, nows
 
     def test_scheduled_idempotent_no_commit(self, agg_env):
         """R6b: second scheduled run with identical data produces no new commit."""

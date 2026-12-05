@@ -102,7 +102,7 @@ while :; do
 
     # Keep every row except those matching the removal criteria.
     if [[ "$MODE" == "aggregate" ]]; then
-        python3 -c "
+        python3 -I -c "
 import sys, json
 agg_keys = json.loads(sys.argv[1])
 key_set = {(k['period'], k['timestamp_start']) for k in agg_keys}
@@ -119,7 +119,7 @@ for line in sys.stdin:
     sys.stdout.write(line)
 " "$AGGREGATE_KEYS" < "$CONTENT" > "$FILTERED"
     else
-        python3 -c "
+        python3 -I -c "
 import sys, json
 rtype = sys.argv[1]
 issue = int(sys.argv[2])

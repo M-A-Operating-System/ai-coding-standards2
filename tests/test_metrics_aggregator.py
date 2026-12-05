@@ -1737,6 +1737,43 @@ class TestComputeLatestBucketRecords:
 _RANGE_NOW = _utc("2026-10-10T00:00:00Z")
 
 
+class TestBucketsInRangeWalkLimit:
+    """Review finding on #817: a range wider than the walk limit must fail loudly
+    instead of silently returning only the first `limit` buckets."""
+
+    _FAR_NOW = _utc("2030-01-01T00:00:00Z")
+
+    def test_range_wider_than_the_week_limit_raises(self):
+        from_date = _utc("2024-01-01T00:00:00Z")     # a Monday
+        to_date = _utc("2026-01-04T23:59:59Z")        # about 105 weeks later
+        with pytest.raises(ValueError, match="more than 52 week buckets"):
+            _buckets_in_range(from_date, to_date, "week", now=self._FAR_NOW)
+
+    def test_range_of_exactly_the_week_limit_is_allowed(self):
+        from_date = _utc("2024-01-01T00:00:00Z")     # a Monday
+        to_date = _utc("2024-12-29T23:59:59Z")        # Sunday ending week 52
+        buckets = _buckets_in_range(from_date, to_date, "week", now=self._FAR_NOW)
+        assert len(buckets) == _WALK_LIMITS["week"]
+
+    def test_range_wider_than_the_day_limit_raises(self):
+        from_date = _utc("2024-01-01T00:00:00Z")
+        to_date = _utc("2025-06-30T23:59:59Z")        # about 546 days
+        with pytest.raises(ValueError, match="more than 366 day buckets"):
+            _buckets_in_range(from_date, to_date, "day", now=self._FAR_NOW)
+
+    def test_cli_exits_nonzero_with_a_clear_message(self):
+        import subprocess, sys as _sys
+        script = os.path.join(os.path.dirname(__file__), "..", "pipeline", "metrics_aggregator.py")
+        res = subprocess.run(
+            [_sys.executable, "-I", script, "--period", "week",
+             "--from", "2024-01-01", "--to", "2026-01-04",
+             "--now", "2030-01-01T00:00:00Z", "--list-buckets"],
+            capture_output=True, text=True,
+        )
+        assert res.returncode != 0
+        assert "more than 52 week buckets" in res.stderr
+
+
 class TestBucketsInRange:
     def test_single_week_in_range(self):
         """Range covering one full week returns exactly one bucket."""

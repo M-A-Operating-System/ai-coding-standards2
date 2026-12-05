@@ -152,7 +152,10 @@ bucket_index="${tmpdir}/bucket_index.txt"
 # ---------------------------------------------------------------------------
 # Get the list of buckets to operate on (no ledger access here).
 # ---------------------------------------------------------------------------
-agg_args=("--period" "$PERIOD")
+# One timestamp for the whole run, passed to both aggregator calls, so a run that
+# straddles a bucket boundary cannot list one bucket and compute another.
+RUN_NOW=$(python3 -I -c "from datetime import datetime, timezone; print(datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'))")
+agg_args=("--period" "$PERIOD" "--now" "$RUN_NOW")
 if [[ -n "$FROM_DATE" ]]; then
     agg_args+=("--from" "$FROM_DATE" "--to" "$TO_DATE")
 fi

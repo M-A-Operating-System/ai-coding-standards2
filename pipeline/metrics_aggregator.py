@@ -839,6 +839,16 @@ def _buckets_in_range(
         if now is not None and bucket_end >= now:
             continue
         results.append((bucket_start, bucket_end))
+    else:
+        # The walk used all `limit` steps without leaving the range. If one more
+        # complete bucket still falls inside it, the range is wider than the walk
+        # limit: fail loudly instead of silently dropping the rest.
+        next_start, next_end = bucket_fn(from_date + step * (limit + 1))
+        if next_start <= to_date and (now is None or next_end < now):
+            raise ValueError(
+                f"range spans more than {limit} {period} buckets; "
+                f"narrow --from/--to to at most {limit} {period} buckets per run"
+            )
 
     return results
 
@@ -977,7 +987,11 @@ def main() -> None:
 
     if args.list_buckets:
         if from_date is not None and to_date is not None:
-            buckets = _buckets_in_range(from_date, to_date, args.period, now=now)
+            try:
+                buckets = _buckets_in_range(from_date, to_date, args.period, now=now)
+            except ValueError as exc:
+                print(f"ERROR: {exc}", file=sys.stderr)
+                sys.exit(1)
         else:
             bucket_fn = _BUCKET_FUNCS[args.period]
             start, end = bucket_fn(now)
@@ -1006,10 +1020,14 @@ def main() -> None:
             github_failed = True
 
     if from_date is not None and to_date is not None:
-        aggregates = compute_range_aggregates(
-            records, from_date, to_date, period=args.period,
-            github_issues=github_issues, now=now,
-        )
+        try:
+            aggregates = compute_range_aggregates(
+                records, from_date, to_date, period=args.period,
+                github_issues=github_issues, now=now,
+            )
+        except ValueError as exc:
+            print(f"ERROR: {exc}", file=sys.stderr)
+            sys.exit(1)
     else:
         aggregates = compute_latest_bucket_records(
             records, now, period=args.period, github_issues=github_issues,
