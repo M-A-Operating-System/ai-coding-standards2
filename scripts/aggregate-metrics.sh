@@ -91,7 +91,7 @@ if [[ -n "$FROM_DATE" || -n "$TO_DATE" ]]; then
 
     validation_err=$(python3 -I -c "
 import sys
-from datetime import date
+from datetime import date, datetime, timezone
 
 def parse(s):
     try:
@@ -101,7 +101,7 @@ def parse(s):
 
 f = parse(sys.argv[1])
 t = parse(sys.argv[2])
-today = date.today()
+today = datetime.now(timezone.utc).date()
 if f is None:
     print('unparseable --from date: ' + sys.argv[1])
 elif t is None:

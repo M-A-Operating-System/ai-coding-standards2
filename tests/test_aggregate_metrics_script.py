@@ -4,6 +4,7 @@ Covers the acceptance scenarios from the issue and
 docs/features/lifecycle-count-metrics-replace-path-with-date-range-parameters.md:
 
   R1 (range run single commit)      -> TestRangeRun.test_range_two_buckets_one_commit
+  R1 (empty bucket removes rows)    -> TestRangeRun.test_range_empty_bucket_removes_old_rows
   R2 (outside-range rows unchanged) -> TestRangeRun.test_range_leaves_outside_rows_unchanged
   R3a (single commit)               -> TestRangeRun.test_range_two_buckets_one_commit
   R3b (concurrent writer preserved) -> TestRangeRun.test_concurrent_writer_preserved
@@ -63,6 +64,7 @@ RANGE1_TO   = "2026-09-20"
 _FAKE_AGGREGATOR = """\
 #!/usr/bin/env python3
 import os, sys, argparse, json
+from datetime import date, timedelta
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--period", default="week")
@@ -86,20 +88,35 @@ if records_file and os.path.isfile(records_file):
                 pass
 
 if args.list_buckets:
-    seen_ordered = []
-    seen_set = set()
-    for r in rows:
-        ts_start = r.get("timestamp_start", "")
-        ts_end = r.get("timestamp_end", "")
-        if ts_start and ts_start not in seen_set:
-            seen_set.add(ts_start)
-            seen_ordered.append((ts_start, ts_end))
     if args.from_date and args.to_date:
-        for ts_start, ts_end in seen_ordered:
+        # Derive bucket boundaries by date arithmetic (matches _buckets_in_range).
+        from_d = date.fromisoformat(args.from_date)
+        to_d = date.fromisoformat(args.to_date)
+        if args.period == "week":
+            # Snap to the Monday on or before from_d.
+            cur = from_d - timedelta(days=from_d.weekday())
+            while cur <= to_d:
+                end = cur + timedelta(days=6)
+                print(cur.strftime("%Y-%m-%dT00:00:00Z") + "\\t" + end.strftime("%Y-%m-%dT23:59:59Z"))
+                cur += timedelta(weeks=1)
+        else:
+            cur = from_d
+            while cur <= to_d:
+                print(cur.strftime("%Y-%m-%dT00:00:00Z") + "\\t" + cur.strftime("%Y-%m-%dT23:59:59Z"))
+                cur += timedelta(days=1)
+    else:
+        # Scheduled: return only the most-recent bucket found in records.
+        seen_ordered = []
+        seen_set = set()
+        for r in rows:
+            ts_start = r.get("timestamp_start", "")
+            ts_end = r.get("timestamp_end", "")
+            if ts_start and ts_start not in seen_set:
+                seen_set.add(ts_start)
+                seen_ordered.append((ts_start, ts_end))
+        if seen_ordered:
+            ts_start, ts_end = seen_ordered[-1]
             print(ts_start + "\\t" + ts_end)
-    elif seen_ordered:
-        ts_start, ts_end = seen_ordered[-1]
-        print(ts_start + "\\t" + ts_end)
 else:
     for r in rows:
         print(json.dumps(r, separators=(",", ":")))
@@ -408,6 +425,24 @@ class TestRangeRun:
         assert res2.returncode == 0, res2.stderr
         assert "AI_AGILE_STATUS: complete" in res2.stdout
         assert _commit_count(agg_env["remote"]) == count_after_first
+
+    def test_range_empty_bucket_removes_old_rows(self, agg_env):
+        """R1: a bucket in the range that now yields no rows has its old rows removed."""
+        # Seed BUCKET1 aggregate rows into the ledger.
+        old_bucket1_row = _blended_row(BUCKET1_START, BUCKET1_END, cycle_id="old1")
+        _seed_ledger(agg_env["remote"], agg_env["clone"], old_bucket1_row + "\n")
+
+        # Fake records contain only BUCKET2 rows -- BUCKET1 produces nothing.
+        records = _make_records((BUCKET2_START, BUCKET2_END))
+        res = _run_agg(agg_env, records, extra_args=["--from", RANGE_FROM, "--to", RANGE_TO])
+
+        assert res.returncode == 0, res.stderr
+        assert "AI_AGILE_STATUS: complete" in res.stdout
+        ledger = _ledger(agg_env["remote"])
+        # BUCKET1 old row must be gone.
+        assert BUCKET1_START not in ledger, "old BUCKET1 rows should have been removed"
+        # BUCKET2 new row must be present.
+        assert BUCKET2_START in ledger
 
     def test_concurrent_writer_preserved(self, agg_env):
         """R3b: a step record appended by a concurrent writer is preserved after push rejection."""
