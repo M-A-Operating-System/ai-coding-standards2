@@ -297,8 +297,8 @@
       "chart_type": "line",
       "title": "Value-add ratio",
       "ylabel": "ratio (0-1)",
-      "description": "compute_value_add_ratio: the average (value-add cost / total cost) ratio across issues in the bucket, with the spike carve-out rules from issue #533 applied.",
-      "business_description": "The share of agent invocations in the period classified as value-add work (feature or research) rather than overhead, with a spike carve-out applied by the metrics aggregator."
+      "description": "compute_value_add_ratio: the average (value_add_cost / total_cost) ratio across issues in the bucket. value_add_cost per issue sums total_cost_usd for agents with value_add=ALL (every run counts) plus the earliest-timestamped run per agent with value_add=FIRST; agents with value_add=NEVER or absent from pipeline.json contribute 0. Per-agent value_add is declared in pipeline.json (issue #762).",
+      "business_description": "The share of agent spending in the period attributed to value-add pipeline steps, as declared per-agent in pipeline.json. Steps classified ALL count every run; steps classified FIRST count only the initial run per issue; all other steps contribute 0."
     },
     "ratio_classification_mix": {
       "type": "number",

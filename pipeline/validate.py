@@ -305,6 +305,35 @@ def validate_named_scripts_exist(pipeline: dict, repo_root: Path) -> list[str]:
     return errors
 
 
+_VALID_VALUE_ADD = frozenset({"NEVER", "FIRST", "ALL"})
+
+
+def validate_value_add_field(pipeline: dict) -> list[str]:
+    """Every step must declare value_add as one of NEVER, FIRST, or ALL.
+
+    Absent or invalid values are both rejected: absent means the step was
+    added before this field existed and was never classified, and an integer
+    or lowercase string signals a copy-paste error that must not silently
+    pass validation (R2, R3 from issue #762 -- supersedes issue #130's
+    value_classification approach).
+    """
+    errors = []
+    for entry in steps(pipeline):
+        agent = entry.get("agent", "<unknown>")
+        value_add = entry.get("value_add")
+        if value_add is None:
+            errors.append(
+                f"step '{agent}' is missing required 'value_add' field "
+                f"(must be one of: {', '.join(sorted(_VALID_VALUE_ADD))})"
+            )
+        elif value_add not in _VALID_VALUE_ADD:
+            errors.append(
+                f"step '{agent}' has invalid value_add '{value_add}' "
+                f"(must be one of: {', '.join(sorted(_VALID_VALUE_ADD))})"
+            )
+    return errors
+
+
 def validate_no_step_grants_itself_a_lifecycle_or_gate_label(
     pipeline: dict, statuses_path: Path,
 ) -> list[str]:
@@ -400,6 +429,7 @@ def main() -> int:
     all_errors += validate_acyclic(pipeline)
     all_errors += validate_flow_naming(pipeline)
     all_errors += validate_naming_tokens(pipeline)
+    all_errors += validate_value_add_field(pipeline)
     all_errors += validate_no_step_grants_itself_a_lifecycle_or_gate_label(
         pipeline, args.statuses,
     )
