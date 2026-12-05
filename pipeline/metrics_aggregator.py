@@ -111,10 +111,9 @@ def fetch_github_issues(repo: str) -> list:
     """
     result = subprocess.run(
         [
-            "gh", "api", f"repos/{repo}/issues",
+            "gh", "api", "--method", "GET",
+            f"repos/{repo}/issues?state=all&per_page=100",
             "--paginate",
-            "-f", "state=all",
-            "-f", "per_page=100",
             "--jq", ".[]",
         ],
         capture_output=True,
