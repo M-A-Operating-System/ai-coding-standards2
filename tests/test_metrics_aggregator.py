@@ -39,6 +39,7 @@ from metrics_aggregator import (
     METRICS_AGGREGATOR_ID,
     _BUCKET_FUNCS,
     _WALK_LIMITS,
+    _buckets_in_range,
     _load_value_add_map,
     _parse_ts,
     already_aggregated,
@@ -46,9 +47,11 @@ from metrics_aggregator import (
     compute_classification_mix,
     compute_coder_reinvocation_ratio,
     compute_issues_worked,
+    compute_latest_bucket_records,
     compute_lifecycle_counts,
     compute_per_agent_records,
     compute_period_aggregates,
+    compute_range_aggregates,
     compute_value_add_ratio,
     compute_weekly_aggregates,
     day_bucket,
@@ -1681,3 +1684,171 @@ class TestLifecycleMetricsDictionarySchema:
             assert name not in derived, (
                 f"{name!r} must not appear in derived_metrics (report loads that section)"
             )
+
+
+# ---------------------------------------------------------------------------
+# Tests for compute_latest_bucket_records (issue #817)
+# ---------------------------------------------------------------------------
+
+class TestComputeLatestBucketRecords:
+    """compute_latest_bucket_records always returns the latest complete bucket,
+    even when already_aggregated() would return True (for idempotent replace)."""
+
+    def test_returns_rows_even_when_already_aggregated(self):
+        """When the latest bucket already has aggregate rows, still returns new rows."""
+        in_rec = _raw_record("01_product_docs/issue-classifier", _IN_BUCKET_TS)
+        existing_agg = {
+            "agent_id": METRICS_AGGREGATOR_ID, "period": "week",
+            "timestamp_start": _BUCKET_START, "timestamp_end": _BUCKET_END,
+        }
+        all_records = [in_rec, existing_agg]
+        result = compute_latest_bucket_records(all_records, _NOW)
+        # Must still return rows (not empty) because it ignores already_aggregated.
+        assert result, "expected rows from compute_latest_bucket_records even when already aggregated"
+        blended = next(r for r in result if r["agent_id"] == METRICS_AGGREGATOR_ID)
+        assert blended["timestamp_start"] == _BUCKET_START
+
+    def test_returns_empty_when_no_data(self):
+        """No step records and no github_issues -> empty result."""
+        result = compute_latest_bucket_records([], _NOW)
+        assert result == []
+
+    def test_returns_single_latest_bucket(self):
+        """Returns rows for the latest complete bucket only (not a backward walk)."""
+        # Two distinct buckets: latest (week of Sep 28) and earlier (week of Sep 21).
+        in_rec_latest = _raw_record("01_product_docs/issue-classifier", _IN_BUCKET_TS)
+        in_rec_older = _raw_record(
+            "01_product_docs/prd-writer",
+            "2026-09-22T12:00:00Z",
+            github_issue_number=2,
+        )
+        result = compute_latest_bucket_records([in_rec_latest, in_rec_older], _NOW)
+        # Only the latest bucket (Sep 28) should appear.
+        agent_ids = {r["agent_id"] for r in result if r["agent_id"] != METRICS_AGGREGATOR_ID}
+        assert "01_product_docs/issue-classifier" in agent_ids
+        # The older bucket agent should NOT appear (different bucket).
+        assert "01_product_docs/prd-writer" not in agent_ids
+
+
+# ---------------------------------------------------------------------------
+# Tests for _buckets_in_range and compute_range_aggregates (issue #817)
+# ---------------------------------------------------------------------------
+
+_RANGE_NOW = _utc("2026-10-10T00:00:00Z")
+
+
+class TestBucketsInRangeWalkLimit:
+    """Review finding on #817: a range wider than the walk limit must fail loudly
+    instead of silently returning only the first `limit` buckets."""
+
+    _FAR_NOW = _utc("2030-01-01T00:00:00Z")
+
+    def test_range_wider_than_the_week_limit_raises(self):
+        from_date = _utc("2024-01-01T00:00:00Z")     # a Monday
+        to_date = _utc("2026-01-04T23:59:59Z")        # about 105 weeks later
+        with pytest.raises(ValueError, match="more than 52 week buckets"):
+            _buckets_in_range(from_date, to_date, "week", now=self._FAR_NOW)
+
+    def test_range_of_exactly_the_week_limit_is_allowed(self):
+        from_date = _utc("2024-01-01T00:00:00Z")     # a Monday
+        to_date = _utc("2024-12-29T23:59:59Z")        # Sunday ending week 52
+        buckets = _buckets_in_range(from_date, to_date, "week", now=self._FAR_NOW)
+        assert len(buckets) == _WALK_LIMITS["week"]
+
+    def test_range_wider_than_the_day_limit_raises(self):
+        from_date = _utc("2024-01-01T00:00:00Z")
+        to_date = _utc("2025-06-30T23:59:59Z")        # about 546 days
+        with pytest.raises(ValueError, match="more than 366 day buckets"):
+            _buckets_in_range(from_date, to_date, "day", now=self._FAR_NOW)
+
+    def test_cli_exits_nonzero_with_a_clear_message(self):
+        import subprocess, sys as _sys
+        script = os.path.join(os.path.dirname(__file__), "..", "pipeline", "metrics_aggregator.py")
+        res = subprocess.run(
+            [_sys.executable, "-I", script, "--period", "week",
+             "--from", "2024-01-01", "--to", "2026-01-04",
+             "--now", "2030-01-01T00:00:00Z", "--list-buckets"],
+            capture_output=True, text=True,
+        )
+        assert res.returncode != 0
+        assert "more than 52 week buckets" in res.stderr
+
+
+class TestBucketsInRange:
+    def test_single_week_in_range(self):
+        """Range covering one full week returns exactly one bucket."""
+        from_date = _utc("2026-09-28T00:00:00Z")
+        to_date = _utc("2026-10-04T23:59:59Z")
+        buckets = _buckets_in_range(from_date, to_date, "week", now=_RANGE_NOW)
+        assert len(buckets) == 1
+        start, end = buckets[0]
+        assert start == _utc("2026-09-28T00:00:00Z")
+
+    def test_two_weeks_in_range(self):
+        """Range spanning two weeks returns two buckets, oldest first."""
+        from_date = _utc("2026-09-14T00:00:00Z")
+        to_date = _utc("2026-09-27T23:59:59Z")
+        buckets = _buckets_in_range(from_date, to_date, "week", now=_RANGE_NOW)
+        assert len(buckets) == 2
+        assert buckets[0][0] == _utc("2026-09-14T00:00:00Z")
+        assert buckets[1][0] == _utc("2026-09-21T00:00:00Z")
+
+    def test_range_mid_week_boundaries(self):
+        """from/to don't have to align with week boundaries; partial overlaps included."""
+        from_date = _utc("2026-09-15T00:00:00Z")
+        to_date = _utc("2026-09-22T00:00:00Z")
+        buckets = _buckets_in_range(from_date, to_date, "week", now=_RANGE_NOW)
+        starts = [b[0] for b in buckets]
+        # Sep 14-20 overlaps from Sep 15.
+        assert _utc("2026-09-14T00:00:00Z") in starts
+        # Sep 21-27 overlaps to Sep 22.
+        assert _utc("2026-09-21T00:00:00Z") in starts
+
+    def test_incomplete_bucket_excluded(self):
+        """A bucket whose end is after `now` is excluded from the range."""
+        from_date = _utc("2026-09-28T00:00:00Z")
+        to_date = _utc("2026-10-20T00:00:00Z")
+        now = _utc("2026-10-06T00:00:00Z")
+        buckets = _buckets_in_range(from_date, to_date, "week", now=now)
+        # Week Sep 28-Oct 4 is complete; week Oct 5-11 is incomplete.
+        starts = [b[0] for b in buckets]
+        assert _utc("2026-09-28T00:00:00Z") in starts
+        assert _utc("2026-10-05T00:00:00Z") not in starts
+
+
+class TestComputeRangeAggregates:
+    def test_range_includes_already_aggregated_buckets(self):
+        """compute_range_aggregates does not stop at already-aggregated buckets."""
+        in_rec = _raw_record("01_product_docs/issue-classifier", _IN_BUCKET_TS)
+        existing_agg = {
+            "agent_id": METRICS_AGGREGATOR_ID, "period": "week",
+            "timestamp_start": _BUCKET_START, "timestamp_end": _BUCKET_END,
+        }
+        from_date = _utc(_BUCKET_START)
+        to_date = _utc(_BUCKET_END)
+        result = compute_range_aggregates(
+            [in_rec, existing_agg], from_date, to_date, period="week", now=_RANGE_NOW,
+        )
+        assert result, "expected rows even when bucket is already aggregated"
+
+    def test_range_empty_bucket_produces_no_rows(self):
+        """A bucket in range with no data produces no rows (old rows must be removed by caller)."""
+        from_date = _utc(_BUCKET_START)
+        to_date = _utc(_BUCKET_END)
+        result = compute_range_aggregates([], from_date, to_date, period="week", now=_RANGE_NOW)
+        assert result == []
+
+    def test_range_two_buckets_oldest_first(self):
+        """Records are returned oldest-first across two buckets."""
+        b1_ts = "2026-09-15T12:00:00Z"
+        b2_ts = "2026-09-22T12:00:00Z"
+        records = [
+            _raw_record("03_execute/coder", b1_ts, github_issue_number=1),
+            _raw_record("03_execute/coder", b2_ts, github_issue_number=2),
+        ]
+        from_date = _utc("2026-09-14T00:00:00Z")
+        to_date = _utc("2026-09-27T23:59:59Z")
+        result = compute_range_aggregates(records, from_date, to_date, period="week", now=_RANGE_NOW)
+        blended = [r for r in result if r["agent_id"] == METRICS_AGGREGATOR_ID]
+        assert len(blended) == 2
+        assert blended[0]["timestamp_start"] < blended[1]["timestamp_start"]
