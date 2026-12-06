@@ -91,6 +91,8 @@ if records_file and os.path.isfile(records_file):
             except Exception:
                 pass
 
+exit_code = int(os.environ.get("FAKE_AGGREGATOR_EXIT_CODE", "0"))
+
 if args.list_buckets:
     if args.from_date and args.to_date:
         # Derive bucket boundaries by date arithmetic (matches _buckets_in_range).
@@ -121,9 +123,13 @@ if args.list_buckets:
         if seen_ordered:
             ts_start, ts_end = seen_ordered[-1]
             print(ts_start + "\\t" + ts_end)
+    # list-buckets always exits 0; FAKE_AGGREGATOR_EXIT_CODE applies only to
+    # the main computation call.
+    sys.exit(0)
 else:
     for r in rows:
         print(json.dumps(r, separators=(",", ":")))
+    sys.exit(exit_code)
 """
 
 
@@ -665,3 +671,75 @@ class TestDateValidation:
             env=script_env, cwd=str(agg_env["clone"]), capture_output=True, text=True,
         )
         assert res.returncode != 0
+
+
+class TestGitHubFailure:
+    """GitHub failure when existing bucket already has lifecycle counts.
+
+    Verifies the fail-closed requirement: a bucket that already holds lifecycle
+    counts must not be replaced by count-less rows when the GitHub query fails
+    (RV-001 / RV-002 from review-cycle:2).
+    """
+
+    def _run_agg_github_fail(self, env, records_content, period="week", extra_args=None):
+        """Run aggregate-metrics.sh with FAKE_AGGREGATOR_EXIT_CODE=2 (GitHub failure)."""
+        records_file = env["tmp"] / "fake_records_ghfail.jsonl"
+        records_file.write_text(records_content)
+        script_env = {
+            "PATH": os.environ["PATH"],
+            "HOME": os.environ.get("HOME", str(env["clone"])),
+            "FAKE_AGGREGATOR_RECORDS": str(records_file),
+            "FAKE_AGGREGATOR_EXIT_CODE": "2",
+            "GIT_COMMITTER_NAME": "t",
+            "GIT_COMMITTER_EMAIL": "t@t",
+            "GIT_AUTHOR_NAME": "t",
+            "GIT_AUTHOR_EMAIL": "t@t",
+        }
+        cmd = ["bash", str(env["scripts_dir"] / "aggregate-metrics.sh"), "--period", period]
+        if extra_args:
+            cmd.extend(extra_args)
+        return subprocess.run(
+            cmd, env=script_env, cwd=str(env["clone"]), capture_output=True, text=True,
+        )
+
+    def test_github_failure_preserves_existing_lifecycle_counts(self, agg_env):
+        """When GitHub fails and the existing bucket already has lifecycle counts,
+        the replace is skipped, the status is blocked, and the counts are preserved.
+        """
+        # Seed the ledger with a blended row that carries lifecycle count fields.
+        existing_row = _blended_row(
+            BUCKET1_START, BUCKET1_END,
+            count_issues_created=2, count_issues_open=10,
+        )
+        _seed_ledger(agg_env["remote"], agg_env["clone"], existing_row + "\n")
+        commits_before = _commit_count(agg_env["remote"])
+
+        # Fake aggregator emits count-less rows but exits 2 (GitHub failure).
+        records = _make_records((BUCKET1_START, BUCKET1_END))
+        res = self._run_agg_github_fail(agg_env, records)
+
+        assert res.returncode == 0, res.stderr
+        # Must report blocked (not complete).
+        assert "AI_AGILE_STATUS: blocked" in res.stdout
+        assert "AI_AGILE_STATUS: complete" not in res.stdout
+        # No new commit -- the existing counts must not have been overwritten.
+        assert _commit_count(agg_env["remote"]) == commits_before
+        # Existing lifecycle counts are still in the ledger.
+        ledger = _ledger(agg_env["remote"])
+        assert '"count_issues_created":2' in ledger or '"count_issues_created": 2' in ledger
+
+    def test_github_failure_new_bucket_still_writes_step_aggregates(self, agg_env):
+        """When GitHub fails and the target bucket has no existing lifecycle counts,
+        the replace proceeds (writing count-less step aggregates) and reports blocked.
+        """
+        # No seed -- the bucket has never been aggregated.
+        records = _make_records((BUCKET1_START, BUCKET1_END))
+        res = self._run_agg_github_fail(agg_env, records)
+
+        assert res.returncode == 0, res.stderr
+        # Reports blocked due to the GitHub failure.
+        assert "AI_AGILE_STATUS: blocked" in res.stdout
+        # The step aggregate row was still written.
+        ledger = _ledger(agg_env["remote"])
+        assert ledger is not None
+        assert BUCKET1_START in ledger

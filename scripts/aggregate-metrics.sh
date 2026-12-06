@@ -356,6 +356,20 @@ if (( rows_changed == 0 )); then
 fi
 
 # ---------------------------------------------------------------------------
+# Fail-closed: when GitHub query failed, do not replace buckets that already
+# carry lifecycle counts in the ledger -- writing count-less rows would destroy
+# that data.  Buckets with no existing lifecycle counts (new buckets, or buckets
+# aggregated before lifecycle metrics were added) may still be replaced.
+# ---------------------------------------------------------------------------
+if (( GITHUB_FAILED )); then
+    if echo "$existing_normalized" | grep -q '"count_issues_created"'; then
+        echo "aggregate-metrics: GitHub query failed and existing rows already carry lifecycle counts -- skipping replace to preserve them" >&2
+        echo "AI_AGILE_STATUS: blocked"
+        exit 0
+    fi
+fi
+
+# ---------------------------------------------------------------------------
 # Commit all replaced buckets in one atomic replace call.
 # ---------------------------------------------------------------------------
 range_label="${PERIOD}"
