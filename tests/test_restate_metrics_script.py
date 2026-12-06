@@ -98,6 +98,9 @@ _FAKE_AGG = """\
 set -euo pipefail
 LOG="${FAKE_AGG_LOG:-/dev/null}"
 printf '%s\\n' "$*" >> "$LOG"
+if [[ -n "${FAKE_AGG_NO_OUTPUT:-}" ]]; then
+    exit 0
+fi
 # Check whether this window should fail
 FAIL_WINDOW="${FAKE_AGG_FAIL_WINDOW:-}"
 FROM_ARG=""
@@ -776,4 +779,66 @@ class TestRangeIsolation:
                     and '"agent_id":"metrics-aggregator"' in l]
         assert len(in_range) == 1, in_range
         assert json.loads(in_range[0])["count_issues_worked"] == 1
+
+
+# ---------------------------------------------------------------------------
+# Hotfix #833: review findings on restate-metrics.sh
+# ---------------------------------------------------------------------------
+class TestDatesAreValidatedBeforeAnyRemoteOperation:
+    """Invalid explicit dates must fail with the date error even when origin is
+    unreachable: proof that no git remote operation ran first."""
+
+    @pytest.mark.parametrize("args,expected", [
+        (["--from", "2026-09-20", "--to", "2026-09-14"], "is after --to"),
+        (["--from", "not-a-date", "--to", "2026-09-14"], "unparseable --from"),
+        (["--from", "2026-09-14", "--to", "garbage"], "unparseable --to"),
+        (["--from", "2999-01-01", "--to", "2999-01-02"], "must be in the past"),
+        (["--to", "2999-01-02"], "must be in the past"),
+    ])
+    def test_invalid_dates_fail_before_git_remote_operations(self, env, args, expected):
+        _git("remote", "set-url", "origin", str(env["tmp"] / "no-such-remote.git"), cwd=env["clone"])
+        res = _run(env, args)
+        assert res.returncode != 0
+        assert expected in res.stderr, res.stderr
+        assert "metrics branch" not in res.stderr
+        assert "AI_AGILE_STATUS:" not in res.stdout
+
+
+class TestWindowSplitFailureFailsClosed:
+    def test_a_failed_split_blocks_and_runs_no_aggregate_step(self, env):
+        shim_dir = env["tmp"] / "shim"
+        shim_dir.mkdir()
+        real_python = shutil.which("python3")
+        shim = shim_dir / "python3"
+        # Fail only the window-splitting snippet; delegate everything else.
+        shim.write_text(
+            "#!/usr/bin/env bash\n"
+            'for a in "$@"; do\n'
+            '  if [[ "$a" == *"first_monday"* ]]; then exit 1; fi\n'
+            "done\n"
+            f'exec "{real_python}" "$@"\n'
+        )
+        shim.chmod(0o755)
+        agg_log = env["tmp"] / "agg.log"
+        res = _run(env, ["--from", "2026-09-14", "--to", "2026-09-27",
+                         "--periods", "week", "--skip-pdd"],
+                   {"FAKE_AGG_LOG": str(agg_log),
+                    "PATH": f"{shim_dir}:{os.environ['PATH']}"})
+        assert res.returncode != 0
+        assert "could not compute week windows" in res.stderr
+        assert "AI_AGILE_STATUS: blocked" in res.stdout
+        assert "AI_AGILE_STATUS: complete" not in res.stdout
+        assert not agg_log.exists() or agg_log.read_text().strip() == ""
+
+
+class TestSilentStepProducesNoBlankLine:
+    def test_no_blank_line_when_a_step_prints_nothing(self, env):
+        res = _run(env, ["--from", "2026-09-14", "--to", "2026-09-20",
+                         "--periods", "week", "--skip-pdd"],
+                   {"FAKE_AGG_NO_OUTPUT": "1"})
+        # A silent step has no status line, so the run fails closed ...
+        assert res.returncode != 0
+        assert "AI_AGILE_STATUS: blocked" in res.stdout
+        # ... and must not emit a stray empty line.
+        assert "\n\n" not in res.stdout, repr(res.stdout)
 

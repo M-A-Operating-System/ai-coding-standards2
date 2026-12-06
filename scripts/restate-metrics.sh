@@ -113,6 +113,40 @@ while [[ $# -gt 0 ]]; do
 done
 
 # ---------------------------------------------------------------------------
+# Validate explicitly supplied dates before anything else, so invalid input can
+# never cause a remote git operation. Defaults are validated after they resolve.
+# ---------------------------------------------------------------------------
+_early_err=$(python3 -I -c "
+import sys
+from datetime import date, datetime, timezone
+
+def parse(s):
+    try:
+        return date.fromisoformat(s)
+    except (ValueError, AttributeError):
+        return None
+
+raw_from, raw_to = sys.argv[1], sys.argv[2]
+today = datetime.now(timezone.utc).date()
+f = parse(raw_from) if raw_from else None
+t = parse(raw_to) if raw_to else None
+if raw_from and f is None:
+    print('unparseable --from date: ' + raw_from)
+elif raw_to and t is None:
+    print('unparseable --to date: ' + raw_to)
+elif f is not None and t is not None and f > t:
+    print('--from (' + raw_from + ') is after --to (' + raw_to + ')')
+elif f is not None and f >= today:
+    print('--from date (' + raw_from + ') must be in the past')
+elif t is not None and t >= today:
+    print('--to date (' + raw_to + ') must be in the past')
+" "$FROM_DATE" "$TO_DATE" 2>&1 || true)
+if [[ -n "$_early_err" ]]; then
+    echo "restate-metrics: ERROR: ${_early_err}" >&2
+    exit 1
+fi
+
+# ---------------------------------------------------------------------------
 # Validate --periods before touching anything
 # ---------------------------------------------------------------------------
 PERIOD_LIST=()
@@ -296,7 +330,9 @@ _run_step() {
     _out=$("$@" 2>&1) || _rc=$?
     _STEP_STATUS=$(printf '%s\n' "$_out" | grep '^AI_AGILE_STATUS:' | tail -1 | sed 's/^AI_AGILE_STATUS: *//')
     # Relay the step's output, suppressing its AI_AGILE_STATUS line (we emit one at the end)
-    printf '%s\n' "$_out" | grep -v '^AI_AGILE_STATUS:' || true
+    if [[ -n "$_out" ]]; then
+        printf '%s\n' "$_out" | grep -v '^AI_AGILE_STATUS:' || true
+    fi
     # A non-zero exit is always a failure, even if the step printed "complete"
     # first; a missing status line is a failure too.
     if (( _rc != 0 )) || [[ "$_STEP_STATUS" != "complete" ]]; then
@@ -326,6 +362,13 @@ fi
 
 # Steps 2+: aggregate metrics per period, split into walk-limit windows
 for _period in "${PERIOD_LIST[@]}"; do
+    # Compute the windows first so a failure is seen (process substitution would
+    # swallow the exit status and leave a zero-window "complete" run).
+    if ! _windows=$(_split_windows "$_period" "$FROM_DATE" "$TO_DATE") || [[ -z "$_windows" ]]; then
+        echo "restate-metrics: ERROR: could not compute ${_period} windows for ${FROM_DATE}..${TO_DATE}" >&2
+        echo "AI_AGILE_STATUS: blocked"
+        exit 1
+    fi
     while IFS=$'\t' read -r _win_from _win_to; do
         WINDOWS_RUN=$((WINDOWS_RUN + 1))
 
@@ -338,7 +381,7 @@ for _period in "${PERIOD_LIST[@]}"; do
             exit 1
         fi
         STEPS_RUN=$((STEPS_RUN + 1))
-    done < <(_split_windows "$_period" "$FROM_DATE" "$TO_DATE")
+    done <<< "$_windows"
 done
 
 # ---------------------------------------------------------------------------
