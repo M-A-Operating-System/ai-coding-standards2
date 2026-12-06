@@ -57,6 +57,9 @@ from pipeline_orchestrator import (
     _issue_is_open,
     _clear_satisfied_blocks,
     _is_blocked_from_starting,
+    _reclaim_stale_wip,
+    _wip_lease_seconds,
+    WIP_RECLAIM_GRACE_SECONDS,
 )
 
 
@@ -598,6 +601,127 @@ class TestSeedComponentClaimsAttribution:
         claims = _seed_component_claims(work_items)
         desc = claims.block_description(frozenset({"component:api"}))
         assert "#42" in desc
+
+
+# ---------------------------------------------------------------------------
+# TestReclaimStaleWip  (issue #824 — R4 structural requirement)
+# ---------------------------------------------------------------------------
+
+def _make_opening_announcement(agent_name: str, started_at: str) -> str:
+    """Build a minimal opening-announcement comment body for _wip_held_since."""
+    import json as _json
+    payload = {
+        "session_id": "test-session",
+        "agent": agent_name,
+        "phase": "start",
+        "started_at": started_at,
+        "intent": "test",
+    }
+    return (
+        f"<!-- ai-agile/announcement/v1 by {agent_name} -->\n"
+        f"```json\n"
+        f"{_json.dumps(payload, indent=2)}\n"
+        f"```"
+    )
+
+
+class TestReclaimStaleWip:
+    """_reclaim_stale_wip removes :wip and applies :failed when the lease is exceeded."""
+
+    def _make_gh_with_comment(self, agent_name: str, started_at: str) -> MagicMock:
+        gh = MagicMock()
+        gh.list_comment_bodies = MagicMock(
+            return_value=[_make_opening_announcement(agent_name, started_at)]
+        )
+        gh.remove_label = MagicMock()
+        gh.add_label = MagicMock()
+        gh.post_comment = MagicMock()
+        return gh
+
+    def _make_coder_agent(self) -> AgentDef:
+        agent = _make_agent_def("03_execute/coder")
+        agent.max_wall_seconds = 100
+        agent.max_retries = 0
+        return agent
+
+    def test_stale_wip_is_reclaimed_when_lease_exceeded(self):
+        """A :wip held beyond its lease is removed and :failed applied."""
+        from datetime import datetime, timezone, timedelta
+        agent = self._make_coder_agent()
+        lease = _wip_lease_seconds(agent)
+        stale_time = datetime.now(timezone.utc) - timedelta(seconds=lease + 60)
+        started_at = stale_time.strftime("%Y-%m-%dT%H:%M:%SZ")
+        gh = self._make_gh_with_comment("03_execute/coder", started_at)
+        work_item = _make_work_item_with_labels(99, {"coder:wip"})
+        labels = set(work_item.labels)
+
+        result_labels = _reclaim_stale_wip(
+            gh, [agent], work_item, labels, "owner/repo", "test-session"
+        )
+
+        assert "coder:wip" not in result_labels
+        assert "coder:failed" in result_labels
+        add_calls = [str(c) for c in gh.add_label.call_args_list]
+        assert any("coder:failed" in c for c in add_calls)
+
+    def test_fresh_wip_is_not_reclaimed_within_lease(self):
+        """A :wip held within its lease is left alone."""
+        from datetime import datetime, timezone, timedelta
+        agent = self._make_coder_agent()
+        lease = _wip_lease_seconds(agent)
+        fresh_time = datetime.now(timezone.utc) - timedelta(seconds=lease - 60)
+        started_at = fresh_time.strftime("%Y-%m-%dT%H:%M:%SZ")
+        gh = self._make_gh_with_comment("03_execute/coder", started_at)
+        work_item = _make_work_item_with_labels(99, {"coder:wip"})
+        labels = set(work_item.labels)
+
+        result_labels = _reclaim_stale_wip(
+            gh, [agent], work_item, labels, "owner/repo", "test-session"
+        )
+
+        assert "coder:wip" in result_labels
+        assert "coder:failed" not in result_labels
+        add_calls = [str(c) for c in gh.add_label.call_args_list]
+        assert not any("coder:failed" in c for c in add_calls)
+
+    def test_no_wip_label_means_no_reclaim(self):
+        """An item without :wip is not touched."""
+        agent = self._make_coder_agent()
+        gh = MagicMock()
+        work_item = _make_work_item_with_labels(99, {"coder:complete"})
+        labels = set(work_item.labels)
+
+        result_labels = _reclaim_stale_wip(
+            gh, [agent], work_item, labels, "owner/repo", "test-session"
+        )
+
+        assert result_labels == {"coder:complete"}
+        gh.list_comment_bodies.assert_not_called()
+
+
+# ---------------------------------------------------------------------------
+# TestBlockDescriptionUntaggedIncoming  (issue #824 — RV-002)
+# ---------------------------------------------------------------------------
+
+class TestBlockDescriptionUntaggedIncoming:
+    """block_description returns a useful message when an untagged item is blocked
+    by specific-component claims rather than an everything-claimant."""
+
+    def test_untagged_incoming_blocked_by_component_claim(self):
+        """Empty components blocked by claimed components returns informative message."""
+        conc = ComponentClaims()
+        conc.claim({"component:api"}, claimant=(42, "in-flight :wip"))
+        desc = conc.block_description(frozenset())
+        assert "no component: label" in desc
+        assert "component:api" in desc
+
+    def test_untagged_incoming_blocked_by_multiple_components(self):
+        conc = ComponentClaims()
+        conc.claim({"component:api", "component:ui"})
+        desc = conc.block_description(frozenset())
+        assert "no component: label" in desc
+        assert "component:api" in desc
+        assert "component:ui" in desc
 
 
 # ---------------------------------------------------------------------------

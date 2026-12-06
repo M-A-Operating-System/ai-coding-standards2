@@ -140,7 +140,7 @@ When no component label could be determined (omit it rather than including an em
 {
   "outcome": "complete",
   "summary": "Classified issue #${ISSUE_NUMBER} as {classification}; required fields present.",
-  "output": "## Issue classification\n\n**Classification:** {security | bug | enhancement | tech-dead | spike}\n\n**Rationale:** {one or two sentences naming the signals in the body that led to this classification}\n\nThis issue passes initial validation. `prd-writer` will run next.",
+  "output": "## Issue classification\n\n**Classification:** {security | bug | enhancement | tech-debt | spike}\n\n**Rationale:** {one or two sentences naming the signals in the body that led to this classification}\n\nThis issue passes initial validation. `prd-writer` will run next.",
   "label_requests": [
     {"issue": null, "add": ["classification: {classification}"], "remove": []}
   ]

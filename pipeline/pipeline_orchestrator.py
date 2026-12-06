@@ -425,6 +425,11 @@ class ComponentClaims:
                 num, reason = self.everything_claimant
                 return f"blocked by #{num} ({reason})"
             return "untagged in-flight item holds everything"
+        if not components:
+            return (
+                "item has no component: label; blocked while "
+                f"component(s) in use: {', '.join(sorted(self.claimed))}"
+            )
         blocked = set(components) & self.claimed
         if not blocked:
             return "blocked (unknown reason)"
