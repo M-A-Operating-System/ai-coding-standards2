@@ -40,6 +40,7 @@ from metrics_aggregator import (
     _BUCKET_FUNCS,
     _WALK_LIMITS,
     _buckets_in_range,
+    _gh_env,
     _load_value_add_map,
     _parse_ts,
     already_aggregated,
@@ -1831,6 +1832,38 @@ class TestComputeRangeAggregates:
         )
         assert result, "expected rows even when bucket is already aggregated"
 
+    def test_range_blended_rows_carry_count_fields(self):
+        """Gherkin R1: every blended row from a range run has the GitHub counts."""
+        b1_ts = "2026-09-15T12:00:00Z"
+        b2_ts = "2026-09-22T12:00:00Z"
+        records = [
+            _raw_record("03_execute/coder", b1_ts, github_issue_number=1),
+            _raw_record("03_execute/coder", b2_ts, github_issue_number=2),
+        ]
+        issues = [
+            # #1 opened in week 1, completed in week 2.
+            _gh_issue(1, "2026-09-15T09:00:00Z", "2026-09-23T09:00:00Z", "completed"),
+            # #2 opened in week 1 and still open.
+            _gh_issue(2, "2026-09-16T09:00:00Z"),
+        ]
+        from_date = _utc("2026-09-14T00:00:00Z")
+        to_date = _utc("2026-09-27T23:59:59Z")
+        result = compute_range_aggregates(
+            records, from_date, to_date, period="week",
+            github_issues=issues, now=_RANGE_NOW,
+        )
+        blended = [r for r in result if r["agent_id"] == METRICS_AGGREGATOR_ID]
+        assert len(blended) == 2
+        for row in blended:
+            for field in ("count_issues_created", "count_issues_complete",
+                          "count_issues_cancelled", "count_issues_open"):
+                assert field in row, (field, row)
+        week1, week2 = blended
+        assert (week1["count_issues_created"], week1["count_issues_complete"],
+                week1["count_issues_cancelled"], week1["count_issues_open"]) == (2, 0, 0, 2)
+        assert (week2["count_issues_created"], week2["count_issues_complete"],
+                week2["count_issues_cancelled"], week2["count_issues_open"]) == (0, 1, 0, 1)
+
     def test_range_empty_bucket_produces_no_rows(self):
         """A bucket in range with no data produces no rows (old rows must be removed by caller)."""
         from_date = _utc(_BUCKET_START)
@@ -1852,3 +1885,168 @@ class TestComputeRangeAggregates:
         blended = [r for r in result if r["agent_id"] == METRICS_AGGREGATOR_ID]
         assert len(blended) == 2
         assert blended[0]["timestamp_start"] < blended[1]["timestamp_start"]
+
+
+# ---------------------------------------------------------------------------
+# Reconciliation test: open-bucket-end identity (issue #818)
+# ---------------------------------------------------------------------------
+
+class TestOpenBucketEndIdentity:
+    """Reconciliation test: open_end(t) = open_end(t-1) + created(t) - complete(t) - cancelled(t)
+    for consecutive buckets with no reopened issues (issue #818).
+
+    Traceability to Gherkin scenario R2 in
+    docs/features/lifecycle-count-metrics-backfill-validation-and-reconciliation-test.md.
+    """
+
+    def test_identity_holds_across_consecutive_buckets(self):
+        # Two consecutive weekly buckets.
+        # Bucket t-1: Sep 21 - Sep 27 2026
+        # Bucket t:   Sep 28 - Oct 04 2026
+        t_minus_1_start = _utc("2026-09-21T00:00:00Z")
+        t_minus_1_end   = _utc("2026-09-27T23:59:59Z")
+        t_start         = _utc("2026-09-28T00:00:00Z")
+        t_end           = _utc("2026-10-04T23:59:59Z")
+
+        # issue 1: created before t-1, never closed -> open in both buckets
+        # issue 2: created in t-1, never closed -> open in both buckets
+        # issue 3: created in t-1, completed in t-1 -> open in neither
+        # issue 4: created in t, never closed -> open in t only
+        # issue 5: created in t, cancelled in t -> open in neither
+        issues = [
+            _gh_issue(1, "2026-09-01T00:00:00Z"),
+            _gh_issue(2, "2026-09-24T12:00:00Z"),
+            _gh_issue(3, "2026-09-22T00:00:00Z",
+                      closed_at="2026-09-25T00:00:00Z", state_reason="completed"),
+            _gh_issue(4, "2026-10-01T00:00:00Z"),
+            _gh_issue(5, "2026-10-02T00:00:00Z",
+                      closed_at="2026-10-03T00:00:00Z", state_reason="not_planned"),
+        ]
+
+        counts_tm1 = compute_lifecycle_counts(issues, t_minus_1_start, t_minus_1_end)
+        counts_t   = compute_lifecycle_counts(issues, t_start, t_end)
+
+        # Verify the identity: open_end(t) = open_end(t-1) + created(t) - complete(t) - cancelled(t)
+        expected = (
+            counts_tm1["count_issues_open"]
+            + counts_t["count_issues_created"]
+            - counts_t["count_issues_complete"]
+            - counts_t["count_issues_cancelled"]
+        )
+        assert counts_t["count_issues_open"] == expected
+
+    def test_identity_holds_with_multiple_consecutive_buckets(self):
+        # Three consecutive weekly buckets; identity must hold at each step.
+        buckets = [
+            (_utc("2026-09-14T00:00:00Z"), _utc("2026-09-20T23:59:59Z")),
+            (_utc("2026-09-21T00:00:00Z"), _utc("2026-09-27T23:59:59Z")),
+            (_utc("2026-09-28T00:00:00Z"), _utc("2026-10-04T23:59:59Z")),
+        ]
+        # issue A: pre-existing, open throughout
+        # issue B: created in bucket 0, completed in bucket 1
+        # issue C: created in bucket 1, open
+        # issue D: created in bucket 2, cancelled in bucket 2
+        issues = [
+            _gh_issue(100, "2026-09-01T00:00:00Z"),
+            _gh_issue(101, "2026-09-15T00:00:00Z",
+                      closed_at="2026-09-23T00:00:00Z", state_reason="completed"),
+            _gh_issue(102, "2026-09-22T00:00:00Z"),
+            _gh_issue(103, "2026-09-29T00:00:00Z",
+                      closed_at="2026-10-02T00:00:00Z", state_reason="not_planned"),
+        ]
+
+        all_counts = [
+            compute_lifecycle_counts(issues, s, e) for s, e in buckets
+        ]
+        for i in range(1, len(all_counts)):
+            prev = all_counts[i - 1]
+            curr = all_counts[i]
+            expected = (
+                prev["count_issues_open"]
+                + curr["count_issues_created"]
+                - curr["count_issues_complete"]
+                - curr["count_issues_cancelled"]
+            )
+            assert curr["count_issues_open"] == expected, (
+                f"identity failed at bucket {i}: "
+                f"open={curr['count_issues_open']} expected={expected}"
+            )
+
+
+# ---------------------------------------------------------------------------
+# Opt-in live check: count_issues_open matches direct GitHub query (issue #818)
+# ---------------------------------------------------------------------------
+
+class TestLiveCheckCountIssuesOpen:
+    """Opt-in live check: count_issues_open from the aggregator matches a direct
+    GitHub API query of open issues (pull requests excluded).
+
+    Runs only when AI_AGILE_LIVE_CHECK=1 and REPO and a GitHub token are set.
+    Skipped (not failed) otherwise, so the default test suite and CI never call GitHub.
+
+    Traceability to Gherkin scenarios R3 and "Live check is skipped not failed when
+    opt-in flag is absent" in
+    docs/features/lifecycle-count-metrics-backfill-validation-and-reconciliation-test.md.
+    """
+
+    @staticmethod
+    def _live_check_available():
+        return (
+            os.environ.get("AI_AGILE_LIVE_CHECK") == "1"
+            and bool(os.environ.get("REPO"))
+            and bool(os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN"))
+        )
+
+    def test_live_check_skipped_when_opt_in_flag_absent(self, monkeypatch):
+        """Scenario: the live check is unavailable (so it skips, not fails) unless
+        AI_AGILE_LIVE_CHECK=1 and REPO and a token are all set."""
+        monkeypatch.setenv("REPO", "owner/repo")
+        monkeypatch.setenv("GH_TOKEN", "token")
+        monkeypatch.delenv("AI_AGILE_LIVE_CHECK", raising=False)
+        assert self._live_check_available() is False
+        monkeypatch.setenv("AI_AGILE_LIVE_CHECK", "1")
+        assert self._live_check_available() is True
+        monkeypatch.delenv("REPO")
+        assert self._live_check_available() is False
+
+    def test_count_issues_open_matches_direct_github_query(self):
+        """Scenario R3: count_issues_open from the aggregator matches a direct GitHub query."""
+        if not self._live_check_available():
+            pytest.skip(
+                "set AI_AGILE_LIVE_CHECK=1, REPO, and GH_TOKEN/GITHUB_TOKEN to run"
+            )
+        repo = os.environ["REPO"]
+        now = datetime.now(timezone.utc)
+        # A bucket spanning from epoch to now captures all currently open issues.
+        epoch = datetime(1970, 1, 1, tzinfo=timezone.utc)
+
+        issues = fetch_github_issues(repo)
+        counts = compute_lifecycle_counts(issues, epoch, now)
+
+        # Direct count via gh CLI, same exclusions as fetch_github_issues.
+        env = _gh_env()
+        direct_result = subprocess.run(
+            ["gh", "api", "--method", "GET",
+             f"repos/{repo}/issues?state=open&per_page=100",
+             "--paginate", "--jq", ".[]"],
+            capture_output=True, text=True, env=env,
+        )
+        assert direct_result.returncode == 0, (
+            f"gh api failed: {direct_result.stderr.strip()}"
+        )
+        direct_count = 0
+        for line in direct_result.stdout.splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                item = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(item, dict) and "pull_request" not in item:
+                direct_count += 1
+
+        assert counts["count_issues_open"] == direct_count, (
+            f"count_issues_open={counts['count_issues_open']} but "
+            f"direct GitHub query returned {direct_count} open issues"
+        )

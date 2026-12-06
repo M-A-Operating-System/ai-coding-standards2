@@ -31,6 +31,19 @@
 # Emits AI_AGILE_STATUS: complete | blocked as the last stdout line.
 # All diagnostic output goes to stderr.
 #
+# HISTORICAL BACKFILL COMMANDS (operator step, run after the lifecycle-count-metrics
+# PR merges; the PR itself does not write to the real ledger):
+#
+#   YESTERDAY=$(date -u -d "yesterday" +%Y-%m-%d 2>/dev/null || date -u -v-1d +%Y-%m-%d)
+#   ./scripts/aggregate-metrics.sh --period week --from 2026-05-05 --to $YESTERDAY --dry-run
+#   ./scripts/aggregate-metrics.sh --period week --from 2026-05-05 --to $YESTERDAY
+#   ./scripts/aggregate-metrics.sh --period day  --from 2026-05-05 --to $YESTERDAY --dry-run
+#   ./scripts/aggregate-metrics.sh --period day  --from 2026-05-05 --to $YESTERDAY
+#
+# The dry-run commands print every row that would be written (naming each bucket by
+# period and date range) without committing to the ledger; verify the output before
+# running without --dry-run.
+#
 # Required env (injected by the orchestrator):
 #   (none for path resolution -- metrics_aggregator.py is located via SUBMODULE_ROOT)
 
