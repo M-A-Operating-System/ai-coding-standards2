@@ -10,6 +10,7 @@ docs/features/metrics.md scenarios for restate-metrics.sh:
   AC3c (--periods)                          -> TestFlags.test_periods_week_only
   AC4  (invalid args exit before ledger)    -> TestArgValidation.*
   AC5  (window splitting + failure stops)   -> TestWindowSplitting.*
+  AC6  (rows outside range untouched)       -> TestRangeIsolation.*
   AC7  (submodule path resolution)          -> TestSubmoduleLayout.*
   AC8  (missing env / branch)              -> TestEnvValidation.*
   AC9  (exactly one AI_AGILE_STATUS line)   -> TestStatusLine.*
@@ -18,6 +19,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -115,6 +117,9 @@ if [[ -n "$FAIL_WINDOW" && "${FROM_ARG}..${TO_ARG}" == "$FAIL_WINDOW" ]]; then
     exit 1
 fi
 echo "AI_AGILE_STATUS: complete"
+if [[ -n "${FAKE_AGG_COMPLETE_THEN_FAIL:-}" ]]; then
+    exit 3
+fi
 """
 
 # Fake calculate_pdd_measurements.py: logs argv to calls.log, exits 0.
@@ -129,6 +134,8 @@ if os.environ.get("FAKE_PDD_BLOCKED", "") == "1":
     print("AI_AGILE_STATUS: blocked")
     sys.exit(1)
 print("AI_AGILE_STATUS: complete")
+if os.environ.get("FAKE_PDD_COMPLETE_THEN_FAIL", ""):
+    sys.exit(3)
 """
 
 # Fake github-identity.sh: a no-op sourced script.
@@ -595,3 +602,178 @@ class TestSubmoduleLayout:
             # (not in a comment or echo message)
             if "AI_AGILE_ROOT" in line and not stripped.startswith("echo") and not stripped.startswith("printf"):
                 pytest.fail(f"Line {lineno}: uses AI_AGILE_ROOT: {line!r}")
+
+
+# ---------------------------------------------------------------------------
+# Review findings on #830
+# ---------------------------------------------------------------------------
+class TestExitCodeIsNeverMasked:
+    """A step that prints "complete" but exits non-zero is a failure."""
+
+    def test_aggregate_complete_then_nonzero_exit_is_blocked(self, env):
+        res = _run(env, ["--from", "2026-09-14", "--to", "2026-09-20",
+                         "--periods", "week", "--skip-pdd"],
+                   {"FAKE_AGG_COMPLETE_THEN_FAIL": "1"})
+        assert res.returncode != 0
+        assert res.stdout.count("AI_AGILE_STATUS:") == 1
+        assert "AI_AGILE_STATUS: blocked" in res.stdout
+        assert "AI_AGILE_STATUS: complete" not in res.stdout
+
+    def test_pdd_complete_then_nonzero_exit_is_blocked(self, env):
+        res = _run(env, ["--from", "2026-09-14", "--to", "2026-09-20",
+                         "--periods", "week"],
+                   {"FAKE_PDD_COMPLETE_THEN_FAIL": "1"})
+        assert res.returncode != 0
+        assert "AI_AGILE_STATUS: blocked" in res.stdout
+        assert "AI_AGILE_STATUS: complete" not in res.stdout
+
+
+class TestEqualsFormEmptyValues:
+    @pytest.mark.parametrize("flag", ["--from=", "--to=", "--periods="])
+    def test_empty_equals_form_exits_nonzero_with_a_clear_message(self, env, flag):
+        res = _run(env, [flag])
+        assert res.returncode != 0
+        assert f"{flag.rstrip('=')} requires an argument" in res.stderr
+
+
+class TestEveryWindowIsAcceptedByTheRealAggregator:
+    """Mid-week starts used to produce 364-day weekly windows that touch 53 weekly
+    buckets, which the aggregator rightly rejects."""
+
+    @pytest.mark.parametrize("offset", range(7))
+    @pytest.mark.parametrize("period", ["week", "day"])
+    def test_windows_fit_the_walk_limit_and_cover_the_range(self, env, offset, period):
+        from datetime import date, timedelta
+        start = date(2023, 1, 2) + timedelta(days=offset)    # Monday + offset
+        end = start + timedelta(days=1100)
+        agg_log = env["tmp"] / "agg.log"
+        res = _run(env, ["--from", start.isoformat(), "--to", end.isoformat(),
+                         "--periods", period, "--skip-pdd"],
+                   {"FAKE_AGG_LOG": str(agg_log)})
+        assert res.returncode == 0, res.stderr + res.stdout
+
+        windows = []
+        for line in agg_log.read_text().strip().splitlines():
+            words = line.split()
+            windows.append((words[words.index("--from") + 1], words[words.index("--to") + 1]))
+        assert windows[0][0] == start.isoformat()
+        assert windows[-1][1] == end.isoformat()
+        for (_, prev_to), (next_from, _) in zip(windows, windows[1:]):
+            assert date.fromisoformat(next_from) == date.fromisoformat(prev_to) + timedelta(days=1)
+
+        aggregator = REPO_ROOT / "pipeline" / "metrics_aggregator.py"
+        for win_from, win_to in windows:
+            check = subprocess.run(
+                [sys.executable, "-I", str(aggregator), "--period", period,
+                 "--from", win_from, "--to", win_to,
+                 "--now", "2031-01-01T00:00:00Z", "--list-buckets"],
+                capture_output=True, text=True,
+            )
+            assert check.returncode == 0, (win_from, win_to, check.stderr)
+
+
+# ---------------------------------------------------------------------------
+# AC6: rows outside the range, and every step record, are untouched. This runs
+# the REAL restate, aggregate, replace and aggregator scripts against a fixture
+# ledger (only the `gh` CLI is stubbed, to return no issues).
+# ---------------------------------------------------------------------------
+WEEK_IN_START, WEEK_IN_END = "2026-09-14T00:00:00Z", "2026-09-20T23:59:59Z"
+WEEK_OUT_START, WEEK_OUT_END = "2026-09-21T00:00:00Z", "2026-09-27T23:59:59Z"
+
+
+def _step(agent, issue, ts):
+    return json.dumps({
+        "agent_id": agent, "github_issue_number": issue,
+        "timestamp_start": ts, "timestamp_end": ts,
+        "total_cost_usd": 1.0, "input_tokens": 10, "output_tokens": 5,
+        "duration_ms": 1000, "classification": "enhancement",
+    }, separators=(",", ":"))
+
+
+def _derived(start, end, **extra):
+    row = {"agent_id": "metrics-aggregator", "period": "week",
+           "timestamp_start": start, "timestamp_end": end}
+    row.update(extra)
+    return json.dumps(row, separators=(",", ":"))
+
+
+@pytest.fixture
+def real_env(tmp_path):
+    scripts = tmp_path / "scripts"
+    scripts.mkdir()
+    for name in ("restate-metrics.sh", "aggregate-metrics.sh", "replace-metrics-record.sh"):
+        shutil.copy(REPO_ROOT / "scripts" / name, scripts / name)
+    shutil.copytree(LIB_DIR, scripts / "lib")
+    shutil.copytree(REPO_ROOT / "pipeline", tmp_path / "pipeline",
+                    ignore=shutil.ignore_patterns("__pycache__"))
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    gh = bin_dir / "gh"
+    gh.write_text("#!/usr/bin/env bash\nexit 0\n")      # no issues
+    gh.chmod(0o755)
+
+    remote = tmp_path / "remote.git"
+    subprocess.run(["git", "init", "--bare", "-q", "-b", "main", str(remote)], check=True)
+    seed = tmp_path / "seed"
+    seed.mkdir()
+    _git("init", "-q", "-b", "main", cwd=seed)
+    (seed / "README.md").write_text("seed\n")
+    _git("add", "README.md", cwd=seed)
+    _git("commit", "-qm", "seed", cwd=seed)
+    _git("push", "-q", str(remote), f"main:refs/heads/{BRANCH}", cwd=seed)
+    _git("push", "-q", str(remote), "main:refs/heads/main", cwd=seed)
+    clone = tmp_path / "clone"
+    subprocess.run(["git", "clone", "-q", str(remote), str(clone)], check=True)
+    _git("config", "user.email", "t@t", cwd=clone)
+    _git("config", "user.name", "t", cwd=clone)
+    return {"remote": remote, "clone": clone, "tmp": tmp_path, "scripts": scripts, "bin": bin_dir}
+
+
+def _ledger_lines(remote):
+    out = subprocess.run(["git", "show", f"{BRANCH}:{RECORDS}"], cwd=str(remote),
+                         capture_output=True, text=True, check=True).stdout
+    return out.splitlines()
+
+
+class TestRangeIsolation:
+    def test_rows_outside_the_range_and_all_step_records_are_untouched(self, real_env):
+        step_in = _step("03_execute/coder", 7, "2026-09-15T10:00:00Z")
+        step_out = _step("03_execute/coder", 8, "2026-09-22T10:00:00Z")
+        stale_in = _derived(WEEK_IN_START, WEEK_IN_END, count_issues_worked=999)
+        stale_out = _derived(WEEK_OUT_START, WEEK_OUT_END, count_issues_worked=999)
+        _seed_ledger(real_env["remote"], real_env["clone"],
+                     "\n".join([step_in, step_out, stale_in, stale_out]) + "\n")
+        before = _ledger_lines(real_env["remote"])
+
+        run_env = {
+            "PATH": f"{real_env['bin']}:{os.environ['PATH']}",
+            "HOME": os.environ.get("HOME", str(real_env["clone"])),
+            "GH_TOKEN": "fake-token", "REPO": "owner/repo",
+            "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t",
+            "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t",
+        }
+        res = subprocess.run(
+            ["bash", str(real_env["scripts"] / "restate-metrics.sh"),
+             "--from", "2026-09-14", "--to", "2026-09-20",
+             "--periods", "week", "--skip-pdd"],
+            env=run_env, cwd=str(real_env["clone"]), capture_output=True, text=True,
+        )
+        assert res.returncode == 0, res.stderr + res.stdout
+        assert "AI_AGILE_STATUS: complete" in res.stdout
+
+        after = _ledger_lines(real_env["remote"])
+        # Every step record is byte-identical.
+        steps_before = [l for l in before if '"period"' not in l]
+        steps_after = [l for l in after if '"period"' not in l]
+        assert steps_after == steps_before
+        # The out-of-range derived row is byte-identical.
+        assert stale_out in after
+        # The in-range derived row was replaced: the stale value is gone, and
+        # exactly one blended row exists for that bucket.
+        assert stale_in not in after
+        in_range = [l for l in after
+                    if f'"timestamp_start":"{WEEK_IN_START}"' in l and '"period":"week"' in l
+                    and '"agent_id":"metrics-aggregator"' in l]
+        assert len(in_range) == 1, in_range
+        assert json.loads(in_range[0])["count_issues_worked"] == 1
+

@@ -23,8 +23,9 @@
 #   2. Weekly aggregates  (scripts/aggregate-metrics.sh --period week)
 #   3. Daily aggregates   (scripts/aggregate-metrics.sh --period day)
 #
-# Ranges wider than one walk-limit window (52 weeks / 366 days) are split into
-# consecutive windows run oldest first. A failure in any window stops the run
+# Ranges wider than one walk-limit window (52 weekly buckets / 366 days) are split
+# into consecutive windows run oldest first. Weekly windows end on a Sunday so
+# each touches at most 52 weekly buckets even when the range starts mid-week. A failure in any window stops the run
 # and reports which window failed; earlier commits remain intact, and re-running
 # is idempotent.
 #
@@ -73,21 +74,36 @@ while [[ $# -gt 0 ]]; do
                 exit 1
             fi
             FROM_DATE="${2}"; shift ;;
-        --from=*) FROM_DATE="${1#--from=}" ;;
+        --from=*)
+            FROM_DATE="${1#--from=}"
+            if [[ -z "$FROM_DATE" ]]; then
+                echo "restate-metrics: ERROR: --from requires an argument" >&2
+                exit 1
+            fi ;;
         --to)
             if [[ -z "${2:-}" ]]; then
                 echo "restate-metrics: ERROR: --to requires an argument" >&2
                 exit 1
             fi
             TO_DATE="${2}"; shift ;;
-        --to=*) TO_DATE="${1#--to=}" ;;
+        --to=*)
+            TO_DATE="${1#--to=}"
+            if [[ -z "$TO_DATE" ]]; then
+                echo "restate-metrics: ERROR: --to requires an argument" >&2
+                exit 1
+            fi ;;
         --periods)
             if [[ -z "${2:-}" ]]; then
                 echo "restate-metrics: ERROR: --periods requires an argument" >&2
                 exit 1
             fi
             PERIODS="${2}"; shift ;;
-        --periods=*) PERIODS="${1#--periods=}" ;;
+        --periods=*)
+            PERIODS="${1#--periods=}"
+            if [[ -z "$PERIODS" ]]; then
+                echo "restate-metrics: ERROR: --periods requires an argument" >&2
+                exit 1
+            fi ;;
         *)
             echo "restate-metrics: ERROR: unknown argument: ${1}" >&2
             exit 1
@@ -226,7 +242,7 @@ fi
 
 # ---------------------------------------------------------------------------
 # Window splitting: split a date range into windows that fit the walk limit
-#   week: 364 days per window (52 weeks * 7)
+#   week: windows end on a Sunday, 52 weekly buckets from the first week's Monday
 #   day:  365 days per window (fits within the 366-day walk limit)
 # Output: one "FROM\tTO" line per window, oldest first
 # ---------------------------------------------------------------------------
@@ -241,18 +257,26 @@ to_d = date.fromisoformat(sys.argv[2])
 period = sys.argv[3]
 
 if period == 'week':
-    window = 364
+    # Weekly buckets run Monday..Sunday. A window must cover at most 52 of them,
+    # and a window that starts mid-week still touches its first (partial) bucket,
+    # so end each window on the Sunday that closes the 52nd bucket from the
+    # Monday of the window's first week.
+    cur = from_d
+    while cur <= to_d:
+        first_monday = cur - timedelta(days=cur.weekday())
+        win_end = min(first_monday + timedelta(days=52 * 7 - 1), to_d)
+        print(cur.isoformat() + '\t' + win_end.isoformat())
+        cur = win_end + timedelta(days=1)
 elif period == 'day':
-    window = 365
+    # One bucket per day; 365 days fits within the 366-day walk limit.
+    cur = from_d
+    while cur <= to_d:
+        win_end = min(cur + timedelta(days=364), to_d)
+        print(cur.isoformat() + '\t' + win_end.isoformat())
+        cur = win_end + timedelta(days=1)
 else:
     print('unsupported period: ' + period, file=sys.stderr)
     sys.exit(1)
-
-cur = from_d
-while cur <= to_d:
-    win_end = min(cur + timedelta(days=window - 1), to_d)
-    print(cur.isoformat() + '\t' + win_end.isoformat())
-    cur = win_end + timedelta(days=1)
 " "$_from" "$_to" "$_period"
 }
 
@@ -273,7 +297,9 @@ _run_step() {
     _STEP_STATUS=$(printf '%s\n' "$_out" | grep '^AI_AGILE_STATUS:' | tail -1 | sed 's/^AI_AGILE_STATUS: *//')
     # Relay the step's output, suppressing its AI_AGILE_STATUS line (we emit one at the end)
     printf '%s\n' "$_out" | grep -v '^AI_AGILE_STATUS:' || true
-    if [[ "$_STEP_STATUS" == "blocked" || ( -z "$_STEP_STATUS" && $_rc -ne 0 ) ]]; then
+    # A non-zero exit is always a failure, even if the step printed "complete"
+    # first; a missing status line is a failure too.
+    if (( _rc != 0 )) || [[ "$_STEP_STATUS" != "complete" ]]; then
         return 1
     fi
     return 0
