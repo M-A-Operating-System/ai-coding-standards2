@@ -61,6 +61,17 @@ from typing import Optional
 METRICS_BRANCH = "ai-agile/metrics"
 METRICS_RECORDS_FILE = "records.jsonl"
 
+# Outbound network settings every GitHub-talking subprocess needs: without
+# them a proxied environment sends its credential straight to github.com
+# instead of through the proxy that resolves it, and the call fails 401
+# (gap fixed in issue #779; same pattern as calculate_pdd_measurements.py).
+_NETWORK_ENV_KEYS = (
+    "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY",
+    "http_proxy", "https_proxy", "no_proxy",
+    "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "SSL_CERT_DIR",
+    "CURL_CA_BUNDLE", "REQUESTS_CA_BUNDLE",
+)
+
 # Reserved agent_id written into all blended aggregate rows.
 METRICS_AGGREGATOR_ID = "metrics-aggregator"
 
@@ -72,6 +83,62 @@ _PIPELINE_JSON_PATH = os.path.join(os.path.dirname(__file__), "pipeline.json")
 # Issue classifications that count toward each side of ratio_classification_mix.
 _FEATURE_RESEARCH_CLASSIFICATIONS = frozenset({"enhancement", "spike"})
 _CORRECTIVE_CLASSIFICATIONS = frozenset({"bug", "tech-debt", "security"})
+
+
+# ---------------------------------------------------------------------------
+# GitHub helpers
+# ---------------------------------------------------------------------------
+
+def _gh_env() -> dict:
+    """Minimal subprocess environment for GitHub API calls via gh CLI."""
+    env: dict = {}
+    for key in ("PATH", "HOME", "GH_TOKEN", "GITHUB_TOKEN", *_NETWORK_ENV_KEYS):
+        val = os.environ.get(key)
+        if val is not None:
+            env[key] = val
+    return env
+
+
+def fetch_github_issues(repo: str) -> list:
+    """Fetch all GitHub issues (not pull requests) for repo, paginated.
+
+    Returns a list of dicts with at least: created_at, closed_at, state_reason.
+    Pull requests (items with a pull_request key in the API response) are
+    excluded before returning. Called once per aggregator run; the result is
+    reused across all bucket computations (issue #816).
+
+    Raises RuntimeError on failure so callers can fail closed.
+    """
+    result = subprocess.run(
+        [
+            "gh", "api",
+            f"repos/{repo}/issues?state=all&per_page=100",
+            "--paginate",
+            "--jq", ".[]",
+        ],
+        capture_output=True,
+        text=True,
+        env=_gh_env(),
+    )
+    if result.returncode != 0:
+        raise RuntimeError(
+            "GitHub issues query failed: " + result.stderr.strip()
+        )
+    issues = []
+    for line in result.stdout.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            issue = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(issue, dict):
+            continue
+        if "pull_request" in issue:
+            continue
+        issues.append(issue)
+    return issues
 
 
 # ---------------------------------------------------------------------------
@@ -470,6 +537,77 @@ def compute_coder_reinvocation_ratio(bucket_records: list) -> Optional[float]:
 
 
 # ---------------------------------------------------------------------------
+# Lifecycle count metric helpers (issue #816)
+# ---------------------------------------------------------------------------
+
+def compute_lifecycle_counts(
+    issues: list, bucket_start: datetime, bucket_end: datetime
+) -> dict:
+    """Compute count_issues_created/complete/cancelled/open for one bucket.
+
+    All four counts are derived from the full issues list (each issue is
+    checked against the bucket boundaries). Returns a dict with the four
+    integer fields. Called once per bucket when github_issues is available.
+
+    Counting rules:
+      count_issues_created: created_at in [bucket_start, bucket_end]
+      count_issues_complete: closed_at in [bucket_start, bucket_end]
+                             AND state_reason == 'completed'
+      count_issues_cancelled: closed_at in [bucket_start, bucket_end]
+                              AND state_reason in ('not_planned', 'duplicate')
+      count_issues_open: created_at <= bucket_end AND
+                         (closed_at is None OR closed_at > bucket_end)
+    """
+    created = 0
+    complete = 0
+    cancelled = 0
+    open_count = 0
+
+    for issue in issues:
+        created_at = _parse_ts(issue.get("created_at"))
+        closed_at = _parse_ts(issue.get("closed_at"))
+        state_reason = issue.get("state_reason")
+
+        if created_at is None:
+            continue
+
+        if bucket_start <= created_at <= bucket_end:
+            created += 1
+
+        if closed_at is not None and bucket_start <= closed_at <= bucket_end:
+            if state_reason == "completed":
+                complete += 1
+            elif state_reason in ("not_planned", "duplicate"):
+                cancelled += 1
+
+        if created_at <= bucket_end:
+            if closed_at is None or closed_at > bucket_end:
+                open_count += 1
+
+    return {
+        "count_issues_created": created,
+        "count_issues_complete": complete,
+        "count_issues_cancelled": cancelled,
+        "count_issues_open": open_count,
+    }
+
+
+def compute_issues_worked(step_records: list) -> int:
+    """Count distinct github_issue_number integer values in step_records.
+
+    Records without an integer github_issue_number are excluded. This is the
+    count_issues_worked metric: the number of distinct issues that had at least
+    one pipeline step run in the bucket. After pdd_measurements records are
+    excluded from bucket_records, this equals the existing count_issues.
+    """
+    return len({
+        r.get("github_issue_number")
+        for r in step_records
+        if isinstance(r.get("github_issue_number"), int)
+    })
+
+
+# ---------------------------------------------------------------------------
 # Blended weekly total row
 # ---------------------------------------------------------------------------
 
@@ -478,6 +616,7 @@ def compute_blended_record(
     bucket_start: datetime,
     bucket_end: datetime,
     period: str,
+    lifecycle_counts: Optional[dict] = None,
 ) -> dict:
     """Blended weekly total row (agent_id: metrics-aggregator).
 
@@ -556,6 +695,10 @@ def compute_blended_record(
     if model_costs:
         base["model_mix_cost_usd"] = model_costs
 
+    base["count_issues_worked"] = compute_issues_worked(bucket_records)
+    if lifecycle_counts is not None:
+        base.update(lifecycle_counts)
+
     return base
 
 
@@ -578,7 +721,12 @@ _WALK_LIMITS = {"week": 52, "day": 366}
 _WALK_STEPS = {"week": timedelta(weeks=1), "day": timedelta(days=1)}
 
 
-def compute_period_aggregates(records: list, now: datetime, period: str = "week") -> list:
+def compute_period_aggregates(
+    records: list,
+    now: datetime,
+    period: str = "week",
+    github_issues: Optional[list] = None,
+) -> list:
     """Walk backward from now's most recent complete bucket, appending one
     result set per still-missing bucket, returned oldest first.
 
@@ -587,11 +735,22 @@ def compute_period_aggregates(records: list, now: datetime, period: str = "week"
     daily) to prevent an unbounded loop on an empty or corrupt records file
     (issue #669).
 
-    Returns [] when no unaggregated buckets with raw records are found.
+    Returns [] when no unaggregated buckets with raw records or GitHub activity
+    are found.
 
     Aggregate rows produced per bucket (all sharing the given period):
-      1. One per distinct real agent_id in the bucket (per-agent breakdown).
+      1. One per distinct real agent_id in the bucket (per-agent breakdown),
+         only when the bucket has step records.
       2. One blended total row (agent_id=="metrics-aggregator").
+
+    pdd_measurements records (record_type=="pdd_measurements") are excluded
+    from the invocation bucket: they are measurements, not agent invocations
+    (issue #816).
+
+    github_issues, when provided, is the full list of GitHub issues fetched
+    once at the start of the run. The lifecycle counts are computed per bucket
+    and written onto the blended row. A bucket with GitHub activity but no step
+    records still gets a blended row with the counts (issue #816).
     """
     bucket_fn = _BUCKET_FUNCS[period]
     step = _WALK_STEPS[period]
@@ -608,18 +767,34 @@ def compute_period_aggregates(records: list, now: datetime, period: str = "week"
 
         bucket_records = [
             r for r in records
-            if not _is_aggregate(r)       # skip prior aggregate rows
-            and not r.get("event")        # skip schedule.claim/release bookkeeping
+            if not _is_aggregate(r)
+            and not r.get("event")
+            and r.get("record_type") != "pdd_measurements"
             and _in_bucket(r, bucket_start, bucket_end)
         ]
 
-        if bucket_records:
-            bucket_result = []
-            bucket_result.extend(
-                compute_per_agent_records(bucket_records, bucket_start, bucket_end, period)
+        lifecycle_counts = None
+        if github_issues is not None:
+            lifecycle_counts = compute_lifecycle_counts(
+                github_issues, bucket_start, bucket_end
             )
+
+        has_github_activity = (
+            lifecycle_counts is not None
+            and any(v > 0 for v in lifecycle_counts.values())
+        )
+
+        if bucket_records or has_github_activity:
+            bucket_result = []
+            if bucket_records:
+                bucket_result.extend(
+                    compute_per_agent_records(bucket_records, bucket_start, bucket_end, period)
+                )
             bucket_result.append(
-                compute_blended_record(bucket_records, bucket_start, bucket_end, period)
+                compute_blended_record(
+                    bucket_records, bucket_start, bucket_end, period,
+                    lifecycle_counts=lifecycle_counts,
+                )
             )
             per_bucket_results.append(bucket_result)
 
@@ -633,6 +808,140 @@ def compute_period_aggregates(records: list, now: datetime, period: str = "week"
 def compute_weekly_aggregates(records: list, now: datetime) -> list:
     """Back-compat name for compute_period_aggregates(records, now, "week")."""
     return compute_period_aggregates(records, now, period="week")
+
+
+def _buckets_in_range(
+    from_date: datetime,
+    to_date: datetime,
+    period: str,
+    now: Optional[datetime] = None,
+) -> list:
+    """Return (start, end) pairs for complete buckets overlapping [from_date, to_date].
+
+    A bucket overlaps the range when bucket_start <= to_date AND bucket_end >= from_date.
+    Incomplete buckets (bucket_end >= now) are excluded when now is provided.
+    Returns oldest first.
+    """
+    bucket_fn = _BUCKET_FUNCS[period]
+    step = _WALK_STEPS[period]
+    limit = _WALK_LIMITS[period]
+
+    results = []
+    for i in range(limit):
+        # bucket_fn(D) returns the previous complete bucket relative to D.
+        # Passing from_date + step*(i+1) makes it walk forward from the bucket
+        # that contains from_date.
+        bucket_start, bucket_end = bucket_fn(from_date + step * (i + 1))
+        if bucket_start > to_date:
+            break
+        # Defensive: with a midnight from_date and bucket ends at 23:59:59 the walk
+        # always starts at or after from_date's bucket, so this does not fire for
+        # the CLI today; it guards callers that pass a from_date later in the day.
+        if bucket_end < from_date:
+            continue
+        if now is not None and bucket_end >= now:
+            continue
+        results.append((bucket_start, bucket_end))
+    else:
+        # The walk used all `limit` steps without leaving the range. If one more
+        # complete bucket still falls inside it, the range is wider than the walk
+        # limit: fail loudly instead of silently dropping the rest.
+        next_start, next_end = bucket_fn(from_date + step * (limit + 1))
+        if next_start <= to_date and (now is None or next_end < now):
+            raise ValueError(
+                f"range spans more than {limit} {period} buckets; "
+                f"narrow --from/--to to at most {limit} {period} buckets per run"
+            )
+
+    return results
+
+
+def _bucket_step_records(records: list, bucket_start: datetime, bucket_end: datetime) -> list:
+    """Filter records to only step records (non-aggregate, non-event, non-pdd) in the bucket."""
+    return [
+        r for r in records
+        if not _is_aggregate(r)
+        and not r.get("event")
+        and r.get("record_type") != "pdd_measurements"
+        and _in_bucket(r, bucket_start, bucket_end)
+    ]
+
+
+def _compute_one_bucket(
+    records: list,
+    bucket_start: datetime,
+    bucket_end: datetime,
+    period: str,
+    github_issues: Optional[list],
+) -> list:
+    """Compute per-agent and blended rows for a single bucket. Returns [] if no data."""
+    bucket_records = _bucket_step_records(records, bucket_start, bucket_end)
+
+    lifecycle_counts = None
+    if github_issues is not None:
+        lifecycle_counts = compute_lifecycle_counts(github_issues, bucket_start, bucket_end)
+
+    has_github_activity = (
+        lifecycle_counts is not None
+        and any(v > 0 for v in lifecycle_counts.values())
+    )
+
+    if not (bucket_records or has_github_activity):
+        return []
+
+    result = []
+    if bucket_records:
+        result.extend(compute_per_agent_records(bucket_records, bucket_start, bucket_end, period))
+    result.append(
+        compute_blended_record(bucket_records, bucket_start, bucket_end, period,
+                               lifecycle_counts=lifecycle_counts)
+    )
+    return result
+
+
+def compute_latest_bucket_records(
+    records: list,
+    now: datetime,
+    period: str = "week",
+    github_issues: Optional[list] = None,
+) -> list:
+    """Compute aggregate records for the latest complete bucket of the given period.
+
+    Unlike compute_period_aggregates, this always computes the latest bucket
+    regardless of whether it has already been aggregated, enabling the shell to
+    do an idempotent replace: compare new rows against stored rows and only
+    commit when they differ (issue #817).
+
+    Returns [] when the latest bucket has no step records and no GitHub activity.
+    """
+    bucket_fn = _BUCKET_FUNCS[period]
+    bucket_start, bucket_end = bucket_fn(now)
+    return _compute_one_bucket(records, bucket_start, bucket_end, period, github_issues)
+
+
+def compute_range_aggregates(
+    records: list,
+    from_date: datetime,
+    to_date: datetime,
+    period: str = "week",
+    github_issues: Optional[list] = None,
+    now: Optional[datetime] = None,
+) -> list:
+    """Compute aggregate records for all complete buckets in [from_date, to_date].
+
+    Does not stop at already-aggregated buckets: every bucket in the range is
+    recomputed so the caller can replace existing rows (issue #817).
+
+    Buckets with neither step records nor GitHub activity produce no rows; their
+    existing ledger rows must be removed by the caller (replace with empty).
+
+    Returns records oldest-first.
+    """
+    buckets = _buckets_in_range(from_date, to_date, period, now=now)
+    result = []
+    for bucket_start, bucket_end in buckets:
+        result.extend(_compute_one_bucket(records, bucket_start, bucket_end, period, github_issues))
+    return result
 
 
 # ---------------------------------------------------------------------------
@@ -651,6 +960,18 @@ def main() -> None:
         "--now", default=None,
         help="Override current UTC time in ISO 8601 format (for testing/backfills)",
     )
+    parser.add_argument(
+        "--from", dest="from_date", default=None, metavar="DATE",
+        help="Start of date range YYYY-MM-DD (range run; requires --to)",
+    )
+    parser.add_argument(
+        "--to", dest="to_date", default=None, metavar="DATE",
+        help="End of date range YYYY-MM-DD (range run; requires --from)",
+    )
+    parser.add_argument(
+        "--list-buckets", action="store_true",
+        help="Print bucket boundaries as TSV (timestamp_start TAB timestamp_end) and exit without reading the ledger",
+    )
     args = parser.parse_args()
 
     if args.now:
@@ -658,11 +979,68 @@ def main() -> None:
     else:
         now = datetime.now(timezone.utc)
 
+    from_date = None
+    to_date = None
+    if args.from_date:
+        from_date = datetime.strptime(args.from_date, "%Y-%m-%d").replace(tzinfo=timezone.utc)
+    if args.to_date:
+        to_date = datetime.strptime(args.to_date, "%Y-%m-%d").replace(
+            hour=23, minute=59, second=59, microsecond=999999, tzinfo=timezone.utc,
+        )
+
+    if args.list_buckets:
+        if from_date is not None and to_date is not None:
+            try:
+                buckets = _buckets_in_range(from_date, to_date, args.period, now=now)
+            except ValueError as exc:
+                print(f"ERROR: {exc}", file=sys.stderr)
+                sys.exit(1)
+        else:
+            bucket_fn = _BUCKET_FUNCS[args.period]
+            start, end = bucket_fn(now)
+            buckets = [(start, end)]
+        for start, end in buckets:
+            print(
+                start.strftime("%Y-%m-%dT%H:%M:%SZ")
+                + "\t"
+                + end.strftime("%Y-%m-%dT%H:%M:%SZ")
+            )
+        return
+
     records = read_records()
-    aggregates = compute_period_aggregates(records, now, period=args.period)
+
+    github_failed = False
+    github_issues = None
+    repo = os.environ.get("REPO", "")
+    if repo:
+        try:
+            github_issues = fetch_github_issues(repo)
+        except Exception as exc:
+            print(
+                f"aggregate-metrics: GitHub issues query failed: {exc}",
+                file=sys.stderr,
+            )
+            github_failed = True
+
+    if from_date is not None and to_date is not None:
+        try:
+            aggregates = compute_range_aggregates(
+                records, from_date, to_date, period=args.period,
+                github_issues=github_issues, now=now,
+            )
+        except ValueError as exc:
+            print(f"ERROR: {exc}", file=sys.stderr)
+            sys.exit(1)
+    else:
+        aggregates = compute_latest_bucket_records(
+            records, now, period=args.period, github_issues=github_issues,
+        )
 
     for rec in aggregates:
         print(json.dumps(rec, separators=(",", ":")))
+
+    if github_failed:
+        sys.exit(2)
 
 
 if __name__ == "__main__":

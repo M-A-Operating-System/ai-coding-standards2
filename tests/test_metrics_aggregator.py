@@ -39,17 +39,24 @@ from metrics_aggregator import (
     METRICS_AGGREGATOR_ID,
     _BUCKET_FUNCS,
     _WALK_LIMITS,
+    _buckets_in_range,
+    _gh_env,
     _load_value_add_map,
     _parse_ts,
     already_aggregated,
     compute_blended_record,
     compute_classification_mix,
     compute_coder_reinvocation_ratio,
+    compute_issues_worked,
+    compute_latest_bucket_records,
+    compute_lifecycle_counts,
     compute_per_agent_records,
     compute_period_aggregates,
+    compute_range_aggregates,
     compute_value_add_ratio,
     compute_weekly_aggregates,
     day_bucket,
+    fetch_github_issues,
     read_records,
     week_bucket,
 )
@@ -1157,3 +1164,889 @@ class TestLoadValueAddMap:
         # Earliest timestamped record (2.0) counts, not the null one (7.0).
         assert ratio is not None
         assert abs(ratio - 2.0 / 9.0) < 1e-9
+
+
+# ---------------------------------------------------------------------------
+# Lifecycle count metrics tests (issue #816)
+# ---------------------------------------------------------------------------
+
+def _gh_issue(number, created_at, closed_at=None, state_reason=None):
+    """Minimal GitHub issue dict (no pull_request key)."""
+    return {
+        "number": number,
+        "created_at": created_at,
+        "closed_at": closed_at,
+        "state_reason": state_reason,
+    }
+
+
+def _gh_pr(number, created_at, closed_at=None, state_reason=None):
+    """Minimal GitHub pull-request item (has pull_request key)."""
+    return {
+        "number": number,
+        "created_at": created_at,
+        "closed_at": closed_at,
+        "state_reason": state_reason,
+        "pull_request": {"url": "https://github.com/example/repo/pulls/1"},
+    }
+
+
+class TestComputeLifecycleCounts:
+    """Tests for compute_lifecycle_counts (issue #816).
+
+    Traceability to feature scenarios:
+      Epic-labelled issue counted without type filter  -> test_no_type_filter_applied
+      Pull requests excluded from all lifecycle counts -> (pull_request exclusion
+                                                          handled by fetch_github_issues;
+                                                          lifecycle_counts operates on
+                                                          pre-filtered list)
+      count_issues_worked deduplicates                 -> TestComputeIssuesWorked
+      Bucket with GitHub activity but no step records  -> TestGitHubOnlyBuckets
+      GitHub failure leaves count_issues_worked unaffected -> TestGitHubFailureFallback
+      pdd_measurements excluded from invocation buckets -> TestPddMeasurementsExclusion
+    """
+
+    def test_created_in_bucket(self):
+        issues = [_gh_issue(1, _BUCKET_START)]
+        counts = compute_lifecycle_counts(issues, _utc(_BUCKET_START), _utc(_BUCKET_END))
+        assert counts["count_issues_created"] == 1
+        assert counts["count_issues_complete"] == 0
+        assert counts["count_issues_cancelled"] == 0
+
+    def test_created_before_bucket_not_counted_as_created(self):
+        # Created before bucket start: not in count_issues_created
+        issues = [_gh_issue(1, "2026-09-01T00:00:00Z")]
+        counts = compute_lifecycle_counts(issues, _utc(_BUCKET_START), _utc(_BUCKET_END))
+        assert counts["count_issues_created"] == 0
+
+    def test_completed_in_bucket(self):
+        issues = [_gh_issue(1, "2026-09-01T00:00:00Z",
+                            closed_at=_BUCKET_START, state_reason="completed")]
+        counts = compute_lifecycle_counts(issues, _utc(_BUCKET_START), _utc(_BUCKET_END))
+        assert counts["count_issues_complete"] == 1
+        assert counts["count_issues_cancelled"] == 0
+
+    def test_cancelled_not_planned(self):
+        issues = [_gh_issue(1, "2026-09-01T00:00:00Z",
+                            closed_at=_BUCKET_START, state_reason="not_planned")]
+        counts = compute_lifecycle_counts(issues, _utc(_BUCKET_START), _utc(_BUCKET_END))
+        assert counts["count_issues_cancelled"] == 1
+        assert counts["count_issues_complete"] == 0
+
+    def test_cancelled_duplicate(self):
+        issues = [_gh_issue(1, "2026-09-01T00:00:00Z",
+                            closed_at=_BUCKET_START, state_reason="duplicate")]
+        counts = compute_lifecycle_counts(issues, _utc(_BUCKET_START), _utc(_BUCKET_END))
+        assert counts["count_issues_cancelled"] == 1
+
+    def test_open_at_bucket_end_created_before_and_never_closed(self):
+        issues = [_gh_issue(1, "2026-09-01T00:00:00Z")]
+        counts = compute_lifecycle_counts(issues, _utc(_BUCKET_START), _utc(_BUCKET_END))
+        assert counts["count_issues_open"] == 1
+
+    def test_open_at_bucket_end_closed_after_bucket(self):
+        issues = [_gh_issue(1, "2026-09-01T00:00:00Z",
+                            closed_at="2026-10-10T00:00:00Z", state_reason="completed")]
+        counts = compute_lifecycle_counts(issues, _utc(_BUCKET_START), _utc(_BUCKET_END))
+        assert counts["count_issues_open"] == 1
+
+    def test_not_open_if_created_after_bucket_end(self):
+        # Created after bucket end: not open at bucket end
+        issues = [_gh_issue(1, "2026-10-10T00:00:00Z")]
+        counts = compute_lifecycle_counts(issues, _utc(_BUCKET_START), _utc(_BUCKET_END))
+        assert counts["count_issues_open"] == 0
+
+    def test_not_open_if_closed_within_bucket(self):
+        # Closed within the bucket: not open at bucket end
+        issues = [_gh_issue(1, "2026-09-01T00:00:00Z",
+                            closed_at=_BUCKET_START, state_reason="completed")]
+        counts = compute_lifecycle_counts(issues, _utc(_BUCKET_START), _utc(_BUCKET_END))
+        assert counts["count_issues_open"] == 0
+
+    def test_no_type_filter_applied(self):
+        # Feature scenario: epic-labelled issue counted the same as enhancement.
+        # GitHub issues API returns issues without filtering by label; lifecycle
+        # counts operate on the pre-filtered list -- any issue in the list counts.
+        epic_issue = _gh_issue(100, _IN_BUCKET_TS)
+        enhancement_issue = _gh_issue(101, _IN_BUCKET_TS)
+        counts = compute_lifecycle_counts(
+            [epic_issue, enhancement_issue], _utc(_BUCKET_START), _utc(_BUCKET_END)
+        )
+        assert counts["count_issues_created"] == 2
+
+    def test_empty_issues_all_zero(self):
+        counts = compute_lifecycle_counts([], _utc(_BUCKET_START), _utc(_BUCKET_END))
+        assert counts == {
+            "count_issues_created": 0,
+            "count_issues_complete": 0,
+            "count_issues_cancelled": 0,
+            "count_issues_open": 0,
+        }
+
+    def test_missing_created_at_issue_ignored(self):
+        # An issue without created_at is skipped entirely
+        issues = [{"number": 1, "closed_at": None, "state_reason": None}]
+        counts = compute_lifecycle_counts(issues, _utc(_BUCKET_START), _utc(_BUCKET_END))
+        assert counts["count_issues_created"] == 0
+        assert counts["count_issues_open"] == 0
+
+    def test_multiple_issues_across_created_complete_cancelled(self):
+        issues = [
+            _gh_issue(1, _IN_BUCKET_TS),
+            _gh_issue(2, "2026-09-01T00:00:00Z",
+                      closed_at=_IN_BUCKET_TS, state_reason="completed"),
+            _gh_issue(3, "2026-09-01T00:00:00Z",
+                      closed_at=_IN_BUCKET_TS, state_reason="not_planned"),
+        ]
+        counts = compute_lifecycle_counts(issues, _utc(_BUCKET_START), _utc(_BUCKET_END))
+        assert counts["count_issues_created"] == 1
+        assert counts["count_issues_complete"] == 1
+        assert counts["count_issues_cancelled"] == 1
+
+
+class TestComputeIssuesWorked:
+    """Tests for compute_issues_worked (issue #816).
+
+    Traceability to feature scenarios:
+      count_issues_worked deduplicates repeated issue numbers in a bucket
+        -> test_deduplicates_repeated_issue_numbers
+      Issue with records in two buckets contributes to each bucket separately
+        -> (computed per-bucket in compute_period_aggregates; each call to
+            compute_issues_worked gets only that bucket's records)
+      Aggregator rows and pdd_measurements excluded
+        -> test_aggregator_rows_excluded, test_pdd_measurements_excluded_via_bucket_filter
+      Step records without a github_issue_number excluded
+        -> test_records_without_issue_number_excluded
+      Epic parent and two sub-issues each count as one worked issue
+        -> test_epic_parent_and_sub_issues_each_count_once
+    """
+
+    def test_deduplicates_repeated_issue_numbers(self):
+        # Feature scenario: three records with issue numbers 100, 100, 200 -> 2
+        records = [
+            _raw_record("03_execute/coder", _IN_BUCKET_TS, github_issue_number=100),
+            _raw_record("03_execute/coder", _IN_BUCKET_TS, github_issue_number=100),
+            _raw_record("03_execute/coder", _IN_BUCKET_TS, github_issue_number=200),
+        ]
+        assert compute_issues_worked(records) == 2
+
+    def test_records_without_issue_number_excluded(self):
+        # Feature scenario: one record with issue 100, one with no issue number -> 1
+        records = [
+            _raw_record("03_execute/coder", _IN_BUCKET_TS, github_issue_number=100),
+            _raw_record("03_execute/coder", _IN_BUCKET_TS, github_issue_number=None),
+        ]
+        assert compute_issues_worked(records) == 1
+
+    def test_epic_parent_and_sub_issues_each_count_once(self):
+        # Feature scenario: epic parent (#200) and two sub-issues (#201, #202) -> 3
+        records = [
+            _raw_record("03_execute/coder", _IN_BUCKET_TS, github_issue_number=200),
+            _raw_record("03_execute/coder", _IN_BUCKET_TS, github_issue_number=201),
+            _raw_record("03_execute/coder", _IN_BUCKET_TS, github_issue_number=202),
+        ]
+        assert compute_issues_worked(records) == 3
+
+    def test_empty_records_returns_zero(self):
+        assert compute_issues_worked([]) == 0
+
+    def test_aggregator_rows_excluded_via_pipeline(self):
+        # Aggregator rows are excluded from bucket_records before compute_issues_worked
+        # is called (compute_period_aggregates filters _is_aggregate). Verify via
+        # compute_period_aggregates: an aggregator row from a previous bucket in the
+        # records list does not inflate count_issues_worked for the current bucket.
+        prev_bucket_start = "2026-09-21T00:00:00Z"
+        prev_agg_row = {
+            "agent_id": METRICS_AGGREGATOR_ID,
+            "period": "week",
+            "timestamp_start": prev_bucket_start,
+            "timestamp_end": "2026-09-27T23:59:59Z",
+            "github_issue_number": None,
+            "cycle_id": "agg",
+        }
+        regular = _raw_record("03_execute/coder", _IN_BUCKET_TS, github_issue_number=99)
+        result = compute_period_aggregates([prev_agg_row, regular], _NOW)
+        blended = next(r for r in result if r["agent_id"] == METRICS_AGGREGATOR_ID)
+        assert blended["count_issues_worked"] == 1
+
+    def test_issue_in_two_buckets_counted_once_per_bucket(self):
+        # Feature scenario: issue #100 has step records in both a June week bucket
+        # and a July week bucket; count_issues_worked is 1 in each bucket separately.
+        # Uses _NOW (2026-10-05 Monday), so:
+        #   bucket i=0: 2026-09-28 .. 2026-10-04 (_IN_BUCKET_TS falls here)
+        #   bucket i=1: 2026-09-21 .. 2026-09-27 (earlier_ts falls here)
+        earlier_ts = "2026-09-24T12:00:00Z"
+        records = [
+            _raw_record("03_execute/coder", _IN_BUCKET_TS, github_issue_number=100),
+            _raw_record("03_execute/coder", earlier_ts, github_issue_number=100),
+        ]
+        result = compute_period_aggregates(records, _NOW)
+        blended_rows = [r for r in result if r["agent_id"] == METRICS_AGGREGATOR_ID]
+        assert len(blended_rows) == 2, "expected one blended row per bucket"
+        for row in blended_rows:
+            assert row["count_issues_worked"] == 1, (
+                f"bucket {row['timestamp_start']}: expected count_issues_worked=1, "
+                f"got {row['count_issues_worked']}"
+            )
+
+
+class TestPddMeasurementsExclusion:
+    """pdd_measurements records are excluded from invocation buckets (issue #816).
+
+    Traceability to feature scenario:
+      Aggregator rows and pdd_measurements excluded from count_issues_worked
+        -> test_pdd_measurements_not_in_count_issues_worked
+      pdd_measurements records excluded from invocation count buckets
+        -> test_pdd_measurements_not_in_count_invocations
+    """
+
+    def _pdd_record(self, ts, github_issue_number=51):
+        rec = _raw_record("01_product_docs/pdd-measurements", ts,
+                          github_issue_number=github_issue_number)
+        rec["record_type"] = "pdd_measurements"
+        return rec
+
+    def test_pdd_measurements_not_in_count_issues_worked(self):
+        # Feature scenario: pdd_measurements record not counted in count_issues_worked
+        pdd = self._pdd_record(_IN_BUCKET_TS, github_issue_number=51)
+        regular = _raw_record("03_execute/coder", _IN_BUCKET_TS, github_issue_number=52)
+        result = compute_period_aggregates([pdd, regular], _NOW)
+        blended = next(r for r in result if r["agent_id"] == METRICS_AGGREGATOR_ID)
+        # Only the regular record's issue number counts
+        assert blended["count_issues_worked"] == 1
+
+    def test_pdd_measurements_not_in_count_invocations(self):
+        # Feature scenario: invocation count reflects only regular step records
+        pdd = self._pdd_record(_IN_BUCKET_TS)
+        r1 = _raw_record("03_execute/coder", _IN_BUCKET_TS, github_issue_number=1)
+        r2 = _raw_record("03_execute/pr-reviewer", _IN_BUCKET_TS, github_issue_number=2)
+        result = compute_period_aggregates([pdd, r1, r2], _NOW)
+        blended = next(r for r in result if r["agent_id"] == METRICS_AGGREGATOR_ID)
+        assert blended["count_invocations"] == 2
+
+    def test_pdd_measurements_per_agent_row_absent(self):
+        # pdd-measurements agent should not appear as a per-agent row
+        pdd = self._pdd_record(_IN_BUCKET_TS)
+        regular = _raw_record("03_execute/coder", _IN_BUCKET_TS)
+        result = compute_period_aggregates([pdd, regular], _NOW)
+        per_agent_ids = {r["agent_id"] for r in result if r["agent_id"] != METRICS_AGGREGATOR_ID}
+        assert "01_product_docs/pdd-measurements" not in per_agent_ids
+
+    def test_pdd_measurements_excluded_alongside_aggregator_rows(self):
+        # Feature scenario: aggregator row (issue 50) and pdd_measurements (issue 51)
+        # -> count_issues_worked is 0
+        agg_row_in_records = {
+            "timestamp_start": _IN_BUCKET_TS,
+            "timestamp_end": _IN_BUCKET_TS,
+            "agent_id": METRICS_AGGREGATOR_ID,
+            "period": "week",
+            "github_issue_number": 50,
+            "cycle_id": "agg",
+        }
+        pdd = self._pdd_record(_IN_BUCKET_TS, github_issue_number=51)
+        # The aggregate row is filtered by _is_aggregate; pdd by record_type check.
+        # Neither should appear in bucket_records.
+        result = compute_period_aggregates([agg_row_in_records, pdd], _NOW)
+        # No step records -> no bucket (GitHub issues not provided)
+        assert result == []
+
+
+class TestBlendedRecordLifecycleFields:
+    """Lifecycle fields on the blended record (issue #816)."""
+
+    def test_count_issues_worked_present(self):
+        records = [_raw_record("03_execute/coder", _IN_BUCKET_TS, github_issue_number=1)]
+        start, end = week_bucket(_NOW)
+        blended = compute_blended_record(records, start, end, "week")
+        assert "count_issues_worked" in blended
+        assert blended["count_issues_worked"] == 1
+
+    def test_count_issues_worked_deduplicates(self):
+        records = [
+            _raw_record("03_execute/coder", _IN_BUCKET_TS, github_issue_number=1),
+            _raw_record("03_execute/pr-reviewer", _IN_BUCKET_TS, github_issue_number=1),
+            _raw_record("03_execute/coder", _IN_BUCKET_TS, github_issue_number=2),
+        ]
+        start, end = week_bucket(_NOW)
+        blended = compute_blended_record(records, start, end, "week")
+        assert blended["count_issues_worked"] == 2
+
+    def test_lifecycle_counts_absent_without_github_issues(self):
+        records = [_raw_record("03_execute/coder", _IN_BUCKET_TS, github_issue_number=1)]
+        start, end = week_bucket(_NOW)
+        blended = compute_blended_record(records, start, end, "week")
+        assert "count_issues_created" not in blended
+        assert "count_issues_complete" not in blended
+        assert "count_issues_cancelled" not in blended
+        assert "count_issues_open" not in blended
+
+    def test_lifecycle_counts_present_with_github_issues(self):
+        records = [_raw_record("03_execute/coder", _IN_BUCKET_TS, github_issue_number=1)]
+        start, end = week_bucket(_NOW)
+        lc = {
+            "count_issues_created": 3,
+            "count_issues_complete": 1,
+            "count_issues_cancelled": 0,
+            "count_issues_open": 10,
+        }
+        blended = compute_blended_record(records, start, end, "week", lifecycle_counts=lc)
+        assert blended["count_issues_created"] == 3
+        assert blended["count_issues_complete"] == 1
+        assert blended["count_issues_cancelled"] == 0
+        assert blended["count_issues_open"] == 10
+
+    def test_count_issues_worked_zero_on_empty_bucket(self):
+        start, end = week_bucket(_NOW)
+        blended = compute_blended_record([], start, end, "week")
+        assert blended["count_issues_worked"] == 0
+
+
+class TestGitHubOnlyBuckets:
+    """Bucket with GitHub activity but no step records gets a counts-only blended row
+    (issue #816).
+
+    Traceability to feature scenario:
+      Bucket with GitHub activity but no step records gets a counts-only blended row
+    """
+
+    def test_github_activity_no_step_records_produces_blended_row(self):
+        # Two GitHub issues created in the bucket; no step records.
+        issues = [
+            _gh_issue(1, _IN_BUCKET_TS),
+            _gh_issue(2, _IN_BUCKET_TS),
+        ]
+        result = compute_period_aggregates([], _NOW, github_issues=issues)
+        assert result, "expected a blended row for the GitHub-active bucket"
+        blended = next((r for r in result if r["agent_id"] == METRICS_AGGREGATOR_ID), None)
+        assert blended is not None
+        assert blended["count_issues_created"] == 2
+        assert blended["count_issues_worked"] == 0
+        assert blended["count_invocations"] == 0
+
+    def test_github_only_bucket_no_per_agent_rows(self):
+        issues = [_gh_issue(1, _IN_BUCKET_TS)]
+        result = compute_period_aggregates([], _NOW, github_issues=issues)
+        per_agent = [r for r in result if r["agent_id"] != METRICS_AGGREGATOR_ID]
+        assert per_agent == []
+
+    def test_github_only_bucket_count_issues_worked_zero(self):
+        issues = [_gh_issue(1, _IN_BUCKET_TS)]
+        result = compute_period_aggregates([], _NOW, github_issues=issues)
+        blended = next(r for r in result if r["agent_id"] == METRICS_AGGREGATOR_ID)
+        assert blended["count_issues_worked"] == 0
+
+    def test_no_github_activity_no_step_records_no_row(self):
+        # Issues all outside the bucket: no GitHub activity, no step records -> no row
+        issues = [_gh_issue(1, "2024-01-01T00:00:00Z",
+                            closed_at="2024-01-02T00:00:00Z", state_reason="completed")]
+        result = compute_period_aggregates([], _NOW, github_issues=issues)
+        # count_issues_open would be 0 (closed before bucket), all counts 0 -> no activity
+        assert result == []
+
+    def test_empty_github_issues_no_row_when_no_step_records(self):
+        result = compute_period_aggregates([], _NOW, github_issues=[])
+        assert result == []
+
+
+class TestGitHubFailureFallback:
+    """When GitHub query fails, count_issues_worked is still written and
+    GitHub-sourced counts are absent (issue #816).
+
+    Traceability to feature scenario:
+      GitHub failure leaves count_issues_worked unaffected and existing rows unchanged
+    """
+
+    def test_count_issues_worked_present_without_lifecycle_counts(self):
+        # Simulate GitHub failure: compute_period_aggregates called with github_issues=None
+        records = [
+            _raw_record("03_execute/coder", _IN_BUCKET_TS, github_issue_number=1),
+            _raw_record("03_execute/coder", _IN_BUCKET_TS, github_issue_number=2),
+        ]
+        result = compute_period_aggregates(records, _NOW)
+        blended = next(r for r in result if r["agent_id"] == METRICS_AGGREGATOR_ID)
+        assert blended["count_issues_worked"] == 2
+        assert "count_issues_created" not in blended
+        assert "count_issues_complete" not in blended
+        assert "count_issues_cancelled" not in blended
+        assert "count_issues_open" not in blended
+
+    def test_invocation_metrics_present_without_lifecycle_counts(self):
+        records = [_raw_record("03_execute/coder", _IN_BUCKET_TS)]
+        result = compute_period_aggregates(records, _NOW)
+        blended = next(r for r in result if r["agent_id"] == METRICS_AGGREGATOR_ID)
+        assert blended["count_invocations"] == 1
+        assert blended["sum_cost_usd"] == 1.0
+
+
+class TestFetchGitHubIssuesPullRequestExclusion:
+    """fetch_github_issues excludes pull requests (issue #816).
+
+    Traceability to feature scenario:
+      Pull requests excluded from all lifecycle counts
+    """
+
+    def test_pull_requests_excluded(self):
+        import json as _json
+
+        fake_output = "\n".join([
+            _json.dumps(_gh_issue(1, _IN_BUCKET_TS)),
+            _json.dumps(_gh_issue(2, _IN_BUCKET_TS)),
+            _json.dumps(_gh_pr(10, _IN_BUCKET_TS)),
+        ])
+        completed = subprocess.CompletedProcess(
+            args=["gh"], returncode=0, stdout=fake_output, stderr="",
+        )
+        with patch("metrics_aggregator.subprocess.run", return_value=completed):
+            issues = fetch_github_issues("owner/repo")
+        assert len(issues) == 2
+        assert all("pull_request" not in i for i in issues)
+
+    def test_github_query_failure_raises(self):
+        completed = subprocess.CompletedProcess(
+            args=["gh"], returncode=1, stdout="", stderr="auth failure",
+        )
+        with patch("metrics_aggregator.subprocess.run", return_value=completed):
+            with pytest.raises(RuntimeError, match="GitHub issues query failed"):
+                fetch_github_issues("owner/repo")
+
+    def test_github_queried_once_per_run(self):
+        # Feature scenario: GitHub queried exactly once per aggregation run --
+        # the caller fetches once and passes the list to compute_period_aggregates.
+        # Verify fetch_github_issues makes exactly one subprocess call.
+        import json as _json
+
+        fake_output = _json.dumps(_gh_issue(1, _IN_BUCKET_TS))
+        completed = subprocess.CompletedProcess(
+            args=["gh"], returncode=0, stdout=fake_output, stderr="",
+        )
+        with patch("metrics_aggregator.subprocess.run", return_value=completed) as mock_run:
+            fetch_github_issues("owner/repo")
+        assert mock_run.call_count == 1
+
+
+class TestLifecycleMetricsDictionarySchema:
+    """Every lifecycle_metrics entry has unit='issues' and descriptions containing
+    'issues' (issue #816 acceptance criterion).
+    """
+
+    @pytest.fixture
+    def schema(self):
+        import json as _json
+        schema_path = os.path.join(
+            os.path.dirname(__file__), "..", "pipeline", "schemas", "metrics.schema.json"
+        )
+        with open(schema_path) as fh:
+            return _json.load(fh)
+
+    def test_lifecycle_metrics_section_exists(self, schema):
+        assert "lifecycle_metrics" in schema
+
+    def test_all_five_metrics_present(self, schema):
+        section = schema["lifecycle_metrics"]
+        for name in (
+            "count_issues_created",
+            "count_issues_complete",
+            "count_issues_cancelled",
+            "count_issues_open",
+            "count_issues_worked",
+        ):
+            assert name in section, f"lifecycle_metrics missing {name!r}"
+
+    def test_all_entries_have_unit_issues(self, schema):
+        section = schema["lifecycle_metrics"]
+        for name, entry in section.items():
+            if name.startswith("$"):
+                continue
+            assert entry.get("unit") == "issues", (
+                f"lifecycle_metrics.{name} has unit={entry.get('unit')!r}, expected 'issues'"
+            )
+
+    def test_all_entries_have_description_containing_issues(self, schema):
+        section = schema["lifecycle_metrics"]
+        for name, entry in section.items():
+            if name.startswith("$"):
+                continue
+            assert "issues" in entry.get("description", "").lower(), (
+                f"lifecycle_metrics.{name} description does not contain 'issues'"
+            )
+            assert "issues" in entry.get("business_description", "").lower(), (
+                f"lifecycle_metrics.{name} business_description does not contain 'issues'"
+            )
+
+    def test_lifecycle_metrics_not_in_derived_metrics(self, schema):
+        derived = schema.get("derived_metrics", {})
+        for name in (
+            "count_issues_created",
+            "count_issues_complete",
+            "count_issues_cancelled",
+            "count_issues_open",
+            "count_issues_worked",
+        ):
+            assert name not in derived, (
+                f"{name!r} must not appear in derived_metrics (report loads that section)"
+            )
+
+
+# ---------------------------------------------------------------------------
+# Tests for compute_latest_bucket_records (issue #817)
+# ---------------------------------------------------------------------------
+
+class TestComputeLatestBucketRecords:
+    """compute_latest_bucket_records always returns the latest complete bucket,
+    even when already_aggregated() would return True (for idempotent replace)."""
+
+    def test_returns_rows_even_when_already_aggregated(self):
+        """When the latest bucket already has aggregate rows, still returns new rows."""
+        in_rec = _raw_record("01_product_docs/issue-classifier", _IN_BUCKET_TS)
+        existing_agg = {
+            "agent_id": METRICS_AGGREGATOR_ID, "period": "week",
+            "timestamp_start": _BUCKET_START, "timestamp_end": _BUCKET_END,
+        }
+        all_records = [in_rec, existing_agg]
+        result = compute_latest_bucket_records(all_records, _NOW)
+        # Must still return rows (not empty) because it ignores already_aggregated.
+        assert result, "expected rows from compute_latest_bucket_records even when already aggregated"
+        blended = next(r for r in result if r["agent_id"] == METRICS_AGGREGATOR_ID)
+        assert blended["timestamp_start"] == _BUCKET_START
+
+    def test_returns_empty_when_no_data(self):
+        """No step records and no github_issues -> empty result."""
+        result = compute_latest_bucket_records([], _NOW)
+        assert result == []
+
+    def test_returns_single_latest_bucket(self):
+        """Returns rows for the latest complete bucket only (not a backward walk)."""
+        # Two distinct buckets: latest (week of Sep 28) and earlier (week of Sep 21).
+        in_rec_latest = _raw_record("01_product_docs/issue-classifier", _IN_BUCKET_TS)
+        in_rec_older = _raw_record(
+            "01_product_docs/prd-writer",
+            "2026-09-22T12:00:00Z",
+            github_issue_number=2,
+        )
+        result = compute_latest_bucket_records([in_rec_latest, in_rec_older], _NOW)
+        # Only the latest bucket (Sep 28) should appear.
+        agent_ids = {r["agent_id"] for r in result if r["agent_id"] != METRICS_AGGREGATOR_ID}
+        assert "01_product_docs/issue-classifier" in agent_ids
+        # The older bucket agent should NOT appear (different bucket).
+        assert "01_product_docs/prd-writer" not in agent_ids
+
+
+# ---------------------------------------------------------------------------
+# Tests for _buckets_in_range and compute_range_aggregates (issue #817)
+# ---------------------------------------------------------------------------
+
+_RANGE_NOW = _utc("2026-10-10T00:00:00Z")
+
+
+class TestBucketsInRangeWalkLimit:
+    """Review finding on #817: a range wider than the walk limit must fail loudly
+    instead of silently returning only the first `limit` buckets."""
+
+    _FAR_NOW = _utc("2030-01-01T00:00:00Z")
+
+    def test_range_wider_than_the_week_limit_raises(self):
+        from_date = _utc("2024-01-01T00:00:00Z")     # a Monday
+        to_date = _utc("2026-01-04T23:59:59Z")        # about 105 weeks later
+        with pytest.raises(ValueError, match="more than 52 week buckets"):
+            _buckets_in_range(from_date, to_date, "week", now=self._FAR_NOW)
+
+    def test_range_of_exactly_the_week_limit_is_allowed(self):
+        from_date = _utc("2024-01-01T00:00:00Z")     # a Monday
+        to_date = _utc("2024-12-29T23:59:59Z")        # Sunday ending week 52
+        buckets = _buckets_in_range(from_date, to_date, "week", now=self._FAR_NOW)
+        assert len(buckets) == _WALK_LIMITS["week"]
+
+    def test_range_wider_than_the_day_limit_raises(self):
+        from_date = _utc("2024-01-01T00:00:00Z")
+        to_date = _utc("2025-06-30T23:59:59Z")        # about 546 days
+        with pytest.raises(ValueError, match="more than 366 day buckets"):
+            _buckets_in_range(from_date, to_date, "day", now=self._FAR_NOW)
+
+    def test_cli_exits_nonzero_with_a_clear_message(self):
+        import subprocess, sys as _sys
+        script = os.path.join(os.path.dirname(__file__), "..", "pipeline", "metrics_aggregator.py")
+        res = subprocess.run(
+            [_sys.executable, "-I", script, "--period", "week",
+             "--from", "2024-01-01", "--to", "2026-01-04",
+             "--now", "2030-01-01T00:00:00Z", "--list-buckets"],
+            capture_output=True, text=True,
+        )
+        assert res.returncode != 0
+        assert "more than 52 week buckets" in res.stderr
+
+
+class TestBucketsInRange:
+    def test_single_week_in_range(self):
+        """Range covering one full week returns exactly one bucket."""
+        from_date = _utc("2026-09-28T00:00:00Z")
+        to_date = _utc("2026-10-04T23:59:59Z")
+        buckets = _buckets_in_range(from_date, to_date, "week", now=_RANGE_NOW)
+        assert len(buckets) == 1
+        start, end = buckets[0]
+        assert start == _utc("2026-09-28T00:00:00Z")
+
+    def test_two_weeks_in_range(self):
+        """Range spanning two weeks returns two buckets, oldest first."""
+        from_date = _utc("2026-09-14T00:00:00Z")
+        to_date = _utc("2026-09-27T23:59:59Z")
+        buckets = _buckets_in_range(from_date, to_date, "week", now=_RANGE_NOW)
+        assert len(buckets) == 2
+        assert buckets[0][0] == _utc("2026-09-14T00:00:00Z")
+        assert buckets[1][0] == _utc("2026-09-21T00:00:00Z")
+
+    def test_range_mid_week_boundaries(self):
+        """from/to don't have to align with week boundaries; partial overlaps included."""
+        from_date = _utc("2026-09-15T00:00:00Z")
+        to_date = _utc("2026-09-22T00:00:00Z")
+        buckets = _buckets_in_range(from_date, to_date, "week", now=_RANGE_NOW)
+        starts = [b[0] for b in buckets]
+        # Sep 14-20 overlaps from Sep 15.
+        assert _utc("2026-09-14T00:00:00Z") in starts
+        # Sep 21-27 overlaps to Sep 22.
+        assert _utc("2026-09-21T00:00:00Z") in starts
+
+    def test_incomplete_bucket_excluded(self):
+        """A bucket whose end is after `now` is excluded from the range."""
+        from_date = _utc("2026-09-28T00:00:00Z")
+        to_date = _utc("2026-10-20T00:00:00Z")
+        now = _utc("2026-10-06T00:00:00Z")
+        buckets = _buckets_in_range(from_date, to_date, "week", now=now)
+        # Week Sep 28-Oct 4 is complete; week Oct 5-11 is incomplete.
+        starts = [b[0] for b in buckets]
+        assert _utc("2026-09-28T00:00:00Z") in starts
+        assert _utc("2026-10-05T00:00:00Z") not in starts
+
+
+class TestComputeRangeAggregates:
+    def test_range_includes_already_aggregated_buckets(self):
+        """compute_range_aggregates does not stop at already-aggregated buckets."""
+        in_rec = _raw_record("01_product_docs/issue-classifier", _IN_BUCKET_TS)
+        existing_agg = {
+            "agent_id": METRICS_AGGREGATOR_ID, "period": "week",
+            "timestamp_start": _BUCKET_START, "timestamp_end": _BUCKET_END,
+        }
+        from_date = _utc(_BUCKET_START)
+        to_date = _utc(_BUCKET_END)
+        result = compute_range_aggregates(
+            [in_rec, existing_agg], from_date, to_date, period="week", now=_RANGE_NOW,
+        )
+        assert result, "expected rows even when bucket is already aggregated"
+
+    def test_range_blended_rows_carry_count_fields(self):
+        """Gherkin R1: every blended row from a range run has the GitHub counts."""
+        b1_ts = "2026-09-15T12:00:00Z"
+        b2_ts = "2026-09-22T12:00:00Z"
+        records = [
+            _raw_record("03_execute/coder", b1_ts, github_issue_number=1),
+            _raw_record("03_execute/coder", b2_ts, github_issue_number=2),
+        ]
+        issues = [
+            # #1 opened in week 1, completed in week 2.
+            _gh_issue(1, "2026-09-15T09:00:00Z", "2026-09-23T09:00:00Z", "completed"),
+            # #2 opened in week 1 and still open.
+            _gh_issue(2, "2026-09-16T09:00:00Z"),
+        ]
+        from_date = _utc("2026-09-14T00:00:00Z")
+        to_date = _utc("2026-09-27T23:59:59Z")
+        result = compute_range_aggregates(
+            records, from_date, to_date, period="week",
+            github_issues=issues, now=_RANGE_NOW,
+        )
+        blended = [r for r in result if r["agent_id"] == METRICS_AGGREGATOR_ID]
+        assert len(blended) == 2
+        for row in blended:
+            for field in ("count_issues_created", "count_issues_complete",
+                          "count_issues_cancelled", "count_issues_open"):
+                assert field in row, (field, row)
+        week1, week2 = blended
+        assert (week1["count_issues_created"], week1["count_issues_complete"],
+                week1["count_issues_cancelled"], week1["count_issues_open"]) == (2, 0, 0, 2)
+        assert (week2["count_issues_created"], week2["count_issues_complete"],
+                week2["count_issues_cancelled"], week2["count_issues_open"]) == (0, 1, 0, 1)
+
+    def test_range_empty_bucket_produces_no_rows(self):
+        """A bucket in range with no data produces no rows (old rows must be removed by caller)."""
+        from_date = _utc(_BUCKET_START)
+        to_date = _utc(_BUCKET_END)
+        result = compute_range_aggregates([], from_date, to_date, period="week", now=_RANGE_NOW)
+        assert result == []
+
+    def test_range_two_buckets_oldest_first(self):
+        """Records are returned oldest-first across two buckets."""
+        b1_ts = "2026-09-15T12:00:00Z"
+        b2_ts = "2026-09-22T12:00:00Z"
+        records = [
+            _raw_record("03_execute/coder", b1_ts, github_issue_number=1),
+            _raw_record("03_execute/coder", b2_ts, github_issue_number=2),
+        ]
+        from_date = _utc("2026-09-14T00:00:00Z")
+        to_date = _utc("2026-09-27T23:59:59Z")
+        result = compute_range_aggregates(records, from_date, to_date, period="week", now=_RANGE_NOW)
+        blended = [r for r in result if r["agent_id"] == METRICS_AGGREGATOR_ID]
+        assert len(blended) == 2
+        assert blended[0]["timestamp_start"] < blended[1]["timestamp_start"]
+
+
+# ---------------------------------------------------------------------------
+# Reconciliation test: open-bucket-end identity (issue #818)
+# ---------------------------------------------------------------------------
+
+class TestOpenBucketEndIdentity:
+    """Reconciliation test: open_end(t) = open_end(t-1) + created(t) - complete(t) - cancelled(t)
+    for consecutive buckets with no reopened issues (issue #818).
+
+    Traceability to Gherkin scenario R2 in
+    docs/features/lifecycle-count-metrics-backfill-validation-and-reconciliation-test.md.
+    """
+
+    def test_identity_holds_across_consecutive_buckets(self):
+        # Two consecutive weekly buckets.
+        # Bucket t-1: Sep 21 - Sep 27 2026
+        # Bucket t:   Sep 28 - Oct 04 2026
+        t_minus_1_start = _utc("2026-09-21T00:00:00Z")
+        t_minus_1_end   = _utc("2026-09-27T23:59:59Z")
+        t_start         = _utc("2026-09-28T00:00:00Z")
+        t_end           = _utc("2026-10-04T23:59:59Z")
+
+        # issue 1: created before t-1, never closed -> open in both buckets
+        # issue 2: created in t-1, never closed -> open in both buckets
+        # issue 3: created in t-1, completed in t-1 -> open in neither
+        # issue 4: created in t, never closed -> open in t only
+        # issue 5: created in t, cancelled in t -> open in neither
+        issues = [
+            _gh_issue(1, "2026-09-01T00:00:00Z"),
+            _gh_issue(2, "2026-09-24T12:00:00Z"),
+            _gh_issue(3, "2026-09-22T00:00:00Z",
+                      closed_at="2026-09-25T00:00:00Z", state_reason="completed"),
+            _gh_issue(4, "2026-10-01T00:00:00Z"),
+            _gh_issue(5, "2026-10-02T00:00:00Z",
+                      closed_at="2026-10-03T00:00:00Z", state_reason="not_planned"),
+        ]
+
+        counts_tm1 = compute_lifecycle_counts(issues, t_minus_1_start, t_minus_1_end)
+        counts_t   = compute_lifecycle_counts(issues, t_start, t_end)
+
+        # Verify the identity: open_end(t) = open_end(t-1) + created(t) - complete(t) - cancelled(t)
+        expected = (
+            counts_tm1["count_issues_open"]
+            + counts_t["count_issues_created"]
+            - counts_t["count_issues_complete"]
+            - counts_t["count_issues_cancelled"]
+        )
+        assert counts_t["count_issues_open"] == expected
+
+    def test_identity_holds_with_multiple_consecutive_buckets(self):
+        # Three consecutive weekly buckets; identity must hold at each step.
+        buckets = [
+            (_utc("2026-09-14T00:00:00Z"), _utc("2026-09-20T23:59:59Z")),
+            (_utc("2026-09-21T00:00:00Z"), _utc("2026-09-27T23:59:59Z")),
+            (_utc("2026-09-28T00:00:00Z"), _utc("2026-10-04T23:59:59Z")),
+        ]
+        # issue A: pre-existing, open throughout
+        # issue B: created in bucket 0, completed in bucket 1
+        # issue C: created in bucket 1, open
+        # issue D: created in bucket 2, cancelled in bucket 2
+        issues = [
+            _gh_issue(100, "2026-09-01T00:00:00Z"),
+            _gh_issue(101, "2026-09-15T00:00:00Z",
+                      closed_at="2026-09-23T00:00:00Z", state_reason="completed"),
+            _gh_issue(102, "2026-09-22T00:00:00Z"),
+            _gh_issue(103, "2026-09-29T00:00:00Z",
+                      closed_at="2026-10-02T00:00:00Z", state_reason="not_planned"),
+        ]
+
+        all_counts = [
+            compute_lifecycle_counts(issues, s, e) for s, e in buckets
+        ]
+        for i in range(1, len(all_counts)):
+            prev = all_counts[i - 1]
+            curr = all_counts[i]
+            expected = (
+                prev["count_issues_open"]
+                + curr["count_issues_created"]
+                - curr["count_issues_complete"]
+                - curr["count_issues_cancelled"]
+            )
+            assert curr["count_issues_open"] == expected, (
+                f"identity failed at bucket {i}: "
+                f"open={curr['count_issues_open']} expected={expected}"
+            )
+
+
+# ---------------------------------------------------------------------------
+# Opt-in live check: count_issues_open matches direct GitHub query (issue #818)
+# ---------------------------------------------------------------------------
+
+class TestLiveCheckCountIssuesOpen:
+    """Opt-in live check: count_issues_open from the aggregator matches a direct
+    GitHub API query of open issues (pull requests excluded).
+
+    Runs only when AI_AGILE_LIVE_CHECK=1 and REPO and a GitHub token are set.
+    Skipped (not failed) otherwise, so the default test suite and CI never call GitHub.
+
+    Traceability to Gherkin scenarios R3 and "Live check is skipped not failed when
+    opt-in flag is absent" in
+    docs/features/lifecycle-count-metrics-backfill-validation-and-reconciliation-test.md.
+    """
+
+    @staticmethod
+    def _live_check_available():
+        return (
+            os.environ.get("AI_AGILE_LIVE_CHECK") == "1"
+            and bool(os.environ.get("REPO"))
+            and bool(os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN"))
+        )
+
+    def test_live_check_skipped_when_opt_in_flag_absent(self, monkeypatch):
+        """Scenario: the live check is unavailable (so it skips, not fails) unless
+        AI_AGILE_LIVE_CHECK=1 and REPO and a token are all set."""
+        monkeypatch.setenv("REPO", "owner/repo")
+        monkeypatch.setenv("GH_TOKEN", "token")
+        monkeypatch.delenv("AI_AGILE_LIVE_CHECK", raising=False)
+        assert self._live_check_available() is False
+        monkeypatch.setenv("AI_AGILE_LIVE_CHECK", "1")
+        assert self._live_check_available() is True
+        monkeypatch.delenv("REPO")
+        assert self._live_check_available() is False
+
+    def test_count_issues_open_matches_direct_github_query(self):
+        """Scenario R3: count_issues_open from the aggregator matches a direct GitHub query."""
+        if not self._live_check_available():
+            pytest.skip(
+                "set AI_AGILE_LIVE_CHECK=1, REPO, and GH_TOKEN/GITHUB_TOKEN to run"
+            )
+        repo = os.environ["REPO"]
+        now = datetime.now(timezone.utc)
+        # A bucket spanning from epoch to now captures all currently open issues.
+        epoch = datetime(1970, 1, 1, tzinfo=timezone.utc)
+
+        issues = fetch_github_issues(repo)
+        counts = compute_lifecycle_counts(issues, epoch, now)
+
+        # Direct count via gh CLI, same exclusions as fetch_github_issues.
+        env = _gh_env()
+        direct_result = subprocess.run(
+            ["gh", "api", "--method", "GET",
+             f"repos/{repo}/issues?state=open&per_page=100",
+             "--paginate", "--jq", ".[]"],
+            capture_output=True, text=True, env=env,
+        )
+        assert direct_result.returncode == 0, (
+            f"gh api failed: {direct_result.stderr.strip()}"
+        )
+        direct_count = 0
+        for line in direct_result.stdout.splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                item = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(item, dict) and "pull_request" not in item:
+                direct_count += 1
+
+        assert counts["count_issues_open"] == direct_count, (
+            f"count_issues_open={counts['count_issues_open']} but "
+            f"direct GitHub query returned {direct_count} open issues"
+        )

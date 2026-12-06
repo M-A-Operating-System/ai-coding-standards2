@@ -195,6 +195,15 @@ exit 1
 APPENDSTUB
 chmod +x "${SUBMOD}/scripts/append-metrics-record.sh"
 
+# replace-metrics-record.sh stub (aggregate-metrics.sh requires it to exist;
+# it should not be called with no records)
+cat >"${SUBMOD}/scripts/replace-metrics-record.sh" <<'REPLACESTUB'
+#!/usr/bin/env bash
+echo "UNEXPECTED: replace-metrics-record.sh was called" >&2
+exit 1
+REPLACESTUB
+chmod +x "${SUBMOD}/scripts/replace-metrics-record.sh"
+
 rc=0
 OUTPUT=$(
   AI_AGILE_ROOT="${WORK_DIR}" \

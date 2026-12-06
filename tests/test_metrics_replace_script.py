@@ -175,3 +175,132 @@ class TestAConcurrentWriter:
         assert res.returncode != 0, "a record that did not land must not report success"
         assert "git push" in res.stderr
         assert _ledger_rows(remote) == before
+
+
+# ---------------------------------------------------------------------------
+# Aggregate mode (issue #817)
+# ---------------------------------------------------------------------------
+
+PERIOD = "week"
+AGG_START1 = "2026-09-14T00:00:00Z"
+AGG_END1   = "2026-09-20T23:59:59Z"
+AGG_START2 = "2026-09-21T00:00:00Z"
+AGG_END2   = "2026-09-27T23:59:59Z"
+
+
+def _agg_key(period, ts_start):
+    return json.dumps([{"period": period, "timestamp_start": ts_start}])
+
+
+def _run_agg_replace(clone, record_lines, agg_keys_json, *, retries=0):
+    record_file = clone.parent / "agg_record.jsonl"
+    record_file.write_text(record_lines)
+    env = {
+        "PATH": os.environ["PATH"],
+        "HOME": os.environ.get("HOME", str(clone)),
+        "AI_AGILE_METRICS_BRANCH": BRANCH,
+        "AI_AGILE_METRICS_FILE": RECORDS,
+        "AI_AGILE_METRICS_COMMIT_MESSAGE": "metrics: aggregate replace",
+        "AI_AGILE_METRICS_AGGREGATE_KEYS": agg_keys_json,
+        "AI_AGILE_METRICS_RETRIES": str(retries),
+    }
+    return subprocess.run(
+        ["bash", str(SCRIPT), str(record_file)],
+        env=env, cwd=str(clone), capture_output=True, text=True,
+    )
+
+
+@pytest.fixture
+def agg_remote_and_clone(tmp_path):
+    """Bare remote with an existing ledger containing step and aggregate rows."""
+    remote = tmp_path / "remote.git"
+    subprocess.run(["git", "init", "--bare", "-q", "-b", "main", str(remote)], check=True)
+
+    seed = tmp_path / "seed"
+    seed.mkdir()
+    _git("init", "-q", "-b", "main", cwd=seed)
+    (seed / RECORDS).write_text(
+        _line({"period": PERIOD, "timestamp_start": AGG_START1,
+               "timestamp_end": AGG_END1, "agent_id": "metrics-aggregator", "cycle_id": "old1"})
+        + _line({"period": PERIOD, "timestamp_start": AGG_START2,
+                 "timestamp_end": AGG_END2, "agent_id": "metrics-aggregator", "cycle_id": "old2"})
+        + _line({"agent_id": "03_execute/coder", "github_issue_number": 1,
+                 "timestamp_start": AGG_START1})
+    )
+    _git("add", RECORDS, cwd=seed)
+    _git("commit", "-qm", "seed", cwd=seed)
+    _git("push", "-q", str(remote), f"main:refs/heads/{BRANCH}", cwd=seed)
+    _git("push", "-q", str(remote), "main:refs/heads/main", cwd=seed)
+
+    clone = tmp_path / "clone"
+    subprocess.run(["git", "clone", "-q", str(remote), str(clone)], check=True)
+    _git("config", "user.email", "t@t", cwd=clone)
+    _git("config", "user.name", "t", cwd=clone)
+    return remote, clone
+
+
+class TestAggregateMode:
+    """replace-metrics-record.sh aggregate mode (AI_AGILE_METRICS_AGGREGATE_KEYS)."""
+
+    def test_removes_matching_aggregate_rows_and_appends_new(self, agg_remote_and_clone):
+        """Removes rows for the given (period, timestamp_start) and appends new rows."""
+        remote, clone = agg_remote_and_clone
+        new_row = {"period": PERIOD, "timestamp_start": AGG_START1,
+                   "timestamp_end": AGG_END1, "agent_id": "metrics-aggregator", "cycle_id": "new1"}
+
+        res = _run_agg_replace(clone, _line(new_row), _agg_key(PERIOD, AGG_START1))
+
+        assert res.returncode == 0, res.stderr
+        rows = _ledger_rows(remote)
+        agg1_rows = [r for r in rows if r.get("period") == PERIOD and r.get("timestamp_start") == AGG_START1]
+        assert agg1_rows == [new_row], "old aggregate row not replaced"
+        # AGG_START2 row must be untouched.
+        agg2_rows = [r for r in rows if r.get("period") == PERIOD and r.get("timestamp_start") == AGG_START2]
+        assert len(agg2_rows) == 1 and agg2_rows[0]["cycle_id"] == "old2"
+        # Step record must be preserved.
+        assert any(r.get("agent_id") == "03_execute/coder" for r in rows)
+
+    def test_removes_multiple_aggregate_keys_one_call(self, agg_remote_and_clone):
+        """Multiple aggregate keys: both old rows replaced in one commit."""
+        remote, clone = agg_remote_and_clone
+        new1 = {"period": PERIOD, "timestamp_start": AGG_START1,
+                 "timestamp_end": AGG_END1, "agent_id": "metrics-aggregator", "cycle_id": "n1"}
+        new2 = {"period": PERIOD, "timestamp_start": AGG_START2,
+                 "timestamp_end": AGG_END2, "agent_id": "metrics-aggregator", "cycle_id": "n2"}
+        agg_keys = json.dumps([
+            {"period": PERIOD, "timestamp_start": AGG_START1},
+            {"period": PERIOD, "timestamp_start": AGG_START2},
+        ])
+
+        res = _run_agg_replace(clone, _line(new1) + _line(new2), agg_keys)
+
+        assert res.returncode == 0, res.stderr
+        rows = _ledger_rows(remote)
+        starts = {r.get("timestamp_start") for r in rows if r.get("period") == PERIOD}
+        assert starts == {AGG_START1, AGG_START2}
+        assert all(r["cycle_id"] in ("n1", "n2") for r in rows if r.get("period") == PERIOD)
+
+    def test_empty_record_file_removes_rows(self, agg_remote_and_clone):
+        """Empty replacement file: old aggregate rows for the key are removed, nothing added."""
+        remote, clone = agg_remote_and_clone
+
+        res = _run_agg_replace(clone, "", _agg_key(PERIOD, AGG_START1))
+
+        assert res.returncode == 0, res.stderr
+        rows = _ledger_rows(remote)
+        agg1_rows = [r for r in rows if r.get("period") == PERIOD and r.get("timestamp_start") == AGG_START1]
+        assert agg1_rows == []
+        # AGG_START2 must still be there.
+        assert any(r.get("timestamp_start") == AGG_START2 for r in rows)
+
+    def test_pdd_mode_still_works_after_generalisation(self, remote_and_clone):
+        """R5: PDD replacement behaviour unchanged after generalisation (issue #817)."""
+        remote, clone = remote_and_clone
+        new = {"record_type": RTYPE, "github_issue_number": 1, "total_steps": 9}
+
+        res = _run(clone, _line(new), issue=1)
+
+        assert res.returncode == 0, res.stderr
+        rows = _ledger_rows(remote)
+        assert [r for r in rows if r["record_type"] == RTYPE and r["github_issue_number"] == 1] == [new]
+        assert {"record_type": RTYPE, "github_issue_number": 2, "total_steps": 5} in rows
