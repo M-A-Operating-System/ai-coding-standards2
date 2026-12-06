@@ -222,6 +222,33 @@ resolve live and there are no locked files to update. On Windows, the copied tre
 must be refreshed: the Onboard job (`get_started.py --full --force`) temporarily
 restores write permission, re-copies the updated tree, then re-applies the lock.
 
+### Post-upgrade: restate derived metrics if needed
+
+After a framework upgrade that adds new derived metrics or changes metric
+definitions, the historical derived rows already on the `ai-agile/metrics`
+branch will not reflect the new definitions until they are restated. Run
+`restate-metrics.sh` to rebuild them:
+
+```bash
+# Dry run first -- shows what would change without writing anything
+bash ai-coding-standards2/scripts/restate-metrics.sh --dry-run
+
+# Apply the restatement
+bash ai-coding-standards2/scripts/restate-metrics.sh
+```
+
+With no arguments the script restates from the earliest step record in the
+ledger to yesterday (UTC) for all derived row types: PDD measurements, weekly
+aggregates, and daily aggregates — in that order. It only rewrites derived rows;
+step records are never modified. The script is safe to re-run: a second pass
+with no changes produces no commit.
+
+If the history spans more than one walk-limit window (more than 52 weeks of
+weekly data or 366 days of daily data), the range is split automatically and
+processed oldest-first. A failure in any window stops the run and reports which
+window failed; already-committed windows remain intact, and re-running resumes
+from where it stopped.
+
 ---
 
 ## Managed paths and .gitignore
