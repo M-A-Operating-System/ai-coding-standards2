@@ -75,8 +75,38 @@ PRD without guessing. Required fields:
 The fields do not need to be labelled with the exact words above — a
 plain-English description that conveys the same information is fine.
 
-If both are present, proceed to Step 4 (success path).
+If both are present, proceed to Step 3b (component label).
 If either is missing, proceed to Step 5 (rejection path).
+
+---
+
+## Step 3b — Propose a component label
+
+A `component:*` label prevents an untagged issue from blocking unrelated
+work through the component mutex. Propose one when you can determine it
+from the issue content.
+
+Fetch the repo's existing `component:` labels:
+
+```bash
+gh api "repos/$REPO/labels" --paginate \
+  --jq '[.[] | select(.name | startswith("component:")) | .name]'
+```
+
+If the command returns a non-empty list, pick the label that best fits the
+issue body and affected area. If none fits, skip the proposal.
+
+If the command returns an empty list (no `component:` labels exist yet),
+derive one from the issue content — e.g. `component:orchestrator` for
+orchestrator work, `component:pipeline` for pipeline config changes.
+Only skip the proposal when the issue content gives no basis for even a
+rough guess; a rough guess is better than no label, since any
+`component:*` label prevents the issue from blocking unrelated work.
+
+Carry the result forward as `COMPONENT_LABEL` (a string like
+`component:orchestrator`, or empty if you are skipping).
+
+Proceed to Step 4 (success path).
 
 ---
 
@@ -88,7 +118,23 @@ root, not your scratch directory). The orchestrator posts the artefact
 comment and applies the `classification:` label on your behalf; you never
 call `gh api` for either.
 
+Include `COMPONENT_LABEL` in `label_requests` only when it is non-empty.
 Substitute the runtime values yourself:
+
+When a component label was determined:
+
+```json
+{
+  "outcome": "complete",
+  "summary": "Classified issue #${ISSUE_NUMBER} as {classification}; required fields present.",
+  "output": "## Issue classification\n\n**Classification:** {security | bug | enhancement | tech-debt | spike}\n\n**Rationale:** {one or two sentences naming the signals in the body that led to this classification}\n\nThis issue passes initial validation. `prd-writer` will run next.",
+  "label_requests": [
+    {"issue": null, "add": ["classification: {classification}", "{COMPONENT_LABEL}"], "remove": []}
+  ]
+}
+```
+
+When no component label could be determined (omit it rather than including an empty string):
 
 ```json
 {
