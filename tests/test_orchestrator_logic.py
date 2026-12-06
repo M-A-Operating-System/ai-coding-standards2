@@ -494,6 +494,113 @@ class TestComponentClaims:
 
 
 # ---------------------------------------------------------------------------
+# TestComponentClaimsAttribution  (issue #824)
+# ---------------------------------------------------------------------------
+
+class TestComponentClaimsAttribution:
+    """ComponentClaims records which issue made each claim and why."""
+
+    def test_claim_with_claimant_records_attribution(self):
+        conc = ComponentClaims()
+        conc.claim({"component:api"}, claimant=(42, "in-flight :wip"))
+        assert conc.claimant_map == {"component:api": (42, "in-flight :wip")}
+        assert conc.everything_claimant is None
+
+    def test_claim_empty_set_records_everything_claimant(self):
+        conc = ComponentClaims()
+        conc.claim(set(), claimant=(7, "in-flight :wip, no component: label"))
+        assert conc.claims_everything is True
+        assert conc.everything_claimant == (7, "in-flight :wip, no component: label")
+
+    def test_unclaim_clears_attribution(self):
+        conc = ComponentClaims()
+        conc.claim({"component:api"}, claimant=(42, "in-flight :wip"))
+        conc.unclaim({"component:api"})
+        assert conc.claimant_map == {}
+
+    def test_unclaim_everything_clears_everything_claimant(self):
+        conc = ComponentClaims()
+        conc.claim(set(), claimant=(7, "in-flight :wip, no component: label"))
+        conc.unclaim(set())
+        assert conc.claims_everything is False
+        assert conc.everything_claimant is None
+
+    def test_claim_without_claimant_does_not_set_attribution(self):
+        conc = ComponentClaims()
+        conc.claim({"component:api"})
+        assert conc.claimant_map == {}
+
+    def test_block_description_names_everything_claimant(self):
+        """Untagged claimant is identified by issue number and reason in block_description."""
+        conc = ComponentClaims()
+        conc.claim(set(), claimant=(7, "in-flight :wip, no component: label"))
+        desc = conc.block_description(set())
+        assert "#7" in desc
+        assert "no component: label" in desc
+
+    def test_block_description_names_component_claimant(self):
+        """Component claimant is identified by issue number in block_description."""
+        conc = ComponentClaims()
+        conc.claim({"component:api"}, claimant=(42, "in-flight :wip"))
+        desc = conc.block_description({"component:api"})
+        assert "#42" in desc
+        assert "in-flight :wip" in desc
+
+    def test_block_description_fallback_when_no_attribution(self):
+        conc = ComponentClaims()
+        conc.claim({"component:api"})
+        desc = conc.block_description({"component:api"})
+        assert "component:api" in desc
+
+    def test_block_description_fallback_for_unattributed_everything(self):
+        conc = ComponentClaims()
+        conc.claim(set())
+        desc = conc.block_description(set())
+        assert len(desc) > 0
+
+
+# ---------------------------------------------------------------------------
+# TestSeedComponentClaimsAttribution  (issue #824)
+# ---------------------------------------------------------------------------
+
+class TestSeedComponentClaimsAttribution:
+    """_seed_component_claims records claimant attribution on each claim."""
+
+    def test_untagged_in_flight_records_no_component_label_reason(self):
+        """An untagged in-flight item records the 'no component: label' reason."""
+        work_items = [_make_work_item_with_labels(7, {"prd-writer:wip"})]
+        claims = _seed_component_claims(work_items)
+        assert claims.claims_everything is True
+        assert claims.everything_claimant is not None
+        num, reason = claims.everything_claimant
+        assert num == 7
+        assert "no component: label" in reason
+
+    def test_tagged_in_flight_records_in_flight_reason(self):
+        """A tagged in-flight item records the 'in-flight :wip' reason."""
+        work_items = [_make_work_item_with_labels(42, {"coder:wip", "component:api"})]
+        claims = _seed_component_claims(work_items)
+        assert "component:api" in claims.claimant_map
+        num, reason = claims.claimant_map["component:api"]
+        assert num == 42
+        assert "in-flight :wip" in reason
+
+    def test_block_description_names_untagged_claimant_number(self):
+        """block_description includes the issue number for an untagged claimant."""
+        work_items = [_make_work_item_with_labels(7, {"prd-writer:wip"})]
+        claims = _seed_component_claims(work_items)
+        desc = claims.block_description(frozenset())
+        assert "#7" in desc
+
+    def test_block_description_names_tagged_claimant_number(self):
+        """block_description includes the issue number for a tagged claimant."""
+        work_items = [_make_work_item_with_labels(42, {"coder:wip", "component:api"})]
+        claims = _seed_component_claims(work_items)
+        desc = claims.block_description(frozenset({"component:api"}))
+        assert "#42" in desc
+
+
+# ---------------------------------------------------------------------------
 # TestPipelineLoaderMisc
 # ---------------------------------------------------------------------------
 

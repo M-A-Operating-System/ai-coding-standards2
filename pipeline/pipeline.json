@@ -129,7 +129,7 @@
           "budgets": { "max_turns": 8 },
           "stopOnLevel": 1,
           "expected_effect": { "commits": false },
-          "allowed_labels": { "add": ["classification: *"] },
+          "allowed_labels": { "add": ["classification: *", "component:*"] },
           "value_add": "FIRST",
           "description": "Classifies the issue as bug, feature, chore, or spike. Validates required fields (problem statement, acceptance criteria). Rejects malformed issues with a corrective comment."
         },

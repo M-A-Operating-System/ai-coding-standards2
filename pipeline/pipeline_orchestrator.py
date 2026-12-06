@@ -381,10 +381,15 @@ class ComponentClaims:
     tick_launch_count tracks agents launched in this tick against the
     pipeline-wide per-tick budget (MAX_LAUNCHES_PER_TICK) -- unrelated to
     claiming; it exists purely to bound how much one tick starts.
+
+    claimant_map and everything_claimant record (issue_number, reason) for
+    each active claim so the skip log can name the blocking issue.
     """
     claimed: set = field(default_factory=set)
     claims_everything: bool = False
     tick_launch_count: int = 0
+    claimant_map: dict = field(default_factory=dict)
+    everything_claimant: Optional[tuple] = None
 
     def can_claim(self, components: "frozenset[str] | set[str]") -> bool:
         if self.claims_everything:
@@ -393,17 +398,41 @@ class ComponentClaims:
             return not self.claimed
         return not (set(components) & self.claimed)
 
-    def claim(self, components: "frozenset[str] | set[str]") -> None:
+    def claim(self, components: "frozenset[str] | set[str]", *, claimant: Optional[tuple] = None) -> None:
         if not components:
             self.claims_everything = True
+            if claimant is not None:
+                self.everything_claimant = claimant
         else:
             self.claimed |= set(components)
+            if claimant is not None:
+                for c in components:
+                    self.claimant_map[c] = claimant
 
     def unclaim(self, components: "frozenset[str] | set[str]") -> None:
         if not components:
             self.claims_everything = False
+            self.everything_claimant = None
         else:
             self.claimed -= set(components)
+            for c in components:
+                self.claimant_map.pop(c, None)
+
+    def block_description(self, components: "frozenset[str] | set[str]") -> str:
+        """Human-readable explanation of why the given components cannot be claimed."""
+        if self.claims_everything:
+            if self.everything_claimant is not None:
+                num, reason = self.everything_claimant
+                return f"blocked by #{num} ({reason})"
+            return "untagged in-flight item holds everything"
+        blocked = set(components) & self.claimed
+        if not blocked:
+            return "blocked (unknown reason)"
+        for c in sorted(blocked):
+            if c in self.claimant_map:
+                num, reason = self.claimant_map[c]
+                return f"blocked by #{num} ({reason}), component: {c}"
+        return f"component: {', '.join(sorted(blocked))} already claimed"
 
 
 # ---------------------------------------------------------------------------
@@ -1002,7 +1031,9 @@ def _seed_component_claims(work_items: list[WorkItem]) -> ComponentClaims:
     claims = ComponentClaims()
     for wi in work_items:
         if _is_in_flight(wi):
-            claims.claim(_work_item_components(wi))
+            comps = _work_item_components(wi)
+            reason = "in-flight :wip, no component: label" if not comps else "in-flight :wip"
+            claims.claim(comps, claimant=(wi.number, reason))
     return claims
 
 
@@ -1036,7 +1067,9 @@ def _fresh_component_claims(gh: "GitHubClient", exclude_number: int) -> Componen
         if item.number == exclude_number:
             continue
         if _is_in_flight(item):
-            claims.claim(_work_item_components(item))
+            comps = _work_item_components(item)
+            reason = "in-flight :wip, no component: label" if not comps else "in-flight :wip"
+            claims.claim(comps, claimant=(item.number, reason))
     return claims
 
 
@@ -5661,7 +5694,7 @@ def _should_run(
         if not _claims.can_claim(_components):
             log.info(
                 "  wait %-40s  [component claim unavailable: %s]",
-                agent_def.agent, ", ".join(sorted(_components)) or "untagged (claims everything)",
+                agent_def.agent, _claims.block_description(_components),
             )
             return False
         # Per-tick launch budget: stop the loop when hit.
@@ -6018,7 +6051,9 @@ def _acquire_wip_and_announce(
             # Claim only on successful label application — a failed
             # add_label means no :wip was set so nothing is actually running.
             if concurrency is not None:
-                concurrency.claim(_work_item_components(work_item))
+                _comps = _work_item_components(work_item)
+                _reason = "in-flight :wip, no component: label" if not _comps else "in-flight :wip"
+                concurrency.claim(_comps, claimant=(work_item.number, _reason))
                 concurrency.tick_launch_count += 1
         except Exception as exc:
             log.error(
@@ -6070,7 +6105,9 @@ def _acquire_wip_and_announce(
         # dry_run: skip :wip ceremony but advance claims so simulated output
         # respects component-claim exclusion and the per-tick launch budget.
         if concurrency is not None:
-            concurrency.claim(_work_item_components(work_item))
+            _comps = _work_item_components(work_item)
+            _reason = "in-flight :wip, no component: label" if not _comps else "in-flight :wip"
+            concurrency.claim(_comps, claimant=(work_item.number, _reason))
             concurrency.tick_launch_count += 1
 
 
