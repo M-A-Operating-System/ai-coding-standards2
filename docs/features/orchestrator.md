@@ -672,3 +672,27 @@
 **Given** a flow in pipeline.json declares naming.base as "integration/2026-q4"
 **When** create-pr.sh runs for a new pull request in that flow
 **Then** the pull request is opened targeting "integration/2026-q4" without a hand-configured override
+
+## Scenario: wip label is tagged with session run marker on application
+
+**Given** an issue is being claimed by the orchestrator for a new agent run
+**When** the orchestrator applies a `:wip` label to the issue
+**Then** the issue also carries a run marker identifying the session ID and the UTC timestamp of the claim
+
+## Scenario: Stale wip run marker triggers label removal and audit entry
+
+**Given** an issue carries a `:wip` label with a run marker whose timestamp is older than the configured TTL, or whose referenced process is no longer running
+**When** the orchestrator evaluates that issue's component claim
+**Then** the orchestrator removes the `:wip` label and records an audit entry that identifies the issue number and the stale claim
+
+## Scenario: Component claim skip log names the claiming issue and reason
+
+**Given** issue A holds an active component claim through either a stale `:wip` label or a missing `component:*` label
+**When** the orchestrator skips issue B on the same component because of issue A's claim
+**Then** the orchestrator's log entry includes issue A's number and states whether the block is due to a stale `:wip` label or a missing `component:*` label
+
+## Scenario: Issue classifier proposes component label for untagged issue
+
+**Given** an open issue carries no `component:*` label
+**When** the issue classifier runs on that issue
+**Then** the classifier's result includes a proposed `component:*` label for the issue
