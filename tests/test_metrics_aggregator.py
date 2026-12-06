@@ -40,6 +40,7 @@ from metrics_aggregator import (
     _BUCKET_FUNCS,
     _WALK_LIMITS,
     _buckets_in_range,
+    _gh_env,
     _load_value_add_map,
     _parse_ts,
     already_aggregated,
@@ -1831,6 +1832,38 @@ class TestComputeRangeAggregates:
         )
         assert result, "expected rows even when bucket is already aggregated"
 
+    def test_range_blended_rows_carry_count_fields(self):
+        """Gherkin R1: every blended row from a range run has the GitHub counts."""
+        b1_ts = "2026-09-15T12:00:00Z"
+        b2_ts = "2026-09-22T12:00:00Z"
+        records = [
+            _raw_record("03_execute/coder", b1_ts, github_issue_number=1),
+            _raw_record("03_execute/coder", b2_ts, github_issue_number=2),
+        ]
+        issues = [
+            # #1 opened in week 1, completed in week 2.
+            _gh_issue(1, "2026-09-15T09:00:00Z", "2026-09-23T09:00:00Z", "completed"),
+            # #2 opened in week 1 and still open.
+            _gh_issue(2, "2026-09-16T09:00:00Z"),
+        ]
+        from_date = _utc("2026-09-14T00:00:00Z")
+        to_date = _utc("2026-09-27T23:59:59Z")
+        result = compute_range_aggregates(
+            records, from_date, to_date, period="week",
+            github_issues=issues, now=_RANGE_NOW,
+        )
+        blended = [r for r in result if r["agent_id"] == METRICS_AGGREGATOR_ID]
+        assert len(blended) == 2
+        for row in blended:
+            for field in ("count_issues_created", "count_issues_complete",
+                          "count_issues_cancelled", "count_issues_open"):
+                assert field in row, (field, row)
+        week1, week2 = blended
+        assert (week1["count_issues_created"], week1["count_issues_complete"],
+                week1["count_issues_cancelled"], week1["count_issues_open"]) == (2, 0, 0, 2)
+        assert (week2["count_issues_created"], week2["count_issues_complete"],
+                week2["count_issues_cancelled"], week2["count_issues_open"]) == (0, 1, 0, 1)
+
     def test_range_empty_bucket_produces_no_rows(self):
         """A bucket in range with no data produces no rows (old rows must be removed by caller)."""
         from_date = _utc(_BUCKET_START)
@@ -1964,12 +1997,17 @@ class TestLiveCheckCountIssuesOpen:
             and bool(os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN"))
         )
 
-    def test_live_check_skipped_when_opt_in_flag_absent(self):
-        """Scenario: live check is skipped not failed when AI_AGILE_LIVE_CHECK is absent."""
-        if os.environ.get("AI_AGILE_LIVE_CHECK") == "1":
-            pytest.skip("live check is enabled; this test verifies skip-when-disabled behavior")
-        # Flag is absent -- the live check test below would skip. Document that it skips.
-        pytest.skip("AI_AGILE_LIVE_CHECK not set -- skipping as designed")
+    def test_live_check_skipped_when_opt_in_flag_absent(self, monkeypatch):
+        """Scenario: the live check is unavailable (so it skips, not fails) unless
+        AI_AGILE_LIVE_CHECK=1 and REPO and a token are all set."""
+        monkeypatch.setenv("REPO", "owner/repo")
+        monkeypatch.setenv("GH_TOKEN", "token")
+        monkeypatch.delenv("AI_AGILE_LIVE_CHECK", raising=False)
+        assert self._live_check_available() is False
+        monkeypatch.setenv("AI_AGILE_LIVE_CHECK", "1")
+        assert self._live_check_available() is True
+        monkeypatch.delenv("REPO")
+        assert self._live_check_available() is False
 
     def test_count_issues_open_matches_direct_github_query(self):
         """Scenario R3: count_issues_open from the aggregator matches a direct GitHub query."""
@@ -1986,12 +2024,7 @@ class TestLiveCheckCountIssuesOpen:
         counts = compute_lifecycle_counts(issues, epoch, now)
 
         # Direct count via gh CLI, same exclusions as fetch_github_issues.
-        env = {k: v for k, v in os.environ.items()
-               if k in ("PATH", "HOME", "GH_TOKEN", "GITHUB_TOKEN",
-                        "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY",
-                        "http_proxy", "https_proxy", "no_proxy",
-                        "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "SSL_CERT_DIR",
-                        "CURL_CA_BUNDLE", "REQUESTS_CA_BUNDLE")}
+        env = _gh_env()
         direct_result = subprocess.run(
             ["gh", "api", "--method", "GET",
              f"repos/{repo}/issues?state=open&per_page=100",
