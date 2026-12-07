@@ -259,6 +259,7 @@ class AgentDef:
     outcome_policy: Optional[dict] = None  # {"kind": "review_findings", "schema": str} -- the orchestrator computes this step's outcome from result.review, never trusts the model's own outcome field (issue #512 Part 2)
     script_timeout_seconds: int = SCRIPT_TIMEOUT_SECONDS  # override default timeout for script-type steps
     self_gates: bool = False  # if True, the agent's own AI_AGILE_STATUS (review vs complete) decides whether the gate fires -- :complete is NOT force-overridden to :review. human_gate_after/human_gate_label still apply for promotion when the agent itself emits :review.
+    epic_integration_after: bool = False  # True when this step may decompose an issue into sub-issues; the orchestrator creates issue-{N} and applies epic+blocked after accepting a decomposition result (issue #823).
     extra_allowedTools: list[str] = field(default_factory=list)  # per-agent tools from pipeline.json; merged with defaults.extra_allowedTools (AS-1: nowhere else)
     denied_tools: list[str] = field(default_factory=list)  # effective deny list: defaults.deniedTools + step.deniedTools, merged in load_pipeline (AS-1: pipeline.json is sole source)
     model: Optional[str] = None         # agent-type steps only; which model this step runs on (AS-1: not a frontmatter field)
@@ -658,6 +659,7 @@ def _steps_from_flows(raw: dict) -> list[AgentDef]:
                 expected_effect=dict(entry.get("expected_effect") or {}),
                 allowed_labels=dict(entry.get("allowed_labels") or {}),
                 stop_on_level=int(entry.get("stopOnLevel", 1)),
+                epic_integration_after=bool(entry.get("epic_integration_after", False)),
             ))
     return agents
 
@@ -6678,6 +6680,125 @@ def _root_additions(cwd: str, base: str) -> list:
     return [f for f in proc.stdout.splitlines() if f and "/" not in f]
 
 
+_SIZER_DECOMPOSED_MARKER = "Sizing: decomposed into"
+_SIZER_CONFIRMED_MARKER = "Sizing: decomposition confirmed"
+
+
+def _create_epic_integration_branch(branch_name: str, default_branch: str) -> Optional[str]:
+    """Create the epic integration branch from the remote default branch.
+
+    Uses git push rather than the GitHub REST git/refs endpoint, which is
+    refused in restricted sessions (issue #823). The orchestrator runs with
+    the push credential in its environment, so this succeeds where an agent
+    sandbox cannot.
+
+    Returns None on success (including when the branch already exists), or
+    a human-readable error string with the exact recovery command on failure.
+    """
+    cwd = str(SUBMODULE_ROOT)
+
+    # Check existence without a full fetch: ls-remote lists remote heads cheaply.
+    ls = subprocess.run(
+        ["git", "ls-remote", "--heads", "origin", branch_name],
+        capture_output=True, text=True, timeout=30, cwd=cwd,
+    )
+    if ls.returncode != 0:
+        err = (ls.stderr or ls.stdout).strip()[:500]
+        return (
+            f"Could not check remote for branch {branch_name!r}: {err}. "
+            f"Run: git push origin origin/{default_branch}:refs/heads/{branch_name}"
+        )
+    if ls.stdout.strip():
+        log.info("  epic setup: branch %r already exists -- skipping creation", branch_name)
+        return None
+
+    # Ensure the local remote-tracking ref is current before pushing from it.
+    fetch = subprocess.run(
+        ["git", "fetch", "origin", default_branch],
+        capture_output=True, text=True, timeout=60, cwd=cwd,
+    )
+    if fetch.returncode != 0:
+        err = (fetch.stderr or fetch.stdout).strip()[:500]
+        return (
+            f"Could not fetch {default_branch!r} from origin: {err}. "
+            f"Run: git push origin origin/{default_branch}:refs/heads/{branch_name}"
+        )
+
+    push = subprocess.run(
+        ["git", "push", "origin", f"origin/{default_branch}:refs/heads/{branch_name}"],
+        capture_output=True, text=True, timeout=60, cwd=cwd,
+    )
+    if push.returncode != 0:
+        err = (push.stderr or push.stdout).strip()[:500]
+        return (
+            f"Could not create integration branch {branch_name!r}: {err}. "
+            f"Run: git push origin origin/{default_branch}:refs/heads/{branch_name}"
+        )
+
+    log.info("  epic setup: created integration branch %r from %r", branch_name, default_branch)
+    return None
+
+
+def _post_sizer_epic_setup(
+    gh: "GitHubClient",
+    work_item: "WorkItem",
+    step_result: "StepResult",
+    repo: str,
+) -> Optional[str]:
+    """Create the epic integration branch and apply epic+blocked labels after
+    the sizer decomposes an issue (issue #823).
+
+    Called for 00_ondemand/sizer when the output signals a decomposition
+    (Step 4) or a confirmed decomposition (Step 5). Returns None when
+    everything succeeded (or was already in place); returns a formatted
+    comment body for the caller to post when branch creation fails.
+
+    Label application is idempotent: labels already present are not duplicated.
+    """
+    output = (step_result.output or "") if step_result else ""
+    is_decomposition = _SIZER_DECOMPOSED_MARKER in output
+    is_confirmed = _SIZER_CONFIRMED_MARKER in output
+    if not is_decomposition and not is_confirmed:
+        return None
+
+    # Resolve the default branch from GitHub.
+    try:
+        repo_data = gh._get(f"/repos/{repo}")
+        default_branch = repo_data.get("default_branch", "main")
+    except Exception as exc:
+        log.warning("  epic setup: could not resolve default branch for %s: %s", repo, exc)
+        default_branch = "main"
+
+    branch_name = f"issue-{work_item.number}"
+    branch_error = _create_epic_integration_branch(branch_name, default_branch)
+    if branch_error:
+        recovery_cmd = f"git push origin origin/{default_branch}:refs/heads/{branch_name}"
+        return (
+            f"<!-- ai-agile/announcement/v1 by orchestrator -->\n"
+            f"**Epic integration branch creation failed for #{work_item.number}.**\n\n"
+            f"{branch_error}\n\n"
+            f"Create the branch manually before applying `sizer:approved`:\n\n"
+            f"```bash\n{recovery_cmd}\n```"
+        )
+
+    # Apply epic+blocked idempotently.
+    current_labels = gh.get_issue_labels(work_item.number)
+    for label in ("epic", "blocked"):
+        if label not in current_labels:
+            try:
+                gh.add_label(work_item.number, label)
+                log.info("  epic setup: applied label %r to #%d", label, work_item.number)
+            except Exception as exc:
+                log.warning(
+                    "  epic setup: could not apply label %r to #%d: %s",
+                    label, work_item.number, exc,
+                )
+        else:
+            log.info("  epic setup: label %r already present on #%d -- skipping", label, work_item.number)
+
+    return None
+
+
 def _push_step_branch(
     agent_def: AgentDef,
     work_item: WorkItem,
@@ -7965,6 +8086,20 @@ def _apply_result(
     # itself; this is the orchestrator applying only what clears.
     if step_result and step_result.label_requests:
         _apply_label_requests(gh, agent_def, work_item, step_result.label_requests)
+
+    # After decomposition step: create the epic integration branch and apply
+    # epic+blocked (issue #823). Runs after label_requests so any step-requested
+    # labels are already present and the idempotency check is accurate.
+    if agent_def.epic_integration_after and step_result:
+        _sizer_fail = _post_sizer_epic_setup(gh, work_item, step_result, repo)
+        if _sizer_fail:
+            try:
+                gh.post_comment(work_item.number, _sizer_fail)
+            except Exception as _exc:
+                log.warning(
+                    "  epic setup: could not post failure comment on #%d: %s",
+                    work_item.number, _exc,
+                )
 
     # Apply the step's requested body write, if any (issue #401) — a step
     # never writes the issue/PR body itself.

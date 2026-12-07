@@ -26,7 +26,7 @@ eligibility tests verify _should_run behaviour against the scenarios.
 import os
 import sys
 from pathlib import Path
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, call, patch
 
 import pytest
 
@@ -36,6 +36,9 @@ from pipeline_orchestrator import (
     AgentDef,
     WorkItem,
     _should_run,
+    _post_sizer_epic_setup,
+    _create_epic_integration_branch,
+    StepResult,
     load_pipeline,
     pipeline_by_name,
 )
@@ -339,3 +342,184 @@ class TestSizerInflightGuard:
         section = self._guard_section(self._text())
         assert "not found" in section.lower()
         assert "could not confirm" in section.lower()
+
+
+# ---------------------------------------------------------------------------
+# Conformance: sizer.md does not contain the removed Step 4c2 (issue #823)
+# ---------------------------------------------------------------------------
+
+class TestSizerNoBranchCreation:
+    """Conformance tests verifying sizer.md no longer contains Step 4c2 --
+    the integration branch creation that was moved to the orchestrator.
+
+    Traced scenarios (docs/features/sizer.md issue #823):
+      - Sizer does not attempt REST ref creation (R4)
+      - Sizer does not end blocked when ref creation is refused (R4)
+    """
+
+    SIZER_MD = Path(__file__).parent.parent / ".claude" / "agents" / "00_ondemand" / "sizer.md"
+
+    def _text(self) -> str:
+        assert self.SIZER_MD.exists(), f"sizer agent not found: {self.SIZER_MD}"
+        return self.SIZER_MD.read_text()
+
+    def test_step_4c2_removed(self):
+        """Step 4c2 (sizer-side REST branch creation) must be gone -- the
+        orchestrator now owns this operation (issue #823, R4)."""
+        assert "4c2" not in self._text()
+
+    def test_no_git_refs_post_in_sizer(self):
+        """Sizer must not POST to /git/refs -- that is what the restricted
+        session proxy refuses with 403 (issue #823, R4)."""
+        assert "git/refs" not in self._text()
+
+    def test_decomposition_result_has_no_label_requests(self):
+        """Step 4f result must not include label_requests for epic/blocked --
+        the orchestrator applies them after creating the integration branch,
+        so labels are only applied when branch creation succeeds (issue #823,
+        R2: orchestrator halts without applying labels when branch fails)."""
+        text = self._text()
+        step4f_start = text.find("### 4f")
+        assert step4f_start != -1, "Step 4f not found in sizer.md"
+        step5_start = text.find("## Step 5", step4f_start)
+        section = text[step4f_start:step5_start] if step5_start != -1 else text[step4f_start:]
+        assert '"epic"' not in section
+        assert "label_requests" not in section
+
+
+# ---------------------------------------------------------------------------
+# Unit: _post_sizer_epic_setup -- orchestrator creates branch + applies labels
+# ---------------------------------------------------------------------------
+
+class TestPostSizerEpicSetup:
+    """Scenario: Orchestrator creates integration branch and applies epic labels
+    after sizer decomposition (issue #823, R1 / R2 / R5).
+
+    Covers:
+      - Branch absent -> created, labels applied (R1)
+      - Branch present -> creation skipped, labels still applied (R1)
+      - Branch creation fails -> error returned, no labels applied (R2)
+      - Labels already present -> no duplicates, no error (R5)
+      - Non-decomposition output -> no-op (pass-through)
+    """
+
+    def _work_item(self, number: int = 42) -> WorkItem:
+        return WorkItem(
+            number=number, kind="issue", title="t",
+            labels=set(), url=f"https://github.com/x/y/issues/{number}",
+        )
+
+    def _step_result(self, output: str) -> StepResult:
+        return StepResult(outcome="review", summary="s", output=output)
+
+    def _gh(self, existing_labels=None):
+        gh = MagicMock()
+        gh._get.return_value = {"default_branch": "main"}
+        gh.get_issue_labels.return_value = set(existing_labels or [])
+        return gh
+
+    def test_branch_absent_created_and_labels_applied(self):
+        """When integration branch does not exist, it is created and epic+blocked
+        are applied (Scenario: Orchestrator creates integration branch)."""
+        gh = self._gh()
+        wi = self._work_item(99)
+        sr = self._step_result("## Sizing: decomposed into 2 sub-issues\n\n...")
+
+        with patch(
+            "pipeline_orchestrator._create_epic_integration_branch",
+            return_value=None,
+        ) as mock_create:
+            result = _post_sizer_epic_setup(gh, wi, sr, "org/repo")
+
+        assert result is None
+        mock_create.assert_called_once_with("issue-99", "main")
+        label_calls = {c.args[1] for c in gh.add_label.call_args_list}
+        assert "epic" in label_calls
+        assert "blocked" in label_calls
+
+    def test_branch_already_exists_labels_still_applied(self):
+        """When integration branch already exists, branch creation is skipped
+        but epic+blocked are still applied (Scenario: Orchestrator skips branch
+        creation when integration branch already exists)."""
+        gh = self._gh()
+        wi = self._work_item(99)
+        sr = self._step_result("## Sizing: decomposed into 3 sub-issues\n\n...")
+
+        with patch(
+            "pipeline_orchestrator._create_epic_integration_branch",
+            return_value=None,
+        ):
+            result = _post_sizer_epic_setup(gh, wi, sr, "org/repo")
+
+        assert result is None
+        label_calls = {c.args[1] for c in gh.add_label.call_args_list}
+        assert "epic" in label_calls
+        assert "blocked" in label_calls
+
+    def test_branch_creation_fails_returns_error_no_labels(self):
+        """When integration branch cannot be created, an error comment body is
+        returned and labels are not applied (Scenario: Orchestrator halts with
+        recovery command when branch creation fails)."""
+        gh = self._gh()
+        wi = self._work_item(99)
+        sr = self._step_result("## Sizing: decomposed into 2 sub-issues\n\n...")
+
+        with patch(
+            "pipeline_orchestrator._create_epic_integration_branch",
+            return_value="Could not create branch: permission denied. Run: git push ...",
+        ):
+            result = _post_sizer_epic_setup(gh, wi, sr, "org/repo")
+
+        assert result is not None
+        assert "git push" in result
+        assert "issue-99" in result or "99" in result
+        gh.add_label.assert_not_called()
+
+    def test_labels_already_present_no_duplicate(self):
+        """When epic+blocked are already on the issue, add_label is not called
+        for them (Scenario: Applying the epic labels is idempotent)."""
+        gh = self._gh(existing_labels={"epic", "blocked"})
+        wi = self._work_item(99)
+        wi.labels = {"epic", "blocked"}
+        sr = self._step_result("## Sizing: decomposed into 2 sub-issues\n\n...")
+
+        with patch(
+            "pipeline_orchestrator._create_epic_integration_branch",
+            return_value=None,
+        ):
+            result = _post_sizer_epic_setup(gh, wi, sr, "org/repo")
+
+        assert result is None
+        gh.add_label.assert_not_called()
+
+    def test_pass_through_output_is_noop(self):
+        """When sizer output signals a pass-through (not a decomposition),
+        no branch or labels are touched."""
+        gh = self._gh()
+        wi = self._work_item(99)
+        sr = self._step_result("## Sizing: fits one development cycle\n\n...")
+
+        with patch(
+            "pipeline_orchestrator._create_epic_integration_branch",
+        ) as mock_create:
+            result = _post_sizer_epic_setup(gh, wi, sr, "org/repo")
+
+        assert result is None
+        mock_create.assert_not_called()
+        gh.add_label.assert_not_called()
+
+    def test_confirmed_decomposition_triggers_setup(self):
+        """Step 5 confirmation output ('decomposition confirmed') also triggers
+        epic setup so a failed initial run is recovered on re-run."""
+        gh = self._gh()
+        wi = self._work_item(99)
+        sr = self._step_result("## Sizing: decomposition confirmed\n\n...")
+
+        with patch(
+            "pipeline_orchestrator._create_epic_integration_branch",
+            return_value=None,
+        ) as mock_create:
+            result = _post_sizer_epic_setup(gh, wi, sr, "org/repo")
+
+        assert result is None
+        mock_create.assert_called_once_with("issue-99", "main")
