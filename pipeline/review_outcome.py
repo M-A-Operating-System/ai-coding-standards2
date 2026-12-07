@@ -21,7 +21,7 @@ REQUEST_CHANGES = "REQUEST CHANGES"
 _NON_BLOCKING_CONFIDENCE_THRESHOLD = 0.8
 
 # (severity, effort) pairs that require a fix -- the full 15-cell grid.
-# Missing effort fails closed (treated as FIX) in _is_fix_cell.
+# Missing or unrecognised effort fails closed (treated as FIX) in _is_fix_cell.
 # Rows not fully listed here are ACCEPT cells: the caller returns False.
 _FIX_CELLS = frozenset({
     ("Critical", "simple"), ("Critical", "medium"), ("Critical", "complex"),
@@ -39,9 +39,11 @@ _ACCEPT_DISPOSITIONS = {
     ("Informational", "complex"): "defer",
 }
 
+_KNOWN_EFFORTS = frozenset({"simple", "medium", "complex"})
+
 
 def _is_fix_cell(severity: Optional[str], effort: Optional[str]) -> bool:
-    if effort is None:
+    if effort is None or effort not in _KNOWN_EFFORTS:
         return True
     return (severity, effort) in _FIX_CELLS
 
@@ -85,7 +87,7 @@ def finding_blocks(finding: dict, adr_index: dict[str, set[str]]) -> bool:
       Critical / High / Medium: simple and medium are FIX; Critical and
         High complex are also FIX; Medium complex is ACCEPT.
       Low / Informational: simple is FIX; medium and complex are ACCEPT.
-    Missing effort fails closed (treated as FIX).
+    Missing or unrecognised effort fails closed (treated as FIX).
 
     Override rules (applied after the grid, in order):
     - ADR exception: a finding that cites an ADR whose

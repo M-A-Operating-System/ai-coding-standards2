@@ -336,7 +336,7 @@ The body must include:
 - A "Cross-cycle notes" section listing suppressed duplicates with their
   cross-references, or "No duplicates found in open prior review issues."
 - A summary line: `{N_CRITICAL} Critical, {N_HIGH} High, {N_MEDIUM} Medium,
-  {N_LOW} Low, {N_INFO} Informational, {N_IMPROVEMENTS} Improvements.
+  {N_LOW} Low, {N_INFO} Informational.
   {N_SUPPRESSED} finding(s) suppressed as duplicate(s) of still-open prior issues.`
 
 Use the `Write` tool to create `$AI_AGILE_SCRATCH/result.json`. Read the
@@ -346,7 +346,7 @@ review body from `$AI_AGILE_SCRATCH/review_body.md` and place it in
 ```json
 {
   "outcome": "complete",
-  "summary": "Three-persona review of {REVIEW_COMPONENTS}: {N_CRITICAL} Critical, {N_HIGH} High, {N_MEDIUM} Medium, {N_LOW} Low, {N_INFO} Informational, {N_IMPROVEMENTS} Improvements. {N_SUPPRESSED} duplicate(s) suppressed.",
+  "summary": "Three-persona review of {REVIEW_COMPONENTS}: {N_CRITICAL} Critical, {N_HIGH} High, {N_MEDIUM} Medium, {N_LOW} Low, {N_INFO} Informational. {N_SUPPRESSED} duplicate(s) suppressed.",
   "creates_issue": {
     "title": "Technical Review - {TODAY}",
     "body": "{contents of review_body.md}",
