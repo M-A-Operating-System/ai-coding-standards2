@@ -1,6 +1,6 @@
-"""Tests for pipeline/review_outcome.py (issue #512 Part 2, issue #841).
+"""Tests for pipeline/review_outcome.py (issue #512 Part 2, issue #841, issue #842).
 
-Gherkin scenarios traced (issue #512, issue #841):
+Gherkin scenarios traced (issue #512, issue #841, issue #842):
   - Code-computed verdict overrides the model
   - Low-confidence non-critical finding does not block
   - Critical finding always blocks
@@ -8,6 +8,9 @@ Gherkin scenarios traced (issue #512, issue #841):
   - Human blocker with no findings
   - 15-cell (severity, effort) disposition grid
   - Missing effort fails closed to FIX
+  - Unrecognised effort fails closed to FIX
+  - Legacy finding with category field does not error
+  - Legacy finding missing severity does not error
   - Low/Informational + simple effort produces REQUEST CHANGES
   - Low/Informational + medium effort is flagged for human review
   - Low/Informational + complex effort is deferred to follow-up issue
@@ -186,6 +189,37 @@ class TestFindingBlocks:
         f = _finding(severity="Low", confidence=1.0)
         del f["effort"]
         assert finding_blocks(f, {}) is True
+
+    # -- Unrecognised effort fails closed (issue #842, R6) --
+
+    def test_unrecognised_effort_fails_closed_to_fix(self):
+        """Gherkin (issue #842): a Low finding whose effort is not simple,
+        medium, or complex blocks, the same as a missing effort."""
+        f = _finding(severity="Low", effort="urgent", confidence=1.0)
+        assert finding_blocks(f, {}) is True
+
+    def test_unrecognised_effort_on_accept_cell_severity_still_blocks(self):
+        """An unrecognised effort on a severity that would normally have an
+        ACCEPT cell (Medium+complex) still fails closed."""
+        f = _finding(severity="Medium", effort="unknown", confidence=1.0)
+        assert finding_blocks(f, {}) is True
+
+    # -- Legacy-shaped findings do not error (issue #842, R5) --
+
+    def test_legacy_finding_with_category_field_does_not_error(self):
+        """Gherkin (issue #842): a finding that carries the old 'category'
+        field (from pre-grid schema) is accepted without raising."""
+        f = _finding(severity="High", effort="simple", confidence=1.0)
+        f["category"] = "defect"
+        assert finding_blocks(f, {}) is True
+
+    def test_legacy_finding_missing_severity_does_not_error(self):
+        """Gherkin (issue #842): a finding with effort but no severity does
+        not raise; the unknown (None, effort) pair falls through to False."""
+        f = _finding(effort="simple", confidence=1.0)
+        del f["severity"]
+        result = finding_blocks(f, {})
+        assert isinstance(result, bool)
 
     # -- Override rules --
 
@@ -390,6 +424,14 @@ class TestDeriveReviewVerdict:
         import inspect
         params = inspect.signature(derive_review_verdict).parameters
         assert "outcome" not in params and "verdict" not in params
+
+    def test_legacy_finding_missing_severity_does_not_error_in_verdict(self):
+        """Gherkin (issue #842): derive_review_verdict does not raise when
+        a finding has effort but no severity."""
+        f = _finding(effort="simple", confidence=1.0)
+        del f["severity"]
+        result = derive_review_verdict([f], [], [])
+        assert result in (APPROVE, REQUEST_CHANGES)
 
 
 class TestFindDuplicateFindingIds:
