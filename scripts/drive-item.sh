@@ -120,6 +120,7 @@ if echo "$_initial_labels" | grep -qx "epic" && echo "$_initial_labels" | grep -
         # actually closed in GitHub. A child whose pipeline settled without
         # the GitHub issue closing must not advance the epic (issue #658).
         _all_children_closed=true
+        _open_children=""
         while IFS= read -r _check_num; do
             [[ -z "$_check_num" ]] && continue
             [[ ! "$_check_num" =~ ^[0-9]+$ ]] && continue
@@ -128,14 +129,41 @@ if echo "$_initial_labels" | grep -qx "epic" && echo "$_initial_labels" | grep -
                 --jq '.state' 2>/dev/null || echo "unknown")
             if [[ "$_check_state" != "closed" ]]; then
                 _all_children_closed=false
+                _open_children="${_open_children} ${_check_num}"
                 echo "drive-item: child #${_check_num} is not closed" \
                     "(state: ${_check_state}); not triggering epic-completion" \
                     "for epic #${ISSUE_NUMBER}."
-                break
             fi
         done <<< "$_sub_issue_numbers"
 
         if [[ "$_all_children_closed" != "true" ]]; then
+            # Stopping is right (#658), but a bare exit leaves the person with
+            # no next step (#815). GitHub closes a child only when its PR merges
+            # into the default branch, and a child PR merges into the epic
+            # branch, so a child stays open unless scripts/merge-pr.sh (what
+            # /maos-merge runs) closed it. Say which case each open child is in.
+            # A failed lookup only loses the "already merged" detail.
+            _epic_branch="issue-${ISSUE_NUMBER}"
+            _merged_into_epic=$(gh api \
+                "repos/${REPO}/pulls?state=closed&base=${_epic_branch}&per_page=100" \
+                --jq '.[] | select(.merged_at != null) | "\(.head.ref) \(.number)"' \
+                2>/dev/null || true)
+            for _open_num in ${_open_children}; do
+                _merged_pr=$(printf '%s\n' "${_merged_into_epic}" \
+                    | awk -v b="issue-${_open_num}" '$1 == b { print $2; exit }')
+                if [[ -n "${_merged_pr}" ]]; then
+                    echo "drive-item:   #${_open_num}: its PR #${_merged_pr} is already merged into" \
+                        "${_epic_branch} but the issue is still open (merged outside" \
+                        "scripts/merge-pr.sh, which closes it). Close it:" \
+                        "gh api -X PATCH repos/${REPO}/issues/${_open_num}" \
+                        "-f state=closed -f state_reason=completed"
+                else
+                    echo "drive-item:   #${_open_num}: no merged PR into ${_epic_branch} found." \
+                        "Finish it and merge its PR with /maos-merge, which closes the issue."
+                fi
+            done
+            echo "drive-item: then re-run /maos-run ${ISSUE_NUMBER}; epic-completion opens the" \
+                "epic PR once every child is closed."
             exit 0
         fi
 
