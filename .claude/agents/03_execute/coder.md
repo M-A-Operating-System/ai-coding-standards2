@@ -377,11 +377,6 @@ verify and resolve the supplied findings.
 Address every automated finding the orchestrator marks as required/blocking and
 every unresolved human `CHANGES_REQUESTED` review in `$HUMAN_BLOCK_REVIEWS`.
 
-If the structured review contract supplies an optional simple improvement as
-eligible for the current pass, it may be included only when this remediation
-pass is already required for a blocking defect. Optional feedback must never be
-the sole reason for code changes in Mode B.
-
 Do not promote non-blocking findings into mandatory work.
 
 Run focused project-native validation while editing, then the project's required

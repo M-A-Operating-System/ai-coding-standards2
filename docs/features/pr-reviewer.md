@@ -19,43 +19,41 @@ exception, with severity Critical, High, or Medium
 **When** the orchestrator computes the review outcome
 **Then** the finding is marked `blocking: false`
 
-## Scenario: An improvement never blocks approval
+## Scenario: A simple-effort Low or Informational finding requests changes
 
-**Given** any finding categorized as `improvement`
+**Given** a Low or Informational finding with `effort: "simple"`
 **When** the orchestrator computes the review outcome
-**Then** the finding is marked `blocking: false`, regardless of its effort
+**Then** the finding is in a FIX cell of the grid and is marked `blocking: true`
 
-## Scenario: A simple improvement is eligible for an already-required coder pass
+## Scenario: A medium-effort Low or Informational finding is flagged for a human decision
 
-**Given** an improvement finding with `effort: "simple"`
-**When** the orchestrator computes the review outcome
-**Then** the finding's disposition is `fix-if-coder-cycle` -- eligible to be
-implemented during a coder pass a Required item already triggered, never a
-reason to start one by itself
-
-## Scenario: A medium improvement requires a human decision
-
-**Given** an improvement finding with `effort: "medium"`
+**Given** a Low or Informational finding with `effort: "medium"`
 **When** the orchestrator computes the review outcome
 **Then** the finding's disposition is `ask-human` and it is flagged
 prominently in the rendered review -- a human who agrees it matters leaves a
 real REQUEST_CHANGES review, which independently hard-blocks
 
-## Scenario: A complex improvement is deferred
+## Scenario: A complex-effort Low or Informational finding is deferred
 
-**Given** an improvement finding with `effort: "complex"`
+**Given** a Low or Informational finding with `effort: "complex"`
 **When** the orchestrator computes the review outcome
 **Then** the finding's disposition is `defer` and it is bundled into a
 follow-up GitHub issue the orchestrator raises on the reviewer's behalf
 
-## Scenario: The coder obeys the computed blocking status and disposition
+## Scenario: A Medium finding with complex effort is deferred
+
+**Given** a Medium finding with `effort: "complex"`
+**When** the orchestrator computes the review outcome
+**Then** the finding's disposition is `defer` and it is bundled into a
+follow-up GitHub issue the orchestrator raises on the reviewer's behalf
+
+## Scenario: The coder obeys the computed blocking status
 
 **Given** structured review feedback reaches the coder through the review loop
 **When** the coder categorizes feedback
-**Then** findings marked `blocking: true` are Required, a simple improvement
-disposed `fix-if-coder-cycle` is eligible for this pass only, and every other
-finding is not required -- the coder never recomputes severity, confidence,
-ADR validity, or improvement disposition to reclassify a finding
+**Then** every finding marked `blocking: true` is Required work, and every
+other finding is not required -- the coder never recomputes severity, confidence,
+ADR validity, or effort to reclassify a finding
 
 ## Scenario: Review state is deterministic
 

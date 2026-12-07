@@ -39,9 +39,11 @@ _ACCEPT_DISPOSITIONS = {
     ("Informational", "complex"): "defer",
 }
 
+_KNOWN_EFFORTS = frozenset({"simple", "medium", "complex"})
+
 
 def _is_fix_cell(severity: Optional[str], effort: Optional[str]) -> bool:
-    if effort is None:
+    if effort is None or effort not in _KNOWN_EFFORTS:
         return True
     return (severity, effort) in _FIX_CELLS
 
