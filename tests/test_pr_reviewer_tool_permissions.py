@@ -1,10 +1,17 @@
 """pr-reviewer is read only (issue #845): its tool config must match the prompt.
 
-The prompt says the step never posts comments or edits PR, issue, label or
-review state. The step's resolved allow and deny lists (after permission groups
-are expanded) must not contradict that, and the prompt's own `gh api` calls
-must stay permitted. Allows and denies both come from permission groups, never
-from individual commands listed on the step.
+What this proves: CONFIGURATION CONFORMANCE. The step's resolved allow and deny
+lists (after permission groups are expanded by the orchestrator's own loader)
+are checked against synthetic command strings with Python's fnmatch. That
+shows the configured patterns say what we intend, including for the valid
+argument forms of `gh api` (spaced, equals-delimited and attached values).
+
+What it does not prove: RUNTIME ENFORCEMENT. fnmatch is not the Claude Code
+permission matcher, and the deny list matches the command as written (it does
+not see a command run through an interpreter wrapper). Deny-over-allow
+precedence in the real command line is covered in test_denied_tools.py. A
+read-only GitHub credential, not these patterns, is the actual authorization
+boundary.
 """
 import fnmatch
 import json
@@ -18,7 +25,34 @@ import pipeline_orchestrator as po
 
 PIPELINE = REPO_ROOT / "pipeline" / "pipeline.json"
 PROMPT = REPO_ROOT / ".claude" / "agents" / "03_execute" / "pr-reviewer.md"
-WRITE_FLAGS = ("-X", "--method", "-f", "-F", "--field", "--raw-field", "--input")
+URL = "repos/o/r/issues/1/comments"
+
+# Valid ways to ask `gh api` to write, in every argument form the CLI accepts.
+WRITE_COMMANDS = [
+    f"gh api -X POST {URL}",
+    f"gh api {URL} -X POST",
+    f"gh api -XPOST {URL}",
+    f"gh api {URL} -XPOST",
+    f"gh api --method POST {URL}",
+    f"gh api {URL} --method POST",
+    f"gh api --method=POST {URL}",
+    f"gh api {URL} --method=POST",
+    f"gh api {URL} -f body=x",
+    f"gh api {URL} -fbody=x",
+    f"gh api {URL} -F body=x",
+    f"gh api {URL} -Fbody=x",
+    f"gh api {URL} --field body=x",
+    f"gh api {URL} --field=body=x",
+    f"gh api {URL} --raw-field body=x",
+    f"gh api {URL} --raw-field=body=x",
+    f"gh api {URL} --input payload.json",
+    f"gh api {URL} --input=payload.json",
+    "gh pr review 1 --approve",
+    "gh pr ready 1",
+    "gh pr comment 1 --body x",
+    "gh issue comment 1 --body x",
+    "gh issue edit 1 --add-label x",
+]
 
 
 def _raw_step():
@@ -57,18 +91,28 @@ def _matches(command, patterns):
 
 
 def _prompt_gh_api_commands():
-    """Every `gh api ...` command in the prompt, backslash continuations joined."""
+    """Every `gh api` command inside the prompt's fenced code blocks.
+
+    Includes one embedded in a command substitution such as
+    HEAD_SHA="${PR_HEAD_SHA:-$(gh api ...)}". Returns (commands, occurrences),
+    where occurrences is an independent count of `gh api` in the same blocks.
+    """
     text = PROMPT.read_text().replace("\\\n", " ")
-    commands = []
-    for line in text.splitlines():
-        for part in re.split(r"\|", line):
-            part = part.strip().lstrip("$(").strip()
-            if part.startswith("gh api"):
-                commands.append(part)
-    return commands
+    blocks = re.findall(r"```[a-z]*\n(.*?)```", text, re.S)
+    commands, occurrences = [], 0
+    for block in blocks:
+        for line in block.splitlines():
+            for match in re.finditer(r"(?<![\w-])gh api\b", line):
+                occurrences += 1
+                rest = line[match.start():]
+                for stop in (")}", " | "):
+                    if stop in rest:
+                        rest = rest.split(stop)[0]
+                commands.append(rest.strip())
+    return commands, occurrences
 
 
-def test_allows_and_denies_both_come_from_permission_groups():
+def test_step_names_permission_groups_only():
     """Allow and deny use the same mechanism: the step names groups, not commands."""
     raw = _raw_step()
     assert "extra_allowedTools" not in raw
@@ -77,29 +121,23 @@ def test_allows_and_denies_both_come_from_permission_groups():
     assert raw["deny_groups"] == ["github-write-operations"]
 
 
-def test_review_ready_and_comment_commands_are_denied():
+def test_every_write_form_is_denied():
     denied = _step().denied_tools
-    for command in (
-        "gh pr review 1 --approve",
-        "gh pr ready 1",
-        "gh pr comment 1 --body x",
-        "gh issue comment 1 --body x",
-        "gh issue edit 1 --add-label x",
-    ):
+    for command in WRITE_COMMANDS:
         assert _matches(command, denied), command
 
 
-def test_write_forms_of_gh_api_are_denied_in_either_argument_order():
-    denied = _step().denied_tools
-    for flag in WRITE_FLAGS:
-        assert _matches(f"gh api {flag} POST repos/o/r/issues/1/comments", denied), flag
-        assert _matches(f"gh api repos/o/r/issues/1/comments {flag} POST", denied), flag
+def test_prompt_gh_api_extraction_is_complete():
+    commands, occurrences = _prompt_gh_api_commands()
+    assert len(commands) == occurrences
+    assert any(".head.sha" in c for c in commands), (
+        "the HEAD_SHA fallback `gh api` call must be covered"
+    )
 
 
-def test_prompt_gh_api_commands_are_found_and_still_permitted():
-    commands = _prompt_gh_api_commands()
-    assert len(commands) >= 5
+def test_every_prompt_gh_api_command_is_permitted_and_not_denied():
     step = _step()
+    commands, _ = _prompt_gh_api_commands()
     for command in commands:
         assert _matches(command, step.extra_allowedTools), command
         assert not _matches(command, step.denied_tools), command

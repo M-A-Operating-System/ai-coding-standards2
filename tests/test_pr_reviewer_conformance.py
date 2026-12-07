@@ -98,7 +98,7 @@ def test_prompt_forbids_copying_blocking_from_a_prior_rendered_comment():
     assert "fails schema validation" in text
 
 
-def test_permissions_model_is_unchanged_and_still_allows_github_reads():
+def test_pr_reviewer_still_allows_github_reads():
     agents, _ = po.load_pipeline(PIPELINE)
     step = next(a for a in agents if a.agent == "03_execute/pr-reviewer")
     assert "Bash(gh api *)" in step.extra_allowedTools

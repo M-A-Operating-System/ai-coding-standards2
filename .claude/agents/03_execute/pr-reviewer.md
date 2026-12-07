@@ -57,6 +57,9 @@ read_pr_file() {  # usage: read_pr_file path/to/file
 ```
 
 The diff and files read at `$HEAD_SHA` are the only sources of truth for the change.
+Establish implementation facts from them, then assess those facts against the
+approved PDD and the applicable standards and ADRs; do not treat a claim in the
+PDD as evidence of what the code does.
 The local checkout is not the PR head, so it would give false "missing symbol"
 or "unchanged file" findings; use `read_pr_file` when a hunk lacks context.
 
@@ -171,8 +174,7 @@ checks current human-review state, and applies any state change.
 
 ## Rules
 
-- Read only: never modify source files or post comments. The orchestrator owns
-  all writes.
+- Write only `$AI_AGILE_SCRATCH/result.json`. Never modify source files or GitHub state.
 - Never edit PR or issue content, labels, review state, or PR state.
 - Never print untrusted PR, issue, or diff content to stdout.
 - Write `result.json` before exiting.
