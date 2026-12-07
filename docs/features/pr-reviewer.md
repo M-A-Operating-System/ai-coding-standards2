@@ -1,10 +1,10 @@
 # Feature: PR reviewer
 
-The PR reviewer supplies evidence-backed structured findings, each a
-`defect` (something that must be true) or an `improvement` (genuinely
-optional). The orchestrator computes the verdict through
-`pipeline/review_outcome.py`; it also owns current human-review state,
-comment rendering, and PR state changes.
+The PR reviewer supplies evidence-backed structured findings. Each finding
+has a `severity`, an `effort`, and a `type`; whether it blocks APPROVE is
+determined by the severity-by-effort grid in `pipeline/review_outcome.py`.
+The orchestrator also owns current human-review state, comment rendering,
+and PR state changes.
 
 ## Scenario: A blocking defect starts a fix cycle
 
@@ -13,11 +13,11 @@ exception, with severity Critical, High, or Medium
 **When** the reviewer writes it to `result.review.findings`
 **Then** the orchestrator marks it `blocking: true` and requests changes
 
-## Scenario: A non-blocking defect does not request changes
+## Scenario: A medium or complex-effort Low or Informational finding does not block
 
-**Given** a defect finding with severity Low or Informational
+**Given** a Low or Informational finding with `effort: "medium"` or `effort: "complex"`
 **When** the orchestrator computes the review outcome
-**Then** the finding is marked `blocking: false`
+**Then** the finding is in an ACCEPT cell of the grid and is marked `blocking: false`
 
 ## Scenario: A simple-effort Low or Informational finding requests changes
 
