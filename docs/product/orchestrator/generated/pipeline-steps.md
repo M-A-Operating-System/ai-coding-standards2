@@ -127,16 +127,26 @@ The groups below are this step's authoritative deny list, flattened at load time
 
 The groups below are this step's authoritative deny list, flattened at load time (no separate `deniedTools` declared). The matcher sees the command string as written; a command reached through an interpreter wrapper (e.g. `bash -c '...'`) is not matched and is documented as the deny list's known limitation.
 
-**github-write-operations** -- GitHub CLI commands that change pull request, review, issue or repository state, including the write forms of gh api, for steps that are read only and leave all writes to the orchestrator.
+**github-write-operations** -- GitHub CLI commands that change pull request, review, issue or repository state, including both argument orders of the write forms of gh api, for steps that are read only and leave all writes to the orchestrator.
 
 - `Bash(gh pr review *)`
 - `Bash(gh pr ready *)`
+- `Bash(gh pr comment *)`
+- `Bash(gh issue comment *)`
+- `Bash(gh issue edit *)`
+- `Bash(gh api -X *)`
 - `Bash(gh api * -X *)`
+- `Bash(gh api --method *)`
 - `Bash(gh api * --method *)`
+- `Bash(gh api -f *)`
 - `Bash(gh api * -f *)`
+- `Bash(gh api -F *)`
 - `Bash(gh api * -F *)`
+- `Bash(gh api --field *)`
 - `Bash(gh api * --field *)`
+- `Bash(gh api --raw-field *)`
 - `Bash(gh api * --raw-field *)`
+- `Bash(gh api --input *)`
 - `Bash(gh api * --input *)`
 
 
