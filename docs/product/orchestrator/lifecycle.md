@@ -112,7 +112,7 @@ approved design reaches its target branch before any code is written:
 Both branches are cut from — and their PRs target — the repository
 default branch (`main`) normally, or the parent's own `issue-{parent_N}`
 branch for a sub-issue carrying a `parent-issue:{N}` label (created by
-`sizer`'s on-demand decomposition) -- keeping partial-epic work isolated
+the orchestrator when it accepts the sizer's decomposition) -- keeping partial-epic work isolated
 in the parent's own branch until the full epic merges. In all cases the
 build starts from a tree that already contains the latest approved
 design.
@@ -165,6 +165,11 @@ above), not as orchestrator code: it is a plain `type: "agent"` step in
 step for epic completion (issue #211). An oversized ticket is decomposed
 here, before `prd-writer` runs, into sub-issues carrying `parent-issue:{N}`
 that each re-enter this same happy path on their own merits.
+When the sizer returns a decomposition, the orchestrator creates branch
+`issue-{N}` from the default branch (if absent), applies `epic` and
+`blocked` to the parent, and records both in the audit trail; if branch
+creation fails, it halts with the exact git command a person must run to
+unblock the pipeline.
 
 Notes: `REQUEST_CHANGES` from `pr-reviewer` re-invokes `coder`, up to
 three cycles before requiring human sign-off; `pr-reviewer` cannot
