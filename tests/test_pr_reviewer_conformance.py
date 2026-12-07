@@ -74,7 +74,7 @@ def test_prompt_removes_redundant_state_and_review_work():
 def test_prompt_leaves_human_review_state_to_orchestrator():
     text = _text()
     assert "checks current human-review state" in text
-    assert "Never edit PR or issue content, labels, review state, or PR state" in text
+    assert "Write only `$AI_AGILE_SCRATCH/result.json`. Never modify source files or GitHub state." in text
 
 
 def test_result_json_remains_required():
@@ -110,4 +110,6 @@ def test_failed_evidence_ends_blocked_not_a_clean_review():
     no `review` is needed."""
     text = _text()
     assert '"outcome": "blocked"' in text
-    assert "never that evidence was unavailable" in text
+    assert "Never interpret failed retrieval as evidence of absence" in text
+    # The general failure rule comes before the no-PR path in Step 0.
+    assert text.index("## Failed evidence") < text.index("## Step 0")

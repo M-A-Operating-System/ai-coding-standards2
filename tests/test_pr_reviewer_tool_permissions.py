@@ -94,22 +94,34 @@ def _prompt_gh_api_commands():
     """Every `gh api` command inside the prompt's fenced code blocks.
 
     Includes one embedded in a command substitution such as
-    HEAD_SHA="${PR_HEAD_SHA:-$(gh api ...)}". Returns (commands, occurrences),
-    where occurrences is an independent count of `gh api` in the same blocks.
+    HEAD_SHA="${PR_HEAD_SHA:-$(gh api ...)}".
     """
     text = PROMPT.read_text().replace("\\\n", " ")
     blocks = re.findall(r"```[a-z]*\n(.*?)```", text, re.S)
-    commands, occurrences = [], 0
+    commands = []
     for block in blocks:
         for line in block.splitlines():
             for match in re.finditer(r"(?<![\w-])gh api\b", line):
-                occurrences += 1
                 rest = line[match.start():]
                 for stop in (")}", " | "):
                     if stop in rest:
                         rest = rest.split(stop)[0]
                 commands.append(rest.strip())
-    return commands, occurrences
+    return commands
+
+
+# The retrieval calls the review needs, listed independently of the extractor:
+# one distinguishing fragment each. Add to this list when the prompt gains one.
+REQUIRED_RETRIEVAL_CALLS = [
+    "pulls?head=",                    # PR number fallback
+    "--jq '{title, body, base",       # PR metadata
+    "Accept: application/vnd.github.diff",  # unified diff
+    "/commits\" --paginate",           # commits
+    ".head.sha",                      # HEAD_SHA fallback (command substitution)
+    "/contents/$1?ref=",              # read_pr_file
+    "issues/$ISSUE_NUMBER\" --jq '.body'",  # PDD issue body
+    "issues/$ISSUE_NUMBER/comments",  # artefact comments
+]
 
 
 def test_step_names_permission_groups_only():
@@ -128,16 +140,17 @@ def test_every_write_form_is_denied():
 
 
 def test_prompt_gh_api_extraction_is_complete():
-    commands, occurrences = _prompt_gh_api_commands()
-    assert len(commands) == occurrences
-    assert any(".head.sha" in c for c in commands), (
-        "the HEAD_SHA fallback `gh api` call must be covered"
-    )
+    """Each required retrieval call is extracted exactly once, and nothing else is."""
+    commands = _prompt_gh_api_commands()
+    for fragment in REQUIRED_RETRIEVAL_CALLS:
+        found = [c for c in commands if fragment in c]
+        assert len(found) == 1, (fragment, found)
+    assert len(commands) == len(REQUIRED_RETRIEVAL_CALLS), commands
 
 
 def test_every_prompt_gh_api_command_is_permitted_and_not_denied():
     step = _step()
-    commands, _ = _prompt_gh_api_commands()
+    commands = _prompt_gh_api_commands()
     for command in commands:
         assert _matches(command, step.extra_allowedTools), command
         assert not _matches(command, step.denied_tools), command
