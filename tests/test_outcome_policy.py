@@ -132,8 +132,8 @@ class TestDuplicateFindingIds:
         agent_def = _pr_reviewer_agent_def()
         work_item = _issue_work_item()
         finding = {
-            "id": "RV-001", "title": "t", "category": "defect", "type": "correctness", "severity": "Medium",
-            "confidence": 1.0, "evidence": "e", "fix": "f",
+            "id": "RV-001", "title": "t", "type": "correctness", "severity": "Medium",
+            "effort": "simple", "confidence": 1.0, "evidence": "e", "fix": "f",
         }
         step_result = _step_result_with_review(findings=[finding, dict(finding)])
         gh = _make_gh_mock()
@@ -151,8 +151,8 @@ class TestSchemaValidation:
         agent_def = _pr_reviewer_agent_def()
         work_item = _issue_work_item()
         finding = {
-            "id": "RV-001", "title": "t", "category": "defect", "type": "correctness", "severity": "Severe",
-            "confidence": 1.0, "evidence": "e", "fix": "f",
+            "id": "RV-001", "title": "t", "type": "correctness", "severity": "Severe",
+            "effort": "simple", "confidence": 1.0, "evidence": "e", "fix": "f",
         }
         step_result = _step_result_with_review(findings=[finding])
         gh = _make_gh_mock()
@@ -170,9 +170,10 @@ class TestSchemaValidation:
         agent_def = _pr_reviewer_agent_def()
         work_item = _issue_work_item()
         finding = {
-            "id": "RV-001", "title": "merge conflict", "category": "defect",
-            "type": "correctness", "severity": "Critical", "confidence": 1.0,
-            "evidence": "mergeable_state is dirty", "fix": "resolve the conflict",
+            "id": "RV-001", "title": "merge conflict",
+            "type": "correctness", "severity": "Critical", "effort": "simple",
+            "confidence": 1.0, "evidence": "mergeable_state is dirty",
+            "fix": "resolve the conflict",
         }
         step_result = _step_result_with_review(findings=[finding])
         gh = _make_gh_mock()
@@ -185,16 +186,16 @@ class TestSchemaValidation:
         assert status == STATUS_REVIEW  # Critical finding blocks
 
     def test_standard_category_without_standard_field_fails_closed(self):
-        """A schema-invalid finding: a defect with type "standard" and no
-        standard cited. Without this, an ADR exception naming a real
-        standard could never match (finding_blocks needs both adr and
-        standard set), so a valid exception would silently fail to apply --
-        better to reject the finding upfront than let that happen quietly."""
+        """A schema-invalid finding: type "standard" with no standard field
+        cited. Without this, an ADR exception naming a real standard could
+        never match (finding_blocks needs both adr and standard set), so a
+        valid exception would silently fail to apply -- better to reject the
+        finding upfront than let that happen quietly."""
         agent_def = _pr_reviewer_agent_def()
         work_item = _issue_work_item()
         finding = {
-            "id": "RV-001", "title": "t", "category": "defect", "type": "standard", "severity": "High",
-            "confidence": 1.0, "evidence": "e", "fix": "f",
+            "id": "RV-001", "title": "t", "type": "standard", "severity": "High",
+            "effort": "simple", "confidence": 1.0, "evidence": "e", "fix": "f",
         }
         step_result = _step_result_with_review(findings=[finding])
         gh = _make_gh_mock()
@@ -299,8 +300,8 @@ class TestOutcomeOverride:
         agent_def = _pr_reviewer_agent_def()
         work_item = _issue_work_item()
         finding = {
-            "id": "RV-001", "title": "t", "category": "defect", "type": "correctness", "severity": "Critical",
-            "confidence": 1.0, "evidence": "e", "fix": "f",
+            "id": "RV-001", "title": "t", "type": "correctness", "severity": "Critical",
+            "effort": "simple", "confidence": 1.0, "evidence": "e", "fix": "f",
         }
         step_result = _step_result_with_review(findings=[finding])
         gh = _make_gh_mock()
@@ -363,8 +364,8 @@ class TestHumanOnlyBlock:
         agent_def = _pr_reviewer_agent_def()
         work_item = _issue_work_item()
         finding = {
-            "id": "RV-001", "title": "t", "category": "defect", "type": "correctness", "severity": "Critical",
-            "confidence": 1.0, "evidence": "e", "fix": "f",
+            "id": "RV-001", "title": "t", "type": "correctness", "severity": "Critical",
+            "effort": "simple", "confidence": 1.0, "evidence": "e", "fix": "f",
         }
         step_result = _step_result_with_review(findings=[finding])
         gh = _make_gh_mock()
@@ -449,8 +450,8 @@ class TestRequireHeadMatch:
         agent_def = self._agent_def_with_head_match()
         work_item = _issue_work_item()
         finding = {
-            "id": "RV-001", "title": "t", "category": "defect", "type": "correctness", "severity": "Critical",
-            "confidence": 1.0, "evidence": "e", "fix": "f",
+            "id": "RV-001", "title": "t", "type": "correctness", "severity": "Critical",
+            "effort": "simple", "confidence": 1.0, "evidence": "e", "fix": "f",
         }
         step_result = _step_result_with_review(head_sha="abc123", findings=[finding])
         gh = _make_gh_mock()
@@ -523,8 +524,8 @@ class TestDeferredFindingsIssueSynthesis:
     creates_issue consumer."""
 
     _deferred_finding = {
-        "id": "RV-001", "title": "large refactor needed", "category": "improvement",
-        "effort": "complex", "confidence": 1.0, "evidence": "e", "fix": "f",
+        "id": "RV-001", "title": "large refactor needed", "type": "consistency",
+        "severity": "Low", "effort": "complex", "confidence": 1.0, "evidence": "e", "fix": "f",
     }
 
     def test_declared_and_deferred_finding_populates_creates_issue(self):

@@ -489,51 +489,41 @@ class TestCodebaseReviewScheduledFlow:
         )
 
     @staticmethod
-    def _schema_field_sets(markdown_path: Path) -> dict:
-        """The field names of the defect/improvement example JSON blocks in
-        a review-agent's own prompt file, keyed by category.
+    def _finding_field_set(markdown_path: Path) -> set:
+        """The field names of the finding example JSON block in a
+        review-agent's own prompt file.
 
-        Both pr-reviewer and codebase-reviewer document their finding shape
-        as a fenced ```json block containing a literal `"category": "defect"`
-        or `"category": "improvement"`. Comparing the two agents' field sets
-        directly against the markdown they actually ship (rather than
-        against a hand-copied expectation in this test) is what catches a
-        future edit to one file's schema that isn't mirrored in the other.
+        Both pr-reviewer and codebase-reviewer document their unified finding
+        shape as a fenced ```json block containing "RV-001" as the id.
+        Comparing the two agents' field sets directly against the markdown
+        they ship catches a future edit to one file not mirrored in the other.
         """
         text = markdown_path.read_text()
-        fields_by_category: dict = {}
         for block in re.findall(r"```json\n(.*?)\n```", text, re.DOTALL):
             try:
                 data = json.loads(block)
             except json.JSONDecodeError:
                 continue
-            category = data.get("category")
-            if category in ("defect", "improvement"):
-                fields_by_category[category] = set(data.keys())
-        return fields_by_category
+            if data.get("id") == "RV-001" and "severity" in data and "effort" in data:
+                return set(data.keys())
+        return set()
 
     def test_codebase_review_schema_matches_pr_reviewer_schema(self):
         """Scenario R2 (issue #574): codebase-reviewer's documented finding
-        shape matches pr-reviewer's, field-for-field, for both categories."""
+        shape matches pr-reviewer's, field-for-field."""
         repo_root = Path(__file__).parent.parent
-        codebase_reviewer_fields = self._schema_field_sets(
+        codebase_fields = self._finding_field_set(
             repo_root / ".claude" / "agents" / "00_ondemand" / "codebase-reviewer.md"
         )
-        pr_reviewer_fields = self._schema_field_sets(
+        pr_fields = self._finding_field_set(
             repo_root / ".claude" / "agents" / "03_execute" / "pr-reviewer.md"
         )
-        for category in ("defect", "improvement"):
-            assert category in codebase_reviewer_fields, (
-                f"codebase-reviewer.md has no example {category} JSON block"
-            )
-            assert category in pr_reviewer_fields, (
-                f"pr-reviewer.md has no example {category} JSON block"
-            )
-            assert codebase_reviewer_fields[category] == pr_reviewer_fields[category], (
-                f"codebase-reviewer's {category} fields "
-                f"{codebase_reviewer_fields[category]} do not match "
-                f"pr-reviewer's {pr_reviewer_fields[category]}"
-            )
+        assert codebase_fields, "codebase-reviewer.md has no unified finding JSON block"
+        assert pr_fields, "pr-reviewer.md has no unified finding JSON block"
+        assert codebase_fields == pr_fields, (
+            f"codebase-reviewer fields {codebase_fields} do not match "
+            f"pr-reviewer fields {pr_fields}"
+        )
 
 
 # ---------------------------------------------------------------------------
