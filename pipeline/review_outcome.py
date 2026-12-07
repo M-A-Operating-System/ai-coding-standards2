@@ -136,10 +136,10 @@ improvement_disposition = finding_disposition
 
 
 def build_deferred_findings_issue(findings: list[dict], pr_number: Optional[int] = None) -> dict:
-    """Bundle every "defer" disposition improvement (effort: complex) from
+    """Bundle every "defer" disposition finding (effort: complex) from
     one review round into a single creates_issue request (issue #506).
     AGENTS.md's result.json contract has one creates_issue slot per step
-    run, not a list, so multiple deferred improvements become sections of
+    run, not a list, so multiple deferred findings become sections of
     one issue rather than one issue each. {} (no request) when nothing is
     deferred -- most runs have nothing to defer, and the orchestrator's own
     MI-6 consistency check already logs (not fails) an empty request
@@ -153,7 +153,7 @@ def build_deferred_findings_issue(findings: list[dict], pr_number: Optional[int]
         else "Deferred review findings"
     )
     body_lines = [
-        "The following optional improvements were raised during review but are "
+        "The following deferred findings were raised during review but are "
         "too large to implement inline -- deferred here as future work rather "
         "than blocking the PR.",
         "",

@@ -304,6 +304,12 @@ class TestBuildDeferredFindingsIssue:
         assert "RV-002" not in request["body"]
         assert "RV-003" not in request["body"]
 
+    def test_bundles_medium_impact_complex_effort_finding(self):
+        f = _finding(id="RV-004", title="medium impact", severity="Medium", effort="complex")
+        request = build_deferred_findings_issue([f], 42)
+        assert "RV-004" in request["body"]
+        assert "medium impact" in request["body"]
+
     def test_title_includes_pr_number(self):
         f = _finding(severity="Low", effort="complex")
         request = build_deferred_findings_issue([f], 42)
