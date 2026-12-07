@@ -81,7 +81,7 @@ authoritative and these tables are a view of it.
 | `03_execute/coder` | `Bash` | `destructive-git-operations`, `repository-safety-bypass`, `sensitive-host-access` | `commit_after=true`, `commits_to="code"` |
 | `03_execute/ci-gate` | -- | -- | -- |
 | `03_execute/merge-conflict` | `Bash(gh api *)`, `Bash(gh pr checks *)`, `Bash(gh pr comment *)`, `Bash(gh run view *)`, `Bash(gh run list *)`, `Bash(git fetch *)` _(+8 more)_ | -- | -- |
-| `03_execute/pr-reviewer` | `Bash(gh pr review *)`, `Bash(gh pr ready *)`, `Bash(gh api *)`, `Bash(gh pr checks *)`, `Bash(gh run view *)` | -- | `commit_after=false` |
+| `03_execute/pr-reviewer` | `Bash(gh api *)`, `Bash(gh pr checks *)`, `Bash(gh run view *)` | `Bash(gh pr review *)`, `Bash(gh pr ready *)`, `Bash(gh api * -X *)`, `Bash(gh api * --method *)` _(+5 more)_ | `commit_after=false` |
 
 ### Deny rule groups: `03_execute/coder`
 

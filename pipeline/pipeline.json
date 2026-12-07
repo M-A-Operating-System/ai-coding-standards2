@@ -374,11 +374,20 @@
           "max_retries": 1,
           "session": { "scope": "per_issue", "resume": false },
           "extra_allowedTools": [
-            "Bash(gh pr review *)",
-            "Bash(gh pr ready *)",
             "Bash(gh api *)",
             "Bash(gh pr checks *)",
             "Bash(gh run view *)"
+          ],
+          "deniedTools": [
+            "Bash(gh pr review *)",
+            "Bash(gh pr ready *)",
+            "Bash(gh api * -X *)",
+            "Bash(gh api * --method *)",
+            "Bash(gh api * -f *)",
+            "Bash(gh api * -F *)",
+            "Bash(gh api * --field *)",
+            "Bash(gh api * --raw-field *)",
+            "Bash(gh api * --input *)"
           ],
           "exclude_classifications": ["spike"],
           "exclude_labels": ["epic", "blocked"],
