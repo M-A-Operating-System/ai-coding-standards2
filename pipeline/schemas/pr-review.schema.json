@@ -20,7 +20,7 @@
     "Finding": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "title", "category", "confidence", "evidence", "fix"],
+      "required": ["id", "title", "type", "severity", "effort", "confidence", "evidence", "fix"],
       "properties": {
         "id": {
           "type": "string",
@@ -32,31 +32,26 @@
           "minLength": 1,
           "description": "Short imperative title."
         },
-        "category": {
-          "type": "string",
-          "enum": ["defect", "improvement"],
-          "description": "The fundamental classification: a defect is something that must be true (correctness, spec, security, tests, standards, or cross-file/test consistency); an improvement is genuinely optional -- if a change is necessary to satisfy the approved PDD or correct a security, correctness, standards, or testing defect, it is a defect, not an improvement (issue #506)."
-        },
         "type": {
           "type": "string",
           "enum": ["correctness", "spec", "security", "tests", "standard", "consistency"],
-          "description": "The technical area a defect relates to. Required for category \"defect\"; must be omitted for category \"improvement\"."
+          "description": "The technical area this finding relates to."
         },
         "severity": {
           "type": "string",
           "enum": ["Critical", "High", "Medium", "Low", "Informational"],
-          "description": "Technical impact of a defect. Required for category \"defect\"; must be omitted for category \"improvement\" -- an improvement has no severity, only an effort."
+          "description": "Technical impact of the finding if left unfixed (impact dimension of the disposition grid)."
         },
         "effort": {
           "type": "string",
           "enum": ["simple", "medium", "complex"],
-          "description": "How much work an improvement takes to action, deciding its disposition (review_outcome.improvement_disposition): simple -> fix-if-coder-cycle, medium -> ask-human, complex -> defer. Required for category \"improvement\"; must be omitted for category \"defect\"."
+          "description": "How much work the fix requires (effort dimension of the disposition grid). simple: small and mechanical; medium: a real judgment call; complex: needs a separate decision or different owner."
         },
         "confidence": {
           "type": "number",
           "minimum": 0,
           "maximum": 1,
-          "description": "The reviewer's own confidence this finding is real. On a defect, a non-Critical finding below 0.8 does not block (review_outcome.finding_blocks)."
+          "description": "The reviewer's own confidence this finding is real. On a non-Critical finding, confidence below 0.8 does not block (review_outcome.finding_blocks)."
         },
         "path": {
           "type": "string",
@@ -80,7 +75,7 @@
         "standard": {
           "type": "string",
           "minLength": 1,
-          "description": "The P-N or STD ID this finding cites. Required for a defect with type \"standard\"; optional otherwise."
+          "description": "The P-N or STD ID this finding cites. Required for type \"standard\"; optional otherwise."
         },
         "adr": {
           "type": "string",
@@ -88,31 +83,6 @@
         }
       },
       "allOf": [
-        {
-          "if": {
-            "properties": { "category": { "const": "defect" } },
-            "required": ["category"]
-          },
-          "then": {
-            "required": ["type", "severity"],
-            "not": { "required": ["effort"] }
-          }
-        },
-        {
-          "if": {
-            "properties": { "category": { "const": "improvement" } },
-            "required": ["category"]
-          },
-          "then": {
-            "required": ["effort"],
-            "not": {
-              "anyOf": [
-                { "required": ["type"] },
-                { "required": ["severity"] }
-              ]
-            }
-          }
-        },
         {
           "if": {
             "properties": { "type": { "const": "standard" } },

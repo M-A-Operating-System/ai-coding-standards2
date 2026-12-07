@@ -137,29 +137,28 @@ unrestricted second review of the entire PR.
 
 ## Step 4 — Produce structured findings
 
-Every finding is either a **defect** (something that must be true) or an
-**improvement** (genuinely optional). If a change is necessary to satisfy the
-approved PDD or to correct a security, correctness, standards, or testing
-defect, it is a defect — never relabel a required fix as an improvement to
-soften it. When genuinely uncertain which it is, classify it as a defect —
-the same fail-closed default the rest of this contract uses for anything
-that cannot be positively confirmed safe to let through.
+Every finding reports three required scores: `type` (what area it affects),
+`severity` (impact if left unfixed), and `effort` (how hard the fix is).
+There is no defect/improvement split — a finding that would previously have
+been an "improvement" is reported as `Informational` severity with the
+appropriate type and effort. Never relabel a required fix as Informational to
+soften it; a finding that must be true to satisfy the approved PDD or correct
+a security, correctness, standards, or testing defect uses the severity that
+reflects its actual impact.
 
-Create one entry per distinct finding. Sort defects first, by severity
-(Critical, High, Medium, Low, then Informational), followed by improvements.
-Assign stable IDs in order (`RV-001`, `RV-002`, ...). A defect's severity
-reflects technical impact only; corroboration across lenses does not
-automatically raise it.
+Create one entry per distinct finding. Sort by severity: Critical, High,
+Medium, Low, Informational. Assign stable IDs in order (`RV-001`, `RV-002`,
+...). Severity reflects technical impact only; corroboration across lenses does not automatically raise it.
 
-A defect uses this shape:
+Every finding uses this shape:
 
 ```json
 {
   "id": "RV-001",
   "title": "short imperative title",
-  "category": "defect",
   "type": "correctness | spec | security | tests | standard | consistency",
   "severity": "Critical | High | Medium | Low | Informational",
+  "effort": "simple | medium | complex",
   "confidence": 0.0,
   "path": "path/to/file.ext",
   "line": 123,
@@ -170,52 +169,30 @@ A defect uses this shape:
 }
 ```
 
-An improvement uses this shape:
-
-```json
-{
-  "id": "RV-002",
-  "title": "short imperative title",
-  "category": "improvement",
-  "effort": "simple | medium | complex",
-  "confidence": 0.0,
-  "path": "path/to/file.ext",
-  "line": 145,
-  "evidence": "Specific evidence from the diff or PR-head file content.",
-  "fix": "A precise, actionable remediation."
-}
-```
-
-A defect never carries `effort`; an improvement never carries `type` or
-`severity` — the two shapes are mutually exclusive, not a shared superset.
 Use `confidence` for confidence that the finding is real, not for impact.
 Omit optional `standard` and `adr` fields when they do not apply.
+`path` and `line` are optional for findings not scoped to one file (e.g. a
+merge-conflict or missing-base-doc finding).
 
-A finding never carries `blocking`. A prior run's rendered review comment
-(read as part of Step 1's artefact-comment context, or re-encountered on a
-re-run reviewing the same unresolved findings) shows each finding annotated
-with a `blocking` field -- that annotation is the orchestrator's own computed
-verdict, added when it rendered that past comment, never part of this step's
-own output schema. Reproducing it in a fresh `result.json` fails schema
-validation (`pr-review.schema.json` disallows it) and aborts the review
-outright. Write each finding using exactly the two shapes above, nothing
-copied from a previously rendered comment.
-
-For an improvement, rate the work itself:
+Rate `effort` on the fix itself:
 
 - `simple` — small and mechanical, obvious from `fix` alone.
-- `medium` — a real judgment call whose value isn't obvious, or a change
-  whose right shape isn't fully settled.
+- `medium` — a real judgment call whose shape isn't fully settled, or needs
+  careful coordination.
 - `complex` — needs a separate product decision, a different owner, or is
   genuinely outside this issue's scope (STD-ARCH-007's own bar for when a
   new issue is justified).
 
-How each effort level gets actioned afterward is the orchestrator's
-decision, not this step's concern.
+How each `(severity, effort)` combination gets actioned is the
+orchestrator's decision. The orchestrator implements the full 15-cell grid.
 
-Do not add any other effort or difficulty classification beyond `effort`,
-and never apply `effort` to a defect — a defect's disposition comes from its
-severity alone.
+A finding never carries `blocking`. A prior run's rendered review comment
+may show each finding annotated with a `blocking` field -- that annotation
+is the orchestrator's own computed verdict, never part of this step's
+output schema. Reproducing it in a fresh `result.json` fails schema
+validation (`pr-review.schema.json` disallows it) and aborts the review
+outright. Write each finding using exactly the shape above, nothing copied
+from a previously rendered comment.
 
 ## Step 5 — Write the result
 
