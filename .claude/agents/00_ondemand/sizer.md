@@ -405,99 +405,17 @@ SUB_NODE_ID=$(gh issue view "$SUB_ISSUE_N" --repo "$REPO" \
   --json id --jq '.id')
 ```
 
-### 4c2 — Create the parent's integration branch
+### 4d — Integration branch and labels (orchestrator-owned)
 
-Each sub-issue's own `create-pr` step declares `issue-${ISSUE_NUMBER}` (this
-parent's number) as its base branch (pipeline.json's `standard-delivery`
-flow, `naming.base: "issue-{parent_number}"`) -- the shared branch the
-epic's own `epic-completion` flow later diffs against `main` for its one
-accumulated-diff review. If that branch does not exist yet when the first
-sub-issue's `create-pr` runs, it falls back to `main` and the sub-issue's
-work lands there directly, with no accumulated-diff review ever happening on
-the epic (issue #609, RV-001/RV-002) -- `create-pr.sh` now fails loudly on a
-missing declared base rather than silently substituting, so this branch
-**must** exist before any sub-issue pipeline can proceed past `create-pr`.
+The integration branch `issue-${ISSUE_NUMBER}` and the `epic` + `blocked`
+labels are created by the orchestrator, not the sizer. The orchestrator has
+the git credentials and audit hooks required for both operations. Do not
+attempt to create the branch or apply these labels here.
 
-Create it now, via the REST API directly (no `git` CLI, no commit --
-`expected_effect.commits` for this step is `false`): a plain ref pointing at
-the current tip of the default branch.
-
-```bash
-DEFAULT_BRANCH=$(gh api "repos/${REPO}" --jq '.default_branch')
-DEFAULT_SHA=$(gh api "repos/${REPO}/commits/${DEFAULT_BRANCH}" --jq '.sha')
-
-# Idempotent: Step 5 re-runs this agent after human review, by which point
-# this branch already exists -- skip rather than erroring on "already exists".
-BRANCH_EXISTS=$(gh api "repos/${REPO}/git/refs/heads/issue-${ISSUE_NUMBER}" \
-  --jq '.ref' 2>/dev/null || echo "")
-
-if [[ -z "$BRANCH_EXISTS" ]]; then
-  gh api \
-    --method POST \
-    "/repos/${REPO}/git/refs" \
-    -f ref="refs/heads/issue-${ISSUE_NUMBER}" \
-    -f sha="${DEFAULT_SHA}"
-  echo "Created integration branch issue-${ISSUE_NUMBER} from ${DEFAULT_BRANCH}@${DEFAULT_SHA}"
-else
-  echo "Integration branch issue-${ISSUE_NUMBER} already exists -- skipping."
-fi
-```
-
-If this fails, do not continue to Step 4d. By this point the sub-issues from
-Steps 4b and 4c are already created and linked. Build a decomposition output
-and write a blocked result that includes the `output` field (so a re-run will
-find PRIOR_DECOMP = 1 via Step 0 and proceed to Step 5) and `label_requests`
-(so the orchestrator still applies `epic` and `blocked` even on this blocked
-run):
-
-```bash
-# Build a minimal decomposition table for the output field
-TOTAL=${#SUB_ISSUE_NUMBERS[@]}
-TABLE_ROWS=""
-for I in "${!SUB_ISSUE_NUMBERS[@]}"; do
-  PART=$((I + 1))
-  TABLE_ROWS+="| ${PART}/${TOTAL} | #${SUB_ISSUE_NUMBERS[$I]} | ${SUB_ISSUE_TITLES[$I]} | — |
-"
-done
-```
-
-Then use the `Write` tool to create `$AI_AGILE_SCRATCH/result.json` with
-`output` set to the decomposition text (starting with
-`## Sizing: decomposed into ${TOTAL} sub-issues`) and `label_requests` for
-`epic` and `blocked`:
-
-```json
-{
-  "outcome": "blocked",
-  "summary": "Step 0 found no prior decomposition (REST API returned 0) -> decomposed issue into {TOTAL} sub-issues; integration branch creation failed before labels and tracking table could be applied.",
-  "message": "Integration branch creation failed: {API_ERROR}. Re-run to retry and complete the decomposition.",
-  "output": "## Sizing: decomposed into {TOTAL} sub-issues\n\nSub-issues were created but integration branch creation failed. Re-run to retry branch creation and apply the tracking table.\n\n| Part | Issue | Scope | Depends on |\n|------|-------|-------|------------|\n{TABLE_ROWS}",
-  "label_requests": [{"issue": null, "add": ["epic", "blocked"], "remove": []}]
-}
-```
-
-A decomposition whose sub-issues cannot land anywhere safe is not a completed
-decomposition, but the sub-issues have been created and must be tracked.
-
-### 4d — Label the parent as epic and blocked
-
-Record a `label_requests` entry to add `epic` and `blocked` to the parent
-issue — you do not apply labels yourself; include this in the `result.json`
-you write in Step 4f:
-
-```json
-{"issue": null, "add": ["epic", "blocked"], "remove": []}
-```
-
-`epic` and `blocked` together cause the orchestrator to skip all pipeline
-stages (prd-writer, coder, pr-reviewer, etc.) for this parent issue.
-The `blocked` label is removed automatically by the close-epic workflow
-when all sub-issues are closed.
-
-The structural dependency is already established in Step 4c via GitHub's
-native sub-issue relationship. The tracking table (Step 4e) and the
-decomposition comment (Step 4f) make the blocking relationship visible
-to humans. No additional label request is needed here.
+The tracking table (Step 4e) and the decomposition comment (Step 4f) make
+the blocking relationship visible to humans. No `label_requests` for `epic`
+or `blocked` are needed in the result — the orchestrator applies them after
+it creates the integration branch.
 
 ### 4e — Update the parent issue body with a live tracking table
 
@@ -578,17 +496,17 @@ own full pipeline — this parent will not proceed through `prd-writer`
 or `coder`.
 ```
 
-Use the `Write` tool to create `$AI_AGILE_SCRATCH/result.json`, including
-the `label_requests` entry from Step 4d so the pipeline halts until the
-human confirms the breakdown:
+Use the `Write` tool to create `$AI_AGILE_SCRATCH/result.json`. The
+orchestrator creates the integration branch and applies `epic` and `blocked`
+after accepting this result, so do not include an `epic` or `blocked` label
+request:
 
 ```json
 {
   "outcome": "review",
-  "summary": "Step 0 found no prior decomposition (REST API returned 0) -> decomposed issue into {TOTAL} sub-issues; parent labeled epic and blocked.",
+  "summary": "Step 0 found no prior decomposition (REST API returned 0) -> decomposed issue into {TOTAL} sub-issues; orchestrator will create integration branch and apply epic+blocked.",
   "message": "Decomposition plan posted — review sub-issues and apply sizer:approved to confirm.",
-  "output": "{the decomposition plan body above}",
-  "label_requests": [{"issue": null, "add": ["epic", "blocked"], "remove": []}]
+  "output": "{the decomposition plan body above}"
 }
 ```
 
@@ -600,10 +518,11 @@ The human applied `sizer:approved`, confirming the breakdown is
 acceptable. The sub-issues are now live and will each start their own
 pipeline when `issue-classifier` picks them up.
 
-**Before declaring completion, verify that the epic labels and tracking table
-are present.** A prior run may have blocked at Step 4c2 (branch creation
-failure) before it could apply them. Do not report "no changes needed" when
-either is absent.
+**Before declaring completion, verify that the tracking table is present.**
+The orchestrator applies `epic` and `blocked` as part of accepting the
+initial decomposition result; they may be missing if that run failed partway
+through. If either is absent, include a `label_requests` entry to re-apply
+the missing ones.
 
 ### Step 5a — Verify labels and tracking table
 
