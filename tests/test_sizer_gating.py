@@ -524,6 +524,24 @@ class TestPostSizerEpicSetup:
         assert result is None
         mock_create.assert_called_once_with("issue-99", "main")
 
+    def test_label_application_failure_returns_error(self):
+        """When add_label raises for 'epic' or 'blocked', an error string is
+        returned so the caller can post a failure comment and block advancement
+        (RV-001: label failures must not be silently swallowed)."""
+        gh = self._gh()
+        gh.add_label.side_effect = Exception("label not found in repo")
+        wi = self._work_item(99)
+        sr = self._step_result("## Sizing: decomposed into 2 sub-issues\n\n...")
+
+        with patch(
+            "pipeline_orchestrator._create_epic_integration_branch",
+            return_value=None,
+        ):
+            result = _post_sizer_epic_setup(gh, wi, sr, "org/repo")
+
+        assert result is not None
+        assert "label" in result.lower() or "epic" in result or "blocked" in result
+
     def test_blocked_outcome_with_decomposition_output_runs_setup(self):
         """A blocked result that includes decomposition output (sizer created
         sub-issues before hitting a downstream error) still triggers epic setup

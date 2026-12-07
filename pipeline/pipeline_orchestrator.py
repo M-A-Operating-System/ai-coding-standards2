@@ -6704,10 +6704,7 @@ def _create_epic_integration_branch(branch_name: str, default_branch: str) -> Op
     )
     if ls.returncode != 0:
         err = (ls.stderr or ls.stdout).strip()[:500]
-        return (
-            f"Could not check remote for branch {branch_name!r}: {err}. "
-            f"Run: git push origin origin/{default_branch}:refs/heads/{branch_name}"
-        )
+        return f"Could not check remote for branch {branch_name!r}: {err}."
     if ls.stdout.strip():
         log.info("  epic setup: branch %r already exists -- skipping creation", branch_name)
         return None
@@ -6719,10 +6716,7 @@ def _create_epic_integration_branch(branch_name: str, default_branch: str) -> Op
     )
     if fetch.returncode != 0:
         err = (fetch.stderr or fetch.stdout).strip()[:500]
-        return (
-            f"Could not fetch {default_branch!r} from origin: {err}. "
-            f"Run: git push origin origin/{default_branch}:refs/heads/{branch_name}"
-        )
+        return f"Could not fetch {default_branch!r} from origin: {err}."
 
     push = subprocess.run(
         ["git", "push", "origin", f"origin/{default_branch}:refs/heads/{branch_name}"],
@@ -6730,10 +6724,7 @@ def _create_epic_integration_branch(branch_name: str, default_branch: str) -> Op
     )
     if push.returncode != 0:
         err = (push.stderr or push.stdout).strip()[:500]
-        return (
-            f"Could not create integration branch {branch_name!r}: {err}. "
-            f"Run: git push origin origin/{default_branch}:refs/heads/{branch_name}"
-        )
+        return f"Could not create integration branch {branch_name!r}: {err}."
 
     log.info("  epic setup: created integration branch %r from %r", branch_name, default_branch)
     return None
@@ -6774,7 +6765,6 @@ def _post_sizer_epic_setup(
     if branch_error:
         recovery_cmd = f"git push origin origin/{default_branch}:refs/heads/{branch_name}"
         return (
-            f"<!-- ai-agile/announcement/v1 by orchestrator -->\n"
             f"**Epic integration branch creation failed for #{work_item.number}.**\n\n"
             f"{branch_error}\n\n"
             f"Create the branch manually before applying `sizer:approved`:\n\n"
@@ -6789,9 +6779,10 @@ def _post_sizer_epic_setup(
                 gh.add_label(work_item.number, label)
                 log.info("  epic setup: applied label %r to #%d", label, work_item.number)
             except Exception as exc:
-                log.warning(
-                    "  epic setup: could not apply label %r to #%d: %s",
-                    label, work_item.number, exc,
+                return (
+                    f"**Epic label application failed for #{work_item.number}.**\n\n"
+                    f"Could not apply label {label!r}: {exc}\n\n"
+                    f"Apply the label manually: `gh issue edit {work_item.number} --add-label {label}`"
                 )
         else:
             log.info("  epic setup: label %r already present on #%d -- skipping", label, work_item.number)
@@ -8105,23 +8096,33 @@ def _apply_result(
             # (issue #823, R2). The :review case needs no override — the pipeline
             # is already gated at sizer:review and :complete has not been applied.
             if applied_status == STATUS_COMPLETE:
+                _removed = False
                 try:
                     gh.remove_label(
                         work_item.number, agent_def.status_label(STATUS_COMPLETE)
                     )
-                    gh.add_label(
-                        work_item.number, agent_def.status_label(STATUS_BLOCKED)
-                    )
-                    log.warning(
-                        "  epic setup: downgraded %s from :complete to :blocked on #%d "
-                        "(integration branch creation failed)",
-                        agent_def.agent, work_item.number,
-                    )
+                    _removed = True
                 except Exception as _exc:
                     log.error(
-                        "  epic setup: could not override :complete with :blocked on #%d: %s",
+                        "  epic setup: could not remove :complete from #%d: %s",
                         work_item.number, _exc,
                     )
+                if _removed:
+                    try:
+                        gh.add_label(
+                            work_item.number, agent_def.status_label(STATUS_BLOCKED)
+                        )
+                        applied_status = STATUS_BLOCKED
+                        log.warning(
+                            "  epic setup: downgraded %s from :complete to :blocked on #%d "
+                            "(integration branch creation failed)",
+                            agent_def.agent, work_item.number,
+                        )
+                    except Exception as _exc:
+                        log.error(
+                            "  epic setup: could not apply :blocked on #%d after removing :complete: %s",
+                            work_item.number, _exc,
+                        )
 
     # Apply the step's requested body write, if any (issue #401) — a step
     # never writes the issue/PR body itself.
