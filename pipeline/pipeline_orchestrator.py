@@ -6764,10 +6764,16 @@ def _post_sizer_epic_setup(
     branch_error = _create_epic_integration_branch(branch_name, default_branch)
     if branch_error:
         recovery_cmd = f"git push origin origin/{default_branch}:refs/heads/{branch_name}"
+        # Step 4 (decomposition) runs before sizer:approved is applied; Step 5
+        # (confirmed) runs because it was, so the instruction differs.
+        if is_confirmed:
+            next_step = "Create the branch manually, then re-run the sizer to complete epic setup:"
+        else:
+            next_step = "Create the branch manually before applying `sizer:approved`:"
         return (
             f"**Epic integration branch creation failed for #{work_item.number}.**\n\n"
             f"{branch_error}\n\n"
-            f"Create the branch manually before applying `sizer:approved`:\n\n"
+            f"{next_step}\n\n"
             f"```bash\n{recovery_cmd}\n```"
         )
 
@@ -6788,6 +6794,46 @@ def _post_sizer_epic_setup(
             log.info("  epic setup: label %r already present on #%d -- skipping", label, work_item.number)
 
     return None
+
+
+def _apply_epic_integration(
+    gh: "GitHubClient",
+    agent_def: "AgentDef",
+    work_item: "WorkItem",
+    step_result: Optional["StepResult"],
+    repo: str,
+    applied_status: str,
+) -> str:
+    """Run the epic setup for a decomposition step and return the status to apply.
+
+    Must run BEFORE the terminal status label is applied and the closing
+    announcement is posted (issue #823, R2). If the integration branch or the
+    epic labels cannot be set up, a `:complete` step ends `:blocked` instead:
+    nothing has been committed yet, so there is no `:complete` label to remove
+    and no "complete" announcement to retract, and the status the caller goes on
+    to apply and record is the one that is true. A step already at `:review` is
+    gated and needs no change. Never raises.
+    """
+    if not (agent_def.epic_integration_after and step_result):
+        return applied_status
+    failure = _post_sizer_epic_setup(gh, work_item, step_result, repo)
+    if not failure:
+        return applied_status
+    try:
+        gh.post_comment(work_item.number, failure)
+    except Exception as exc:
+        log.warning(
+            "  epic setup: could not post failure comment on #%d: %s",
+            work_item.number, exc,
+        )
+    if applied_status == STATUS_COMPLETE:
+        log.warning(
+            "  epic setup: %s ends :blocked, not :complete, on #%d "
+            "(integration branch setup failed)",
+            agent_def.agent, work_item.number,
+        )
+        return STATUS_BLOCKED
+    return applied_status
 
 
 def _push_step_branch(
@@ -8065,6 +8111,13 @@ def _apply_result(
     # promote_gated_agents advances to :complete once the gate label is applied.
     applied_status = _resolve_applied_status(agent_def, work_item, final_status, gh)
 
+    # A decomposition step creates the epic integration branch and applies
+    # epic+blocked (issue #823) before its status is committed, so a failure
+    # makes the step :blocked from the start (see _apply_epic_integration).
+    applied_status = _apply_epic_integration(
+        gh, agent_def, work_item, step_result, repo, applied_status,
+    )
+
     _apply_terminal_status(gh, agent_def, work_item, applied_status)
 
     _announce_and_prompt(
@@ -8077,52 +8130,6 @@ def _apply_result(
     # itself; this is the orchestrator applying only what clears.
     if step_result and step_result.label_requests:
         _apply_label_requests(gh, agent_def, work_item, step_result.label_requests)
-
-    # After decomposition step: create the epic integration branch and apply
-    # epic+blocked (issue #823). Runs after label_requests so any step-requested
-    # labels are already present and the idempotency check is accurate.
-    if agent_def.epic_integration_after and step_result:
-        _sizer_fail = _post_sizer_epic_setup(gh, work_item, step_result, repo)
-        if _sizer_fail:
-            try:
-                gh.post_comment(work_item.number, _sizer_fail)
-            except Exception as _exc:
-                log.warning(
-                    "  epic setup: could not post failure comment on #%d: %s",
-                    work_item.number, _exc,
-                )
-            # When the step already reached :complete, downgrade to :blocked so
-            # the pipeline does not proceed past a missing integration branch
-            # (issue #823, R2). The :review case needs no override — the pipeline
-            # is already gated at sizer:review and :complete has not been applied.
-            if applied_status == STATUS_COMPLETE:
-                _removed = False
-                try:
-                    gh.remove_label(
-                        work_item.number, agent_def.status_label(STATUS_COMPLETE)
-                    )
-                    _removed = True
-                except Exception as _exc:
-                    log.error(
-                        "  epic setup: could not remove :complete from #%d: %s",
-                        work_item.number, _exc,
-                    )
-                if _removed:
-                    try:
-                        gh.add_label(
-                            work_item.number, agent_def.status_label(STATUS_BLOCKED)
-                        )
-                        applied_status = STATUS_BLOCKED
-                        log.warning(
-                            "  epic setup: downgraded %s from :complete to :blocked on #%d "
-                            "(integration branch creation failed)",
-                            agent_def.agent, work_item.number,
-                        )
-                    except Exception as _exc:
-                        log.error(
-                            "  epic setup: could not apply :blocked on #%d after removing :complete: %s",
-                            work_item.number, _exc,
-                        )
 
     # Apply the step's requested body write, if any (issue #401) — a step
     # never writes the issue/PR body itself.

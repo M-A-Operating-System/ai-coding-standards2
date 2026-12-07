@@ -37,7 +37,12 @@ from pipeline_orchestrator import (
     WorkItem,
     _should_run,
     _post_sizer_epic_setup,
+    _apply_epic_integration,
+    _apply_result,
     _create_epic_integration_branch,
+    STATUS_BLOCKED,
+    STATUS_COMPLETE,
+    STATUS_REVIEW,
     StepResult,
     load_pipeline,
     pipeline_by_name,
@@ -567,3 +572,133 @@ class TestPostSizerEpicSetup:
         label_calls = {c.args[1] for c in gh.add_label.call_args_list}
         assert "epic" in label_calls
         assert "blocked" in label_calls
+
+
+class TestEpicSetupMessageWording:
+    """The recovery instruction names the right next step for the sizer step
+    that triggered it (issue #823, review finding)."""
+
+    def _failing_setup(self, output):
+        gh = MagicMock()
+        gh._get.return_value = {"default_branch": "main"}
+        gh.get_issue_labels.return_value = set()
+        wi = WorkItem(number=7, kind="issue", title="t", labels=set(),
+                      url="https://github.com/x/y/issues/7")
+        sr = StepResult(outcome="complete", summary="s", output=output)
+        with patch("pipeline_orchestrator._create_epic_integration_branch",
+                   return_value="permission denied"):
+            return _post_sizer_epic_setup(gh, wi, sr, "org/repo")
+
+    def test_decomposition_step_says_to_create_it_before_approving(self):
+        message = self._failing_setup("## Sizing: decomposed into 2 sub-issues")
+        assert "before applying `sizer:approved`" in message
+        assert "git push origin origin/main:refs/heads/issue-7" in message
+
+    def test_confirmed_step_does_not_tell_them_to_approve_again(self):
+        """Step 5 runs because sizer:approved was already applied."""
+        message = self._failing_setup("## Sizing: decomposition confirmed")
+        assert "before applying `sizer:approved`" not in message
+        assert "re-run the sizer" in message
+        assert "git push origin origin/main:refs/heads/issue-7" in message
+
+
+class TestApplyEpicIntegration:
+    """A failed epic setup makes the step :blocked BEFORE anything is committed
+    (issue #823, R2), so there is no :complete label to remove and no stuck state.
+    """
+
+    def _gh(self):
+        return MagicMock()
+
+    def _wi(self):
+        return WorkItem(number=7, kind="issue", title="t", labels=set(),
+                        url="https://github.com/x/y/issues/7")
+
+    def _sizer(self):
+        agent = _agents_by_name()["00_ondemand/sizer"]
+        assert agent.epic_integration_after
+        return agent
+
+    def _sr(self):
+        return StepResult(outcome="complete", summary="s",
+                          output="## Sizing: decomposed into 2 sub-issues")
+
+    def test_failure_downgrades_complete_to_blocked_and_posts_the_cause(self):
+        gh = self._gh()
+        with patch("pipeline_orchestrator._post_sizer_epic_setup",
+                   return_value="branch creation failed"):
+            status = _apply_epic_integration(
+                gh, self._sizer(), self._wi(), self._sr(), "org/repo", STATUS_COMPLETE)
+        assert status == STATUS_BLOCKED
+        gh.post_comment.assert_called_once_with(7, "branch creation failed")
+
+    def test_failure_does_not_touch_labels_itself(self):
+        """The old design removed :complete and added :blocked after the fact, and
+        could leave the issue with neither. Nothing is removed or added here."""
+        gh = self._gh()
+        with patch("pipeline_orchestrator._post_sizer_epic_setup",
+                   return_value="branch creation failed"):
+            _apply_epic_integration(
+                gh, self._sizer(), self._wi(), self._sr(), "org/repo", STATUS_COMPLETE)
+        gh.remove_label.assert_not_called()
+        gh.add_label.assert_not_called()
+
+    def test_a_failure_comment_that_cannot_be_posted_still_blocks(self):
+        gh = self._gh()
+        gh.post_comment.side_effect = Exception("API down")
+        with patch("pipeline_orchestrator._post_sizer_epic_setup",
+                   return_value="branch creation failed"):
+            status = _apply_epic_integration(
+                gh, self._sizer(), self._wi(), self._sr(), "org/repo", STATUS_COMPLETE)
+        assert status == STATUS_BLOCKED
+
+    def test_failure_leaves_a_gated_review_status_alone(self):
+        gh = self._gh()
+        with patch("pipeline_orchestrator._post_sizer_epic_setup",
+                   return_value="branch creation failed"):
+            status = _apply_epic_integration(
+                gh, self._sizer(), self._wi(), self._sr(), "org/repo", STATUS_REVIEW)
+        assert status == STATUS_REVIEW
+        gh.post_comment.assert_called_once()
+
+    def test_success_keeps_the_status_and_posts_nothing(self):
+        gh = self._gh()
+        with patch("pipeline_orchestrator._post_sizer_epic_setup", return_value=None):
+            status = _apply_epic_integration(
+                gh, self._sizer(), self._wi(), self._sr(), "org/repo", STATUS_COMPLETE)
+        assert status == STATUS_COMPLETE
+        gh.post_comment.assert_not_called()
+
+    def test_a_step_that_is_not_a_decomposition_step_is_untouched(self):
+        gh = self._gh()
+        other = _agents_by_name()["01_product_docs/prd-writer"]
+        assert not other.epic_integration_after
+        with patch("pipeline_orchestrator._post_sizer_epic_setup") as setup:
+            status = _apply_epic_integration(
+                gh, other, self._wi(), self._sr(), "org/repo", STATUS_COMPLETE)
+        assert status == STATUS_COMPLETE
+        setup.assert_not_called()
+
+    def test_no_step_result_is_untouched(self):
+        gh = self._gh()
+        with patch("pipeline_orchestrator._post_sizer_epic_setup") as setup:
+            status = _apply_epic_integration(
+                gh, self._sizer(), self._wi(), None, "org/repo", STATUS_COMPLETE)
+        assert status == STATUS_COMPLETE
+        setup.assert_not_called()
+
+
+def test_apply_result_decides_the_epic_status_before_committing_it():
+    """The ordering is the fix: if the epic setup ran after :complete was applied
+    and announced, a failure would need a remove-then-add downgrade that can leave
+    the issue with no status label, and the history would show 'complete' first.
+    """
+    import inspect
+
+    source = inspect.getsource(_apply_result)
+    epic = source.index("_apply_epic_integration(")
+    assert epic < source.index("_apply_terminal_status("), (
+        "the epic setup must run before the status label is applied")
+    assert epic < source.index("_announce_and_prompt("), (
+        "the epic setup must run before the closing announcement is posted")
+    assert "downgraded" not in source, "the after-the-fact downgrade is gone"
