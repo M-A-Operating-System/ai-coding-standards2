@@ -62,6 +62,17 @@ if [[ "$args" == *"/sub_issues"* ]]; then
   exit 0
 fi
 
+# The merged-PR lookup drive-item makes for open children (#815): canned
+# "<head-ref> <pr-number>" lines, or a simulated API failure.
+if [[ "$args" == *"/pulls?state=closed"* ]]; then
+  if [[ -f "${WORK_DIR}/state/merged_prs_fail" ]]; then
+    echo "gh: HTTP 502 (simulated API failure)" >&2
+    exit 1
+  fi
+  cat "${WORK_DIR}/state/merged_prs.txt" 2>/dev/null || true
+  exit 0
+fi
+
 num=$(echo "$args" | grep -oE '/issues/[0-9]+' | head -1 | grep -oE '[0-9]+')
 
 # A bare /issues/<N> lookup (no /labels, no /sub_issues) is the child's open/
@@ -100,6 +111,14 @@ PYEOF
 set_issue_labels() {
   local num="$1" sequence="$2"
   printf '%s\n' "${sequence}" >"${WORK_DIR}/state/labels_${num}.txt"
+}
+
+set_merged_prs() {
+  printf '%s\n' "$@" >"${WORK_DIR}/state/merged_prs.txt"
+}
+
+fail_merged_prs() {
+  : >"${WORK_DIR}/state/merged_prs_fail"
 }
 
 set_issue_state() {
@@ -465,6 +484,99 @@ else
   pass "epic-completion (#658): epic tick loop is not entered when a child is not closed"
 fi
 
+teardown
+
+
+# ---------------------------------------------------------------------------
+# #815: when epic-completion is held back because a child is still open, say
+# what to do, instead of exiting 0 with no next step. The guard itself (#658)
+# is unchanged: no epic tick, exit 0.
+#
+# A child PR merges into the epic branch, GitHub closes issues only on a merge
+# to the default branch, and scripts/merge-pr.sh (/maos-merge) closes the child
+# itself -- so a child merged any other way stays open.
+# ---------------------------------------------------------------------------
+sub_issues_list="601"
+setup_epic_mocks
+set_issue_labels 600 "epic,blocked"
+set_issue_labels 601 "child601:complete
+child601:complete
+child601:complete"
+rc=0
+run_drive 600 || rc=$?
+if [[ $rc -eq 0 ]] && grep -q "#601: no merged PR into issue-600 found" "${WORK_DIR}/out.txt" \
+   && grep -q "/maos-merge" "${WORK_DIR}/out.txt" \
+   && grep -q "re-run /maos-run 600" "${WORK_DIR}/out.txt"; then
+  pass "epic-completion (#815): an open child with no merged PR is told to use /maos-merge, then re-run"
+else
+  fail "epic-completion (#815): should name /maos-merge and the re-run for an open child; rc=${rc}"
+fi
+if grep -q "drive-item: tick.*on #600" "${WORK_DIR}/out.txt"; then
+  fail "epic-completion (#815): the epic tick must still not run while a child is open"
+else
+  pass "epic-completion (#815): the epic tick still does not run while a child is open"
+fi
+teardown
+
+sub_issues_list="601"
+setup_epic_mocks
+set_issue_labels 600 "epic,blocked"
+set_issue_labels 601 "child601:complete
+child601:complete
+child601:complete"
+set_merged_prs "issue-999 1" "issue-601 650"
+rc=0
+run_drive 600 || rc=$?
+if [[ $rc -eq 0 ]] && grep -q "#601: its PR #650 is already merged into issue-600" "${WORK_DIR}/out.txt" \
+   && grep -q "repos/.*/issues/601 -f state=closed -f state_reason=completed" "${WORK_DIR}/out.txt"; then
+  pass "epic-completion (#815): a child whose PR is already merged is told to close it, with the command"
+else
+  fail "epic-completion (#815): should name merged PR #650 and give the close command; rc=${rc}"
+fi
+if grep -q "no merged PR into issue-600 found" "${WORK_DIR}/out.txt"; then
+  fail "epic-completion (#815): a child with a merged PR must not be told it has none"
+else
+  pass "epic-completion (#815): another child's merged PR is not mistaken for this one's"
+fi
+teardown
+
+sub_issues_list="601 602"
+setup_epic_mocks
+set_issue_labels 600 "epic,blocked"
+set_issue_labels 601 "child601:complete
+child601:complete
+child601:complete"
+set_issue_labels 602 "child602:complete
+child602:complete
+child602:complete"
+set_merged_prs "issue-602 651"
+rc=0
+run_drive 600 || rc=$?
+if [[ $rc -eq 0 ]] && grep -q "child #601 is not closed" "${WORK_DIR}/out.txt" \
+   && grep -q "child #602 is not closed" "${WORK_DIR}/out.txt" \
+   && grep -q "#601: no merged PR into issue-600 found" "${WORK_DIR}/out.txt" \
+   && grep -q "#602: its PR #651 is already merged" "${WORK_DIR}/out.txt"; then
+  pass "epic-completion (#815): every open child is reported, each with its own next step"
+else
+  fail "epic-completion (#815): should report both open children separately; rc=${rc}"
+fi
+teardown
+
+sub_issues_list="601"
+setup_epic_mocks
+set_issue_labels 600 "epic,blocked"
+set_issue_labels 601 "child601:complete
+child601:complete
+child601:complete"
+fail_merged_prs
+rc=0
+run_drive 600 || rc=$?
+if [[ $rc -eq 0 ]] && grep -q "child #601 is not closed" "${WORK_DIR}/out.txt" \
+   && grep -q "#601: no merged PR into issue-600 found" "${WORK_DIR}/out.txt"; then
+  pass "epic-completion (#815): a failed merged-PR lookup still reports the open child and exits 0"
+else
+  fail "epic-completion (#815): a failed lookup must not break the guard; rc=${rc}"
+fi
 teardown
 
 echo
