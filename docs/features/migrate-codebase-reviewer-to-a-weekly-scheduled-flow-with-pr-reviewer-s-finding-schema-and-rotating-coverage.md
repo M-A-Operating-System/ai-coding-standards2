@@ -10,7 +10,7 @@
 
 **Given** the codebase-reviewer agent has completed a review pass
 **When** its output findings are inspected
-**Then** each finding contains the fields id (RV-NNN), type, severity, effort, confidence, path, line, evidence, and fix, with standard and adr optional, matching pr-reviewer's schema field-for-field
+**Then** each finding contains the fields id (RV-NNN), title, type, severity, effort, confidence, path, line, evidence, and fix, with standard and adr optional, matching pr-reviewer's schema field-for-field
 
 ## Scenario: Agent requests review issue creation through result.json
 
