@@ -48,18 +48,30 @@ set -euo pipefail
 # would spend that margin silently.
 # ---------------------------------------------------------------------------
 _ENTRY_REF=$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo "")
+# `--abbrev-ref HEAD` prints the literal "HEAD" when the checkout is detached,
+# which names no branch to return to. Detaching is the documented way to clear
+# this very failure by hand, so a detached entry is common: record the commit
+# and restore it detached, or the next run starts from a tree left on the issue
+# branch (issue #822).
+_ENTRY_SHA=$(git rev-parse HEAD 2>/dev/null || echo "")
 
 _restore_entry_ref() {
     local _rc=$?
+    local _now
+    _now=$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo "")
     if [[ -n "${_ENTRY_REF}" && "${_ENTRY_REF}" != "HEAD" ]]; then
-        local _now
-        _now=$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo "")
         if [[ "${_now}" != "${_ENTRY_REF}" ]]; then
             if git checkout --quiet "${_ENTRY_REF}" 2>/dev/null; then
                 echo "create-pr: restored working tree to ${_ENTRY_REF}" >&2
             else
                 echo "create-pr: WARNING: could not restore working tree to ${_ENTRY_REF}; it is left on ${_now}. A commit_after step needing ${_now} in its own worktree will fail until this is restored." >&2
             fi
+        fi
+    elif [[ "${_ENTRY_REF}" == "HEAD" && -n "${_ENTRY_SHA}" && "${_now}" != "HEAD" ]]; then
+        if git checkout --quiet --detach "${_ENTRY_SHA}" 2>/dev/null; then
+            echo "create-pr: restored detached working tree at ${_ENTRY_SHA:0:12}" >&2
+        else
+            echo "create-pr: WARNING: could not restore the detached working tree at ${_ENTRY_SHA:0:12}; it is left on ${_now}. A commit_after step needing ${_now} in its own worktree will fail until it is detached (git switch --detach)." >&2
         fi
     fi
     return $_rc
