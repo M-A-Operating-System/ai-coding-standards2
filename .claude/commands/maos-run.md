@@ -60,11 +60,17 @@ the decision -- never write the label yourself:
   machine to get past it.
 
 **Mark-ready assist.** A restricted session blocks the GraphQL op `gh pr ready`
-uses, so a `mark-pr-ready` / `merge-docs-pr` step can leave the PR in draft. If
-the PR is still draft when a step expected it ready, mark it ready via
-`mcp__github__update_pull_request(pullNumber, draft:false)`. This is the only
-GitHub write this command makes directly; on the CI runner the step does it
-itself.
+uses. The `mark-pr-ready` and `merge-docs-pr` steps fall back to the REST route
+on their own. If a PR is still draft when a step expected it ready (both routes
+failed), mark it ready yourself and then clear the step's `:blocked` label and
+re-run:
+
+```bash
+gh api -X POST "repos/$REPO/pulls/<n>/ccr/ready_for_review"
+```
+
+This is the only GitHub write this command makes directly; on the CI runner the
+step does it itself with `gh pr ready`.
 
 ## Requirements
 
