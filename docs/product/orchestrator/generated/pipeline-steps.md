@@ -81,7 +81,7 @@ authoritative and these tables are a view of it.
 | `03_execute/coder` | `Bash` | `destructive-git-operations`, `repository-safety-bypass`, `sensitive-host-access` | `commit_after=true`, `commits_to="code"` |
 | `03_execute/ci-gate` | -- | -- | -- |
 | `03_execute/merge-conflict` | `Bash(gh api *)`, `Bash(gh pr checks *)`, `Bash(gh pr comment *)`, `Bash(gh run view *)`, `Bash(gh run list *)`, `Bash(git fetch *)` _(+8 more)_ | -- | -- |
-| `03_execute/pr-reviewer` | `Bash(gh api *)`, `Bash(gh pr checks *)`, `Bash(gh run view *)` | `github-write-operations` | `commit_after=false` |
+| `03_execute/pr-reviewer` | `github-read-access` | `github-write-operations` | `commit_after=false` |
 
 ### Deny rule groups: `03_execute/coder`
 
@@ -148,6 +148,17 @@ The groups below are this step's authoritative deny list, flattened at load time
 - `Bash(gh api * --raw-field *)`
 - `Bash(gh api --input *)`
 - `Bash(gh api * --input *)`
+
+
+### Allow rule groups: `03_execute/pr-reviewer`
+
+The groups below are additive to this step's `extra_allowedTools` above (not an alternative to it) -- the same named group can be an allow reference here and a deny reference for another step.
+
+**github-read-access** -- Read access to GitHub through the REST API, check status and workflow run logs, for steps that inspect a pull request and its CI.
+
+- `Bash(gh api *)`
+- `Bash(gh pr checks *)`
+- `Bash(gh run view *)`
 
 
 ## Flow: `epic-completion`

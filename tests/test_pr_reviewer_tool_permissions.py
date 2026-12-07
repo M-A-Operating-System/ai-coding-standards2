@@ -3,8 +3,8 @@
 The prompt says the step never posts comments or edits PR, issue, label or
 review state. The step's resolved allow and deny lists (after permission groups
 are expanded) must not contradict that, and the prompt's own `gh api` calls
-must stay permitted. Denies come from a permission group; ordinary allowed
-commands stay direct grants.
+must stay permitted. Allows and denies both come from permission groups, never
+from individual commands listed on the step.
 """
 import fnmatch
 import json
@@ -68,14 +68,13 @@ def _prompt_gh_api_commands():
     return commands
 
 
-def test_denies_come_from_a_permission_group_and_allows_are_direct_grants():
-    """Repo policy: semantic groups describe operations we block; ordinary
-    capabilities stay direct grants (test_coder_tool_scope.py)."""
+def test_allows_and_denies_both_come_from_permission_groups():
+    """Allow and deny use the same mechanism: the step names groups, not commands."""
     raw = _raw_step()
+    assert "extra_allowedTools" not in raw
     assert "deniedTools" not in raw
-    assert "allow_groups" not in raw
+    assert raw["allow_groups"] == ["github-read-access"]
     assert raw["deny_groups"] == ["github-write-operations"]
-    assert "Bash(gh api *)" in raw["extra_allowedTools"]
 
 
 def test_review_ready_and_comment_commands_are_denied():

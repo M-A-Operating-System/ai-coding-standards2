@@ -349,17 +349,20 @@ def test_coder_deny_groups_reference_top_level_entitlement_groups():
     assert all(ref in catalog for ref in refs)
 
 
-def test_shipped_pipeline_uses_entitlement_groups_only_for_denies():
-    """Keep the shipped policy simple: semantic groups describe high-risk
-    operations we block; ordinary required capabilities remain direct grants."""
+def test_shipped_pipeline_group_references_exist_and_defaults_stay_direct():
+    """Steps may reference semantic groups for allows and denies alike (the same
+    mechanism for both); every reference must name a group in the catalog, and
+    the shared defaults stay direct grants."""
     pipeline = _pipeline()
     assert not pipeline.get("defaults", {}).get("allow_groups")
+    catalog = set(pipeline.get("entitlement_groups", {}))
     for flow in pipeline["flows"].values():
         for step in flow.get("steps", []):
-            assert not step.get("allow_groups"), (
-                f"{step['agent']} should use direct extra_allowedTools for normal "
-                "capabilities; reserve semantic groups for deny policy"
-            )
+            for key in ("allow_groups", "deny_groups"):
+                for name in step.get(key) or []:
+                    assert name in catalog, (
+                        f"{step['agent']} {key} references unknown group {name!r}"
+                    )
 
 
 def test_merge_conflict_git_config_access_is_direct_and_coder_still_denies_it():

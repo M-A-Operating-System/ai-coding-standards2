@@ -70,6 +70,14 @@
         "Bash(gh api --input *)",
         "Bash(gh api * --input *)"
       ]
+    },
+    "github-read-access": {
+      "purpose": "Read access to GitHub through the REST API, check status and workflow run logs, for steps that inspect a pull request and its CI.",
+      "patterns": [
+        "Bash(gh api *)",
+        "Bash(gh pr checks *)",
+        "Bash(gh run view *)"
+      ]
     }
   },
   "defaults": {
@@ -397,11 +405,7 @@
           "dependencies": ["03_execute/merge-conflict"],
           "max_retries": 1,
           "session": { "scope": "per_issue", "resume": false },
-          "extra_allowedTools": [
-            "Bash(gh api *)",
-            "Bash(gh pr checks *)",
-            "Bash(gh run view *)"
-          ],
+          "allow_groups": ["github-read-access"],
           "deny_groups": ["github-write-operations"],
           "exclude_classifications": ["spike"],
           "exclude_labels": ["epic", "blocked"],
