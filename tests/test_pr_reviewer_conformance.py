@@ -1,10 +1,13 @@
 """Conformance tests for the focused single-pass pr-reviewer prompt."""
 import json
+import sys
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).parent.parent
 PROMPT = REPO_ROOT / ".claude" / "agents" / "03_execute" / "pr-reviewer.md"
 PIPELINE = REPO_ROOT / "pipeline" / "pipeline.json"
+sys.path.insert(0, str(REPO_ROOT / "pipeline"))
+import pipeline_orchestrator as po
 
 
 def _text() -> str:
@@ -71,7 +74,7 @@ def test_prompt_removes_redundant_state_and_review_work():
 def test_prompt_leaves_human_review_state_to_orchestrator():
     text = _text()
     assert "checks current human-review state" in text
-    assert "Never edit PR or issue content, labels, review state, or PR state" in text
+    assert "Write only `$AI_AGILE_SCRATCH/result.json`. Never modify source files or GitHub state." in text
 
 
 def test_result_json_remains_required():
@@ -95,12 +98,18 @@ def test_prompt_forbids_copying_blocking_from_a_prior_rendered_comment():
     assert "fails schema validation" in text
 
 
-def test_permissions_model_is_unchanged_and_still_allows_github_reads():
-    pipeline = json.loads(PIPELINE.read_text())
-    step = next(
-        step
-        for flow in pipeline["flows"].values()
-        for step in flow["steps"]
-        if step["agent"] == "03_execute/pr-reviewer"
-    )
-    assert "Bash(gh api *)" in step.get("extra_allowedTools", [])
+def test_pr_reviewer_still_allows_github_reads():
+    agents, _ = po.load_pipeline(PIPELINE)
+    step = next(a for a in agents if a.agent == "03_execute/pr-reviewer")
+    assert "Bash(gh api *)" in step.extra_allowedTools
+
+
+def test_failed_evidence_ends_blocked_not_a_clean_review():
+    """A failed evidence call must end as blocked, never as an empty (clean)
+    review. The orchestrator skips the outcome policy for a blocked result, so
+    no `review` is needed."""
+    text = _text()
+    assert '"outcome": "blocked"' in text
+    assert "Never interpret failed retrieval as evidence of absence" in text
+    # The general failure rule comes before the no-PR path in Step 0.
+    assert text.index("## Failed evidence") < text.index("## Step 0")

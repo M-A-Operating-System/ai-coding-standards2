@@ -7394,9 +7394,9 @@ class TestOutcomeOverriddenEmptyArtefactFailed:
                         "findings": [{
                             "id": "RV-001",
                             "title": "blocking defect",
-                            "category": "defect",
                             "type": "correctness",
                             "severity": "High",
+                            "effort": "simple",
                             "confidence": 1.0,
                             "evidence": "broken code",
                             "fix": "fix it",

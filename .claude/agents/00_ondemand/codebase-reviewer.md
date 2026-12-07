@@ -235,21 +235,20 @@ is still there, check it against open prior issues before filing.
 
 ### 7c -- Sort and assign IDs
 
-Sort surviving findings: defects first by severity (Critical > High > Medium >
-Low > Informational), then improvements. Assign IDs `RV-001`, `RV-002`, ... in
-order.
+Sort surviving findings by severity: Critical > High > Medium > Low >
+Informational. Assign IDs `RV-001`, `RV-002`, ... in order.
 
 ### 7d -- Format each finding
 
-Each defect finding uses this exact shape (matching pr-reviewer's schema):
+Every finding uses this exact shape (matching pr-reviewer's schema):
 
 ```json
 {
   "id": "RV-001",
   "title": "short imperative title",
-  "category": "defect",
   "type": "correctness | spec | security | tests | standard | consistency",
   "severity": "Critical | High | Medium | Low | Informational",
+  "effort": "simple | medium | complex",
   "confidence": 0.0,
   "path": "path/to/file.ext",
   "line": 123,
@@ -260,24 +259,10 @@ Each defect finding uses this exact shape (matching pr-reviewer's schema):
 }
 ```
 
-Each improvement finding uses this exact shape:
-
-```json
-{
-  "id": "RV-002",
-  "title": "short imperative title",
-  "category": "improvement",
-  "effort": "simple | medium | complex",
-  "confidence": 0.0,
-  "path": "path/to/file.ext",
-  "line": 145,
-  "evidence": "Specific evidence from the file content.",
-  "fix": "A precise, actionable remediation."
-}
-```
-
-A defect never carries `effort`; an improvement never carries `type` or
-`severity`. Omit optional `standard` and `adr` when they do not apply.
+There is no defect/improvement split. A finding that would previously be an
+"improvement" is reported as `Informational` severity with the appropriate
+type and effort. All three of `type`, `severity`, and `effort` are required
+on every finding. Omit optional `standard` and `adr` when they do not apply.
 
 Severity definitions:
 - **Critical**: exploitable in production with no user interaction; data loss
@@ -287,6 +272,11 @@ Severity definitions:
 - **Medium**: requires specific conditions; moderate impact.
 - **Low**: best-practice violation; low immediate risk.
 - **Informational**: observation or suggestion; no immediate risk.
+
+Effort definitions:
+- **simple**: small and mechanical, obvious from `fix` alone.
+- **medium**: a real judgment call whose shape isn't fully settled.
+- **complex**: needs a separate product decision or different owner.
 
 ---
 
@@ -380,8 +370,8 @@ The orchestrator creates the findings issue from `creates_issue`. Do not call
   the exact change. Vague findings like "improve error handling" are not
   acceptable.
 - **Findings must match pr-reviewer's schema exactly.** `RV-NNN` IDs,
-  `category`, `type`/`severity` for defects, `effort` for improvements,
-  `confidence`, `path`, `line`, `evidence`, `fix`. No extra fields.
+  `type`, `severity`, `effort`, `confidence`, `path`, `line`, `evidence`,
+  `fix`. No extra fields (no `category`, no `blocking`).
 - **Use `Grep` for structural orientation.** When a file is long or deeply
   nested, grep for function/class definitions first.
 - **Internal deduplication is mandatory.** Do not list the same file:line

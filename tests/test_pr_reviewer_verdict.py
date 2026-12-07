@@ -37,7 +37,7 @@ def test_prompt_uses_pr_head_evidence():
 
 def test_prompt_defines_structured_findings():
     text = _text()
-    for field in ("RV-001", '"severity"', '"category"', '"confidence"',
+    for field in ("RV-001", '"severity"', '"effort"', '"type"', '"confidence"',
                   '"evidence"', '"fix"'):
         assert field in text
 

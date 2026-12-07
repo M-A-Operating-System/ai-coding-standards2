@@ -20,6 +20,31 @@ REQUEST_CHANGES = "REQUEST CHANGES"
 
 _NON_BLOCKING_CONFIDENCE_THRESHOLD = 0.8
 
+# (severity, effort) pairs that require a fix -- the full 15-cell grid.
+# Missing effort fails closed (treated as FIX) in _is_fix_cell.
+# Rows not fully listed here are ACCEPT cells: the caller returns False.
+_FIX_CELLS = frozenset({
+    ("Critical", "simple"), ("Critical", "medium"), ("Critical", "complex"),
+    ("High",     "simple"), ("High",     "medium"), ("High",     "complex"),
+    ("Medium",   "simple"), ("Medium",   "medium"),
+    ("Low",         "simple"),
+    ("Informational", "simple"),
+})
+
+_ACCEPT_DISPOSITIONS = {
+    ("Medium",        "complex"): "defer",
+    ("Low",           "medium"):  "ask-human",
+    ("Low",           "complex"): "defer",
+    ("Informational", "medium"):  "ask-human",
+    ("Informational", "complex"): "defer",
+}
+
+
+def _is_fix_cell(severity: Optional[str], effort: Optional[str]) -> bool:
+    if effort is None:
+        return True
+    return (severity, effort) in _FIX_CELLS
+
 
 def adr_exception_index(adr_records: list[dict], standards_by_id: dict[str, dict]) -> dict[str, set[str]]:
     """Build {adr_id: {standard_id, ...}} from adrs.json's own records --
@@ -53,30 +78,27 @@ def adr_exception_index(adr_records: list[dict], standards_by_id: dict[str, dict
 
 
 def finding_blocks(finding: dict, adr_index: dict[str, set[str]]) -> bool:
-    """A finding blocks APPROVE unless one of these holds (issue #506):
+    """A finding blocks APPROVE when its (severity, effort) cell is FIX in
+    the disposition grid AND none of the override rules apply (issue #841):
 
-    - its category is "improvement" -- improvements are unconditionally
-      non-blocking; the schema (pr-review.schema.json) forbids an
-      improvement from carrying a severity at all, so there is no
-      "Critical improvement" to defend against here;
-    - its severity is "Low" or "Informational" -- the defect-blocking
-      policy's own default table (issue #506): Critical/High/Medium block,
-      Low/Informational do not;
-    - it cites an ADR whose authorises_exception_to actually lists the
-      finding's standard, verified against adrs.json rather than trusted
-      from the finding's own claim;
-    - it is not Critical and its confidence is below 0.8.
+    Grid rows (impact) x columns (effort) -- FIX means blocks:
+      Critical / High / Medium: simple and medium are FIX; Critical and
+        High complex are also FIX; Medium complex is ACCEPT.
+      Low / Informational: simple is FIX; medium and complex are ACCEPT.
+    Missing effort fails closed (treated as FIX).
 
-    Critical findings are handled explicitly (checked before the confidence
-    gate applies) so a low confidence value can never silently make one
-    non-blocking.
+    Override rules (applied after the grid, in order):
+    - ADR exception: a finding that cites an ADR whose
+      authorises_exception_to actually lists the finding's standard,
+      verified against adrs.json, is non-blocking.
+    - Confidence gate: a non-Critical finding whose confidence is below
+      0.8 is non-blocking. Critical findings bypass this gate so a low
+      confidence value can never silently make one non-blocking.
     """
-    if finding.get("category") == "improvement":
-        return False
-
     severity = finding.get("severity")
+    effort = finding.get("effort")
 
-    if severity in ("Low", "Informational"):
+    if not _is_fix_cell(severity, effort):
         return False
 
     adr_id = finding.get("adr")
@@ -91,39 +113,33 @@ def finding_blocks(finding: dict, adr_index: dict[str, set[str]]) -> bool:
     return True
 
 
-_IMPROVEMENT_DISPOSITIONS = {
-    "simple": "fix-if-coder-cycle",
-    "medium": "ask-human",
-    "complex": "defer",
-}
+def finding_disposition(finding: dict) -> Optional[str]:
+    """Return the disposition for a non-blocking (ACCEPT) cell, or None
+    for FIX cells and unknown (severity, effort) combinations (issue #841).
+
+    ACCEPT dispositions:
+    - (Low | Informational) + medium  -> "ask-human": flagged for a human
+      decision; never auto-blocked.
+    - (Low | Informational) + complex -> "defer": recorded as future work
+      via build_deferred_findings_issue; never blocking.
+    - Medium + complex                -> "defer": follow-up issue.
+
+    FIX cells and missing/unrecognised severity or effort return None --
+    those findings are handled by finding_blocks, not disposition routing.
+    """
+    severity = finding.get("severity")
+    effort = finding.get("effort")
+    return _ACCEPT_DISPOSITIONS.get((severity, effort))
 
 
-def improvement_disposition(finding: dict) -> Optional[str]:
-    """Map an improvement's effort to how it gets actioned (issue #506):
-
-    - "simple" -> "fix-if-coder-cycle": eligible for an already-required
-      coder pass; does not by itself trigger one (a coder pass only ever
-      runs on a REQUEST CHANGES verdict, and finding_blocks never returns
-      True for an improvement, so this can never be the sole reason a pass
-      exists).
-    - "medium" -> "ask-human": flagged for a human's own decision on
-      whether to do it at all, never auto-blocked.
-    - "complex" -> "defer": recorded as future work via
-      build_deferred_findings_issue, never fixed inline and never blocking.
-
-    None for a non-improvement finding, or for an improvement whose effort
-    is missing or unrecognised (the schema requires a valid effort on every
-    improvement, so this should not occur in practice)."""
-    if finding.get("category") != "improvement":
-        return None
-    return _IMPROVEMENT_DISPOSITIONS.get(finding.get("effort"))
+improvement_disposition = finding_disposition
 
 
 def build_deferred_findings_issue(findings: list[dict], pr_number: Optional[int] = None) -> dict:
-    """Bundle every "defer" disposition improvement (effort: complex) from
+    """Bundle every "defer" disposition finding (effort: complex) from
     one review round into a single creates_issue request (issue #506).
     AGENTS.md's result.json contract has one creates_issue slot per step
-    run, not a list, so multiple deferred improvements become sections of
+    run, not a list, so multiple deferred findings become sections of
     one issue rather than one issue each. {} (no request) when nothing is
     deferred -- most runs have nothing to defer, and the orchestrator's own
     MI-6 consistency check already logs (not fails) an empty request
@@ -137,7 +153,7 @@ def build_deferred_findings_issue(findings: list[dict], pr_number: Optional[int]
         else "Deferred review findings"
     )
     body_lines = [
-        "The following optional improvements were raised during review but are "
+        "The following deferred findings were raised during review but are "
         "too large to implement inline -- deferred here as future work rather "
         "than blocking the PR.",
         "",
@@ -196,8 +212,7 @@ _SEVERITY_ORDER = {"Critical": 0, "High": 1, "Medium": 2, "Low": 3, "Information
 
 def sort_findings(findings: list[dict]) -> list[dict]:
     """Critical -> High -> Medium -> Low -> Informational, stable within a
-    severity (preserves the order the step reported them in). Improvements
-    carry no severity and sort after every defect, stable among themselves."""
+    severity (preserves the order the step reported them in)."""
     return sorted(findings, key=lambda f: _SEVERITY_ORDER.get(f.get("severity"), len(_SEVERITY_ORDER)))
 
 
@@ -234,10 +249,10 @@ def render_review_comment(
     ordered = sort_findings(findings)
     counts: dict[str, int] = {}
     for f in ordered:
-        sev = "Improvement" if f.get("category") == "improvement" else f.get("severity", "Informational")
+        sev = f.get("severity", "Informational")
         counts[sev] = counts.get(sev, 0) + 1
     summary = " * ".join(
-        f"{counts.get(sev, 0)} {sev}" for sev in list(_SEVERITY_ORDER) + ["Improvement"]
+        f"{counts.get(sev, 0)} {sev}" for sev in _SEVERITY_ORDER
     )
 
     lines = [f"## PR Review{' (Re-run)' if prior_rerun else ''}", ""]
@@ -260,13 +275,13 @@ def render_review_comment(
         lines.append("No findings.")
     for f in ordered:
         blocking = finding_blocks(f, adr_index)
-        disposition = improvement_disposition(f)
+        disposition = finding_disposition(f)
         annotated.append({**f, "blocking": blocking})
 
         title = f.get("title", "")
         fid = f.get("id", "")
         severity = f.get("severity")
-        category = f.get("category", "")
+        effort = f.get("effort")
         path = f.get("path")
         line_no = f.get("line")
         if blocking:
@@ -275,21 +290,15 @@ def render_review_comment(
             tag = "FLAGGED FOR HUMAN DECISION"
         elif disposition == "defer":
             tag = "DEFERRED to a new issue"
-        elif disposition == "fix-if-coder-cycle":
-            tag = "eligible for the next required coder pass"
         else:
             tag = "non-blocking"
-        sev_bracket = f" [{severity}]" if severity else ""
-        lines.append(f"### {fid} -- {title}{sev_bracket} [{tag}]")
+        scores = f" [{severity} / {effort} effort]" if severity and effort else f" [{severity}]" if severity else ""
+        lines.append(f"### {fid} -- {title}{scores} [{tag}]")
         lines.append("")
         if path:
             lines.append(f"**File:** `{path}:{line_no}`" if line_no else f"**File:** `{path}`")
-        if category == "defect" and f.get("type"):
-            lines.append(f"**Category:** defect ({f['type']})")
-        elif category == "improvement" and f.get("effort"):
-            lines.append(f"**Category:** improvement (effort: {f['effort']})")
-        else:
-            lines.append(f"**Category:** {category}")
+        if f.get("type"):
+            lines.append(f"**Type:** {f['type']}")
         if f.get("standard"):
             adr_note = f" [ADR: {f['adr']}]" if f.get("adr") else ""
             lines.append(f"**Standard:** {f['standard']}{adr_note}")

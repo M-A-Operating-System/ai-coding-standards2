@@ -81,7 +81,7 @@ authoritative and these tables are a view of it.
 | `03_execute/coder` | `Bash` | `destructive-git-operations`, `repository-safety-bypass`, `sensitive-host-access` | `commit_after=true`, `commits_to="code"` |
 | `03_execute/ci-gate` | -- | -- | -- |
 | `03_execute/merge-conflict` | `Bash(gh api *)`, `Bash(gh pr checks *)`, `Bash(gh pr comment *)`, `Bash(gh run view *)`, `Bash(gh run list *)`, `Bash(git fetch *)` _(+8 more)_ | -- | -- |
-| `03_execute/pr-reviewer` | `Bash(gh pr review *)`, `Bash(gh pr ready *)`, `Bash(gh api *)`, `Bash(gh pr checks *)`, `Bash(gh run view *)` | -- | `commit_after=false` |
+| `03_execute/pr-reviewer` | `github-read-access` | `github-write-operations` | `commit_after=false` |
 
 ### Deny rule groups: `03_execute/coder`
 
@@ -121,6 +121,37 @@ The groups below are this step's authoritative deny list, flattened at load time
 - `Bash(ssh *)`
 - `Bash(scp *)`
 - `Bash(sftp *)`
+
+
+### Deny rule groups: `03_execute/pr-reviewer`
+
+The groups below are this step's authoritative deny list, flattened at load time (no separate `deniedTools` declared). The matcher sees the command string as written; a command reached through an interpreter wrapper (e.g. `bash -c '...'`) is not matched and is documented as the deny list's known limitation.
+
+**github-write-operations** -- GitHub CLI commands that change pull request, review, issue or repository state, for steps that are read only and leave GitHub writes to the orchestrator. The write flags of gh api are matched in the spaced, equals-delimited and attached-value forms. This is defense in depth on the command as written, not enforced read-only access; a read-only credential is the real boundary.
+
+- `Bash(gh pr review *)`
+- `Bash(gh pr ready *)`
+- `Bash(gh pr comment *)`
+- `Bash(gh issue comment *)`
+- `Bash(gh issue edit *)`
+- `Bash(gh api* -X*)`
+- `Bash(gh api* --method*)`
+- `Bash(gh api* -f*)`
+- `Bash(gh api* -F*)`
+- `Bash(gh api* --field*)`
+- `Bash(gh api* --raw-field*)`
+- `Bash(gh api* --input*)`
+
+
+### Allow rule groups: `03_execute/pr-reviewer`
+
+The groups below are additive to this step's `extra_allowedTools` above (not an alternative to it) -- the same named group can be an allow reference here and a deny reference for another step.
+
+**github-read-access** -- Read access to GitHub through the REST API, check status and workflow run logs, for steps that inspect a pull request and its CI.
+
+- `Bash(gh api *)`
+- `Bash(gh pr checks *)`
+- `Bash(gh run view *)`
 
 
 ## Flow: `epic-completion`
