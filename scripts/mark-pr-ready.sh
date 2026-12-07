@@ -6,6 +6,8 @@ set -euo pipefail
 # this script used before. Resolved in one place, never here.
 # shellcheck source=lib/github-identity.sh
 . "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/lib/github-identity.sh"
+# shellcheck source=lib/pr-ready.sh
+. "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/lib/pr-ready.sh"
 
 : "${REPO:?REPO must be set}"
 
@@ -20,9 +22,8 @@ fi
 pr_number="${PR_NUMBER}"
 
 # Check whether the PR is already ready (draft: false) before attempting the call.
-# gh pr ready has no REST equivalent and is blocked in restricted interactive sessions;
-# the idempotency check avoids a deterministic failure when the PR was already marked
-# ready by the driver's MCP assist or the agent's own action.
+# The idempotency check avoids a deterministic failure when the PR was already
+# marked ready, by a person or by an earlier run of this step.
 _pr_draft=$(gh api "repos/${REPO}/pulls/${pr_number}" --jq '.draft')
 if [ "${_pr_draft}" = "false" ]; then
     echo "mark-pr-ready: PR #${pr_number} is already ready for review — skipping"
@@ -30,5 +31,10 @@ if [ "${_pr_draft}" = "false" ]; then
 fi
 
 echo "mark-pr-ready: marking PR #${pr_number} ready for review"
-# gh pr ready has no REST equivalent; works on the CI runner. In a restricted interactive session the /maos-run driver marks the PR ready via the GitHub MCP tool.
-gh pr ready "${pr_number}" --repo "${REPO}"
+# `gh pr ready` is GraphQL-only and fails in restricted interactive sessions;
+# mark_pr_ready falls back to the REST route there. If both fail the PR is still a
+# draft, so fail loudly rather than report a success that did not happen.
+if ! mark_pr_ready "${REPO}" "${pr_number}"; then
+    echo "mark-pr-ready: could not mark PR #${pr_number} ready by either route" >&2
+    exit 1
+fi

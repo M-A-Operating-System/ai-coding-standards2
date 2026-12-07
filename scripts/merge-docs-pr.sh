@@ -24,6 +24,8 @@ set -euo pipefail
 # this script used before. Resolved in one place, never here.
 # shellcheck source=lib/github-identity.sh
 . "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/lib/github-identity.sh"
+# shellcheck source=lib/pr-ready.sh
+. "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/lib/pr-ready.sh"
 
 : "${REPO:?REPO must be set}"
 : "${ISSUE_NUMBER:?ISSUE_NUMBER must be set}"
@@ -83,9 +85,26 @@ EOF
 fi
 
 # The design PR is opened as a draft (by create-docs-pr). A draft cannot be
-# merged, so mark it ready first. Non-fatal if it is already ready.
-# gh pr ready has no REST equivalent; works on the CI runner. In a restricted interactive session the /maos-run driver marks the PR ready via the GitHub MCP tool.
-GH_TOKEN="${_MERGE_TOKEN}" gh pr ready "${PR_NUMBER}" --repo "${REPO}" 2>/dev/null || true
+# merged, so mark it ready first. `gh pr ready` is GraphQL-only; mark_pr_ready
+# falls back to the REST route in a restricted session. A failure here is not
+# fatal on its own (the PR may already be ready), so the draft state is checked
+# explicitly below instead of being assumed.
+GH_TOKEN="${_MERGE_TOKEN}" mark_pr_ready "${REPO}" "${PR_NUMBER}" || true
+
+# Never attempt the merge while the PR is still a draft: GitHub answers 405 and the
+# real cause is lost in the generic merge-failure path. "unknown" (the lookup
+# itself failed) falls through to the merge, whose own failure path covers it.
+_DRAFT_NOW=$(GH_TOKEN="${_MERGE_TOKEN}" gh api "repos/${REPO}/pulls/${PR_NUMBER}" --jq '.draft' 2>/dev/null || echo "unknown")
+if [[ "${_DRAFT_NOW}" == "true" ]]; then
+  echo "Design PR #${PR_NUMBER} is still a draft and could not be marked ready." >&2
+  gh api --method POST "repos/${REPO}/issues/${ISSUE_NUMBER}/comments" -f body="$(cat <<EOF
+<!-- ai-agile/announcement/v1 by 01_product_docs/merge-docs-pr -->
+Design PR [#${PR_NUMBER}](${PR_URL}) is still a draft, so it cannot be merged to \`main\`: marking it ready failed both through \`gh pr ready\` and through the REST route. Mark it ready for review by hand, then re-trigger this step.
+EOF
+)" >/dev/null || true
+  echo "AI_AGILE_STATUS: review \"Design PR #${PR_NUMBER} is still a draft; mark it ready, then re-trigger this step.\""
+  exit 0
+fi
 
 # Merge to main and delete the docs branch. A merge commit keeps the design
 # publication visible in main's history (matching the repo's merge convention).
