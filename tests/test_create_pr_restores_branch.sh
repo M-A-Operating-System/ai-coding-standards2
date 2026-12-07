@@ -97,6 +97,48 @@ else
     fail "worktree creation still fails after restoring the shared tree"
 fi
 
+# --- 3. a DETACHED entry is restored too (issue #822) ------------------------
+# `git rev-parse --abbrev-ref HEAD` prints the literal "HEAD" for a detached
+# checkout, so a restore that only handled branch names skipped it and left the
+# shared tree on the issue branch -- re-creating the failure above. Detaching is
+# the documented manual fix, so this is the common starting state after one.
+if grep -q '_ENTRY_SHA=$(git rev-parse HEAD' "$CREATE_PR"; then
+    pass "create-pr.sh records the commit it started on"
+else
+    fail "create-pr.sh does not record the entry commit, so a detached entry cannot be restored"
+fi
+
+# Run the script's own trap function, not a copy of its logic.
+eval "$(awk '/^_restore_entry_ref\(\) \{/,/^\}/' "$CREATE_PR")"
+git -C "$T/work" worktree remove --force "$T/wt2" >/dev/null 2>&1
+git -C "$T/work" worktree remove --force "$T/wt" >/dev/null 2>&1
+git -C "$T/work" worktree prune
+(
+  cd "$T/work"
+  git checkout -q --detach main
+  _ENTRY_REF=$(git rev-parse --abbrev-ref HEAD)
+  _ENTRY_SHA=$(git rev-parse HEAD)
+  git checkout -q issue-999-docs          # what the script does to the shared tree
+  # Not vacuous: the tree really is on the issue branch before the restore.
+  if [[ "$(git rev-parse --abbrev-ref HEAD)" != "issue-999-docs" ]]; then
+      echo "setup failed: tree is not on issue-999-docs before the restore" >&2
+      exit 1
+  fi
+  _restore_entry_ref 2>/dev/null
+  _AFTER_REF=$(git rev-parse --abbrev-ref HEAD)
+  _AFTER_SHA=$(git rev-parse HEAD)
+  if [[ "$_ENTRY_REF" == "HEAD" && "$_AFTER_REF" == "HEAD" && "$_AFTER_SHA" == "$_ENTRY_SHA" ]]; then
+      exit 0
+  fi
+  echo "entry=$_ENTRY_REF after=$_AFTER_REF sha_same=$([[ $_AFTER_SHA == $_ENTRY_SHA ]] && echo y || echo n)" >&2
+  exit 1
+)
+if [[ $? -eq 0 ]]; then
+    pass "a detached entry is restored detached at the same commit"
+else
+    fail "a detached entry is left on the issue branch"
+fi
+
 if [[ "$FAILURES" -gt 0 ]]; then
     echo "FAILED: $FAILURES check(s)" >&2
     exit 1

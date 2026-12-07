@@ -5400,6 +5400,60 @@ def _recover_unpushed_commits(issue_branch: str) -> None:
             log.warning("  worktree: %s", line.strip())
 
 
+def _release_branch_from_main_checkout(issue_branch: str) -> None:
+    """Detach the main checkout when it holds `issue_branch` (issue #822).
+
+    `git worktree add -B <branch>` cannot reset a branch another working tree has
+    checked out, and the step setup then fails. A step that ran git in the shared
+    checkout (docs or PR creation) can leave it on the issue branch. When the
+    holder is the main checkout and it is clean, detach it so this run's own
+    worktree can take the branch. A branch held by any other worktree (another
+    run's own) is left alone, and a dirty main checkout is never touched: it
+    raises with the cause and the fix. Does nothing if git lists no holder.
+    """
+    listing = subprocess.run(
+        ["git", "worktree", "list", "--porcelain"],
+        check=False, capture_output=True, text=True,
+    )
+    out = listing.stdout if isinstance(listing.stdout, str) else ""
+    entries = []
+    for block in out.strip().split("\n\n"):
+        fields = dict(
+            line.partition(" ")[::2] for line in block.splitlines() if line.strip()
+        )
+        if fields:
+            entries.append(fields)
+    if not entries:
+        return
+    main_path = entries[0].get("worktree")  # git lists the main working tree first
+    for entry in entries:
+        if entry.get("branch") != f"refs/heads/{issue_branch}":
+            continue
+        holder = entry.get("worktree")
+        if not holder or holder != main_path:
+            continue
+        status = subprocess.run(
+            ["git", "-C", holder, "status", "--porcelain"],
+            check=False, capture_output=True, text=True,
+        )
+        if isinstance(status.stdout, str) and status.stdout.strip():
+            raise RuntimeError(
+                f"branch {issue_branch} is checked out in the main checkout "
+                f"({holder}), which has uncommitted changes, so this step cannot "
+                f"take it into its own worktree. Commit or stash them, or run "
+                f"`git -C {holder} switch --detach`; then remove the step's "
+                f":failed label and drive the issue again."
+            )
+        subprocess.run(
+            ["git", "-C", holder, "checkout", "--quiet", "--detach"],
+            check=True, capture_output=True, text=True,
+        )
+        log.info(
+            "  worktree: detached the main checkout (%s) from %s so the run can "
+            "use its own worktree (#822)", holder, issue_branch,
+        )
+
+
 def _create_run_worktree(issue_branch: str) -> str:
     """Create an isolated git worktree checked out to `issue_branch`.
 
@@ -5434,6 +5488,7 @@ def _create_run_worktree(issue_branch: str) -> str:
             check=True, capture_output=True, text=True,
         )
         _recover_unpushed_commits(issue_branch)
+        _release_branch_from_main_checkout(issue_branch)
         subprocess.run(
             ["git", "worktree", "add", "--force", "-B", issue_branch, str(path), f"origin/{issue_branch}"],
             check=True, capture_output=True, text=True,
@@ -5442,7 +5497,15 @@ def _create_run_worktree(issue_branch: str) -> str:
         # str(CalledProcessError) omits stderr even though capture_output=True
         # captured it -- without this, the :failed diagnostic comment a human
         # reads never shows the actual git error.
-        raise RuntimeError(f"{exc}: {(exc.stderr or '').strip()}") from exc
+        _stderr = (exc.stderr or "").strip()
+        _hint = ""
+        if "used by worktree" in _stderr:
+            _hint = (
+                " -- another working tree has this branch checked out; free it "
+                "(git switch --detach in that tree), then remove the step's "
+                ":failed label and drive the issue again"
+            )
+        raise RuntimeError(f"{exc}: {_stderr}{_hint}") from exc
     return str(path)
 
 
