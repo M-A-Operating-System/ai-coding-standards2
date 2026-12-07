@@ -9,7 +9,8 @@ and PR state changes.
 ## Scenario: A blocking defect starts a fix cycle
 
 **Given** a high-confidence defect finding not covered by a verified ADR
-exception, with severity Critical, High, or Medium
+exception, with severity Critical or High, or severity Medium with `effort`
+simple or medium
 **When** the reviewer writes it to `result.review.findings`
 **Then** the orchestrator marks it `blocking: true` and requests changes
 
