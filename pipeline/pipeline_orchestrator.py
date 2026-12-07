@@ -8100,6 +8100,28 @@ def _apply_result(
                     "  epic setup: could not post failure comment on #%d: %s",
                     work_item.number, _exc,
                 )
+            # When the step already reached :complete, downgrade to :blocked so
+            # the pipeline does not proceed past a missing integration branch
+            # (issue #823, R2). The :review case needs no override — the pipeline
+            # is already gated at sizer:review and :complete has not been applied.
+            if applied_status == STATUS_COMPLETE:
+                try:
+                    gh.remove_label(
+                        work_item.number, agent_def.status_label(STATUS_COMPLETE)
+                    )
+                    gh.add_label(
+                        work_item.number, agent_def.status_label(STATUS_BLOCKED)
+                    )
+                    log.warning(
+                        "  epic setup: downgraded %s from :complete to :blocked on #%d "
+                        "(integration branch creation failed)",
+                        agent_def.agent, work_item.number,
+                    )
+                except Exception as _exc:
+                    log.error(
+                        "  epic setup: could not override :complete with :blocked on #%d: %s",
+                        work_item.number, _exc,
+                    )
 
     # Apply the step's requested body write, if any (issue #401) — a step
     # never writes the issue/PR body itself.

@@ -523,3 +523,29 @@ class TestPostSizerEpicSetup:
 
         assert result is None
         mock_create.assert_called_once_with("issue-99", "main")
+
+    def test_blocked_outcome_with_decomposition_output_runs_setup(self):
+        """A blocked result that includes decomposition output (sizer created
+        sub-issues before hitting a downstream error) still triggers epic setup
+        so the integration branch and labels are created even when the sizer
+        ended blocked (RV-002: behavior is specified and tested)."""
+        gh = self._gh()
+        wi = self._work_item(99)
+        sr = self._step_result("## Sizing: decomposed into 2 sub-issues\n\n...")
+        # Override the outcome field to simulate a blocked result.
+        sr = StepResult(
+            outcome="blocked", summary="s",
+            output="## Sizing: decomposed into 2 sub-issues\n\n...",
+        )
+
+        with patch(
+            "pipeline_orchestrator._create_epic_integration_branch",
+            return_value=None,
+        ) as mock_create:
+            result = _post_sizer_epic_setup(gh, wi, sr, "org/repo")
+
+        assert result is None
+        mock_create.assert_called_once_with("issue-99", "main")
+        label_calls = {c.args[1] for c in gh.add_label.call_args_list}
+        assert "epic" in label_calls
+        assert "blocked" in label_calls
