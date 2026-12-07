@@ -46,6 +46,31 @@
         "Bash(scp *)",
         "Bash(sftp *)"
       ]
+    },
+    "github-write-operations": {
+      "purpose": "GitHub CLI commands that change pull request, review, issue or repository state, for steps that are read only and leave GitHub writes to the orchestrator. The write flags of gh api are matched in the spaced, equals-delimited and attached-value forms. This is defense in depth on the command as written, not enforced read-only access; a read-only credential is the real boundary.",
+      "patterns": [
+        "Bash(gh pr review *)",
+        "Bash(gh pr ready *)",
+        "Bash(gh pr comment *)",
+        "Bash(gh issue comment *)",
+        "Bash(gh issue edit *)",
+        "Bash(gh api* -X*)",
+        "Bash(gh api* --method*)",
+        "Bash(gh api* -f*)",
+        "Bash(gh api* -F*)",
+        "Bash(gh api* --field*)",
+        "Bash(gh api* --raw-field*)",
+        "Bash(gh api* --input*)"
+      ]
+    },
+    "github-read-access": {
+      "purpose": "Read access to GitHub through the REST API, check status and workflow run logs, for steps that inspect a pull request and its CI.",
+      "patterns": [
+        "Bash(gh api *)",
+        "Bash(gh pr checks *)",
+        "Bash(gh run view *)"
+      ]
     }
   },
   "defaults": {
@@ -373,13 +398,8 @@
           "dependencies": ["03_execute/merge-conflict"],
           "max_retries": 1,
           "session": { "scope": "per_issue", "resume": false },
-          "extra_allowedTools": [
-            "Bash(gh pr review *)",
-            "Bash(gh pr ready *)",
-            "Bash(gh api *)",
-            "Bash(gh pr checks *)",
-            "Bash(gh run view *)"
-          ],
+          "allow_groups": ["github-read-access"],
+          "deny_groups": ["github-write-operations"],
           "exclude_classifications": ["spike"],
           "exclude_labels": ["epic", "blocked"],
           "model": "claude-sonnet-4-6",
