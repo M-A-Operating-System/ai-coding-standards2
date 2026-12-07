@@ -102,3 +102,12 @@ def test_pr_reviewer_still_allows_github_reads():
     agents, _ = po.load_pipeline(PIPELINE)
     step = next(a for a in agents if a.agent == "03_execute/pr-reviewer")
     assert "Bash(gh api *)" in step.extra_allowedTools
+
+
+def test_failed_evidence_ends_blocked_not_a_clean_review():
+    """A failed evidence call must end as blocked, never as an empty (clean)
+    review. The orchestrator skips the outcome policy for a blocked result, so
+    no `review` is needed."""
+    text = _text()
+    assert '"outcome": "blocked"' in text
+    assert "never that evidence was unavailable" in text
