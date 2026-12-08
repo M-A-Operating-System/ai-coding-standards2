@@ -228,6 +228,7 @@ def _minimal_wake_args(**overrides):
         verbose=False,
         headless=False,
         print_prompt=False,
+        skip_dependency_check=False,
     )
     defaults.update(overrides)
     return argparse.Namespace(**defaults)

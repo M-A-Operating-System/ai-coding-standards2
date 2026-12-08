@@ -24,7 +24,9 @@ auto-detects a PR number too, when one is given instead.
    [ -f "$SCRIPT" ] || SCRIPT=ai-coding-standards2/pipeline/pipeline_orchestrator.py
    ```
 2. Make `01_product_docs/prd-docs-updater` eligible even if it is not the pipeline's natural next step
-   (stays in place until Phase 2 consumes it):
+   (stays in place until Phase 2 consumes it). This bypasses only the
+   trigger-label check; unmet dependencies still block Phase 2 unless you add
+   `--skip-dependency-check` to the command in step 6:
    ```bash
    gh issue edit $ARGUMENTS --repo "$REPO" --add-label "prd-docs-updater:requested"
    ```
@@ -57,6 +59,9 @@ auto-detects a PR number too, when one is given instead.
    ```bash
    python3 "$SCRIPT" --repo "$REPO" --agent 01_product_docs/prd-docs-updater --issue $ARGUMENTS --interactive-result
    ```
+   If `01_product_docs/prd-docs-updater`'s dependencies are deliberately unmet (a hotfix, or local
+   debugging), add `--skip-dependency-check`: it bypasses the dependency check
+   for this one step on this one issue and logs that it did.
 7. Report what happened from the resulting labels. If `prd-docs-updater:requested` is
    still present afterward, nothing was applied — the orchestrator's own
    output names why (an invalid/missing `result.json`, or an eligibility
