@@ -5,6 +5,8 @@ Two command files per non-script agent (issue #402):
   maos-{short}.md    -- spawns the step as a real subprocess (headless path).
   maos-{short}-i.md  -- resolve-only mode; a person and the chat-AI work
                          through the step's instructions directly.
+A short name shared by two phases is disambiguated: the 03_execute step keeps
+`maos-{short}`, the other gets `maos-{phase}-{short}` (issue #861).
 Creates missing files, updates changed files, and deletes stale generated
 files for removed agents.
 
@@ -138,7 +140,7 @@ throughout. {description}.
 
 The orchestrator still performs every label transition, artefact comment,
 body write, and commit — never this command by hand (same core rule as
-`/maos-run` and `/maos-{short}`). Two phases, run in order, in one sitting.
+`/maos-run` and `/maos-{cmd}`). Two phases, run in order, in one sitting.
 
 ## Input
 
@@ -221,7 +223,7 @@ affected.
 
 The orchestrator still performs every label transition, artefact comment,
 body write, and commit — never this command by hand (same core rule as
-`/maos-run` and `/maos-{short}`). Two phases, run in order, in one sitting.
+`/maos-run` and `/maos-{cmd}`). Two phases, run in order, in one sitting.
 
 ## Input
 
@@ -284,6 +286,35 @@ def _short_name(agent_path: str) -> str:
     return agent_path.split("/")[-1]
 
 
+def _command_names(agents: list[dict]) -> dict[str, str]:
+    """Map each agent path to its command name (the part after `maos-`).
+
+    The short name is the part of the path after the slash. When two different
+    agents share one (`03_execute/coder` and `04_evaluate/coder`), the standard
+    delivery step (`03_execute/`) keeps the plain name and every other one is
+    prefixed with its phase without the numeric order prefix
+    (`evaluate-coder`). Two agents still ending up with the same name is an
+    error rather than a silent overwrite.
+    """
+    by_short: dict[str, set[str]] = {}
+    for e in agents:
+        by_short.setdefault(_short_name(e["agent"]), set()).add(e["agent"])
+    names: dict[str, str] = {}
+    for short, paths in by_short.items():
+        for path in paths:
+            if len(paths) == 1 or path.startswith("03_execute/"):
+                names[path] = short
+            else:
+                phase = re.sub(r"^\d+_", "", path.split("/")[0])
+                names[path] = f"{phase}-{short}"
+    seen: dict[str, str] = {}
+    for path, name in sorted(names.items()):
+        if name in seen:
+            raise ValueError(f"agents {seen[name]} and {path} would both generate /maos-{name}")
+        seen[name] = path
+    return names
+
+
 def _first_sentence(text: str) -> str:
     """Return the first sentence of a description string."""
     sentence = re.split(r"\.\s", text.strip())[0].rstrip(".")
@@ -298,28 +329,30 @@ def _is_schedule_triggered(entry: dict) -> bool:
     return bool(entry.get("flow_schedule"))
 
 
-def _render_subprocess(entry: dict) -> str:
+def _render_subprocess(entry: dict, cmd: str) -> str:
     agent = entry["agent"]
     short = _short_name(agent)
     description = _first_sentence(entry.get("description", ""))
     template = SUBPROCESS_SCHEDULE_TEMPLATE if _is_schedule_triggered(entry) else SUBPROCESS_TEMPLATE
     return template.format(
         marker=GENERATED_MARKER,
-        title=f"maos-{short}",
+        title=f"maos-{cmd}",
+        cmd=cmd,
         description=description,
         agent=agent,
         short=short,
     )
 
 
-def _render_interactive(entry: dict) -> str:
+def _render_interactive(entry: dict, cmd: str) -> str:
     agent = entry["agent"]
     short = _short_name(agent)
     description = _first_sentence(entry.get("description", ""))
     template = INTERACTIVE_SCHEDULE_TEMPLATE if _is_schedule_triggered(entry) else INTERACTIVE_TEMPLATE
     return template.format(
         marker=GENERATED_MARKER,
-        title=f"maos-{short}-i",
+        title=f"maos-{cmd}-i",
+        cmd=cmd,
         description=description,
         agent=agent,
         short=short,
@@ -346,15 +379,16 @@ def main() -> int:
     # (issue #402): the subprocess-spawn command and its "-i" resolve-only
     # counterpart.
     expected: dict[str, tuple] = {}
+    names = _command_names(agents)
     for e in agents:
-        short = _short_name(e["agent"])
-        expected[f"maos-{short}.md"] = (e, _render_subprocess)
-        expected[f"maos-{short}-i.md"] = (e, _render_interactive)
+        cmd = names[e["agent"]]
+        expected[f"maos-{cmd}.md"] = (e, _render_subprocess, cmd)
+        expected[f"maos-{cmd}-i.md"] = (e, _render_interactive, cmd)
 
     created, updated, deleted = [], [], []
 
-    for fname, (entry, render) in expected.items():
-        content = render(entry)
+    for fname, (entry, render, cmd) in expected.items():
+        content = render(entry, cmd)
         dest = COMMANDS_DIR / fname
         if not dest.exists():
             dest.write_text(content)

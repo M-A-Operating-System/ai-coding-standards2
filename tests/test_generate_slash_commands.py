@@ -169,3 +169,42 @@ class TestTheRequestedLabelMatchesWhatTheOrchestratorReads:
             assert f"{expected}" in text, (
                 f"{path.name} does not name {expected}, the label the orchestrator reads"
             )
+
+
+class TestDuplicateShortNames:
+    """Issue #861: one short name in two phases must not overwrite a command."""
+
+    def _gen_with(self, tmp_path, monkeypatch, agents):
+        gen = _load_gen()
+        commands = tmp_path / "commands"
+        commands.mkdir()
+        pj = tmp_path / "pipeline.json"
+        pj.write_text(json.dumps({"flows": {
+            f"flow{i}": {"trigger": {"kind": "issue"}, "steps": [
+                {"agent": a, "type": "agent", "description": "Does it."}]}
+            for i, a in enumerate(agents)}}))
+        monkeypatch.setattr(gen, "COMMANDS_DIR", commands)
+        monkeypatch.setattr(gen, "PIPELINE_JSON", pj)
+        return gen, commands
+
+    def test_execute_step_keeps_plain_name_and_other_gets_phase_prefix(self, tmp_path, monkeypatch):
+        # Listed evaluate-first so "last one wins" would pick the wrong step.
+        gen, commands = self._gen_with(
+            tmp_path, monkeypatch, ["04_evaluate/coder", "03_execute/coder"])
+        gen.main()
+        assert "03_execute/coder" in (commands / "maos-coder.md").read_text()
+        assert "03_execute/coder" in (commands / "maos-coder-i.md").read_text()
+        assert "04_evaluate/coder" in (commands / "maos-evaluate-coder.md").read_text()
+        assert "04_evaluate/coder" in (commands / "maos-evaluate-coder-i.md").read_text()
+
+    def test_unique_short_name_is_unchanged(self, tmp_path, monkeypatch):
+        gen, commands = self._gen_with(tmp_path, monkeypatch, ["04_evaluate/epic-pr-reviewer"])
+        gen.main()
+        assert (commands / "maos-epic-pr-reviewer.md").is_file()
+
+    def test_unresolvable_duplicate_errors_instead_of_overwriting(self, tmp_path, monkeypatch):
+        import pytest
+        gen, _ = self._gen_with(
+            tmp_path, monkeypatch, ["02_build/coder", "05_build/coder"])
+        with pytest.raises(ValueError, match="would both generate"):
+            gen.main()
