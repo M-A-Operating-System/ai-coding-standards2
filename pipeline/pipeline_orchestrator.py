@@ -6847,6 +6847,39 @@ def _apply_epic_integration(
     return applied_status
 
 
+def _interactive_push_cwd(
+    agent_def: AgentDef,
+    work_item: WorkItem,
+    step_result: Optional[StepResult],
+) -> tuple[Optional[str], Optional[str]]:
+    """Where an interactive (`-i`) commit_after step's commits are pushed from.
+
+    No worktree exists under --interactive-result: the person edits and
+    commits in their own checkout. Returns (cwd, failure_reason). cwd is that
+    checkout when it is on the step's issue branch. Otherwise there is nothing
+    to push from: a result that claims commits is a failure naming both
+    branches, one that does not is a clean no-op (#865).
+    """
+    _branch = step_branch(agent_def, work_item)
+    _cwd = os.getcwd()
+    _head = _git_in(_cwd, "rev-parse", "--abbrev-ref", "HEAD")
+    _on = (_head.stdout or "").strip() if _head.returncode == 0 else ""
+    if _branch and _on == _branch:
+        return _cwd, None
+    if step_result is not None and step_result.expected_effect.get("commits"):
+        return None, (
+            f"_{agent_def.agent} reported commits, but this checkout is on "
+            f"{_on or 'no branch'}, not {_branch}. Check out {_branch} with those "
+            f"commits and re-run --interactive-result._"
+        )
+    log.info(
+        "  commit-after: %s ran interactively with this checkout on %s, not %s, "
+        "and reported no commits -- nothing to push for #%d",
+        agent_def.agent, _on or "no branch", _branch, work_item.number,
+    )
+    return None, None
+
+
 def _push_step_branch(
     agent_def: AgentDef,
     work_item: WorkItem,
@@ -8081,9 +8114,18 @@ def _apply_result(
     _declared_outcome = step_result.outcome if step_result is not None else final_status
     _pushed: dict = {}
     if _declared_outcome in (STATUS_COMPLETE, STATUS_REVIEW) and agent_def.commit_after and work_item.kind == "issue":
-        _commit_fail_reason = _push_step_branch(
-            agent_def, work_item, cwd=pre_agent_worktree or None, pushed=_pushed,
-        )
+        _push_cwd = pre_agent_worktree or None
+        _commit_fail_reason: Optional[str] = None
+        if not _push_cwd and performed_by == "human":
+            # --interactive-result (#865): no worktree was made, the person
+            # committed in their own checkout, so push from there.
+            _push_cwd, _commit_fail_reason = _interactive_push_cwd(
+                agent_def, work_item, step_result,
+            )
+        if _push_cwd or performed_by != "human":
+            _commit_fail_reason = _push_step_branch(
+                agent_def, work_item, cwd=_push_cwd, pushed=_pushed,
+            )
         if _commit_fail_reason:
             _apply_failed(gh, agent_def, work_item, result, reason=_commit_fail_reason)
             final_status = STATUS_FAILED

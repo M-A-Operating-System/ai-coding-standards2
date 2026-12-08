@@ -442,3 +442,42 @@ class TestWhatTheStepIsAndIsNotToldItMayDo:
             "the checkout's stored auth header must be cleared, or every step's "
             "worktree holds a credential that can push"
         )
+
+
+class TestInteractivePushCwd:
+    """#865: --interactive-result has no worktree; push from the person's checkout."""
+
+    @staticmethod
+    def _result(commits):
+        return po.StepResult(
+            outcome="complete", summary="s", expected_effect={"commits": commits},
+        )
+
+    def test_checkout_on_the_issue_branch_is_pushed_from(self, repo, monkeypatch):
+        monkeypatch.chdir(repo)
+        (repo / "src" / "b.py").write_text("new\n")
+        _git(repo, "add", "-A")
+        _git(repo, "commit", "-qm", "person's commit")
+
+        cwd, reason = po._interactive_push_cwd(_agent(), _work_item(), self._result(True))
+
+        assert (cwd, reason) == (str(repo), None)
+        assert po._push_step_branch(_agent(), _work_item(), cwd=cwd) is None
+        assert _remote_head(repo) == _local_head(repo)
+
+    def test_no_commits_claimed_from_another_checkout_is_a_clean_no_op(self, repo, monkeypatch):
+        _git(repo, "checkout", "-q", "--detach")
+        monkeypatch.chdir(repo)
+
+        assert po._interactive_push_cwd(
+            _agent(), _work_item(), self._result(False),
+        ) == (None, None)
+
+    def test_commits_claimed_from_another_branch_fails_naming_both(self, repo, monkeypatch):
+        _git(repo, "checkout", "-q", "-b", "elsewhere")
+        monkeypatch.chdir(repo)
+
+        cwd, reason = po._interactive_push_cwd(_agent(), _work_item(), self._result(True))
+
+        assert cwd is None
+        assert "elsewhere" in reason and "issue-42" in reason
