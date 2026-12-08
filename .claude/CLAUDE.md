@@ -124,6 +124,11 @@ Do **not** use `Glob("standards/*.json")` or `find standards -name "*.json"`
   pipeline pick it up) instead of committing code directly in the session.
   Agents follow the protocol in `.claude/AGENTS.md`; don't reimplement it
   by hand.
+- A **hotfix** is the sanctioned direct route: an interactive, issue-backed
+  delivery (`/maos-new-branch-pr N`, `/maos-coder-i N`, `/maos-pr-reviewer-i N`
+  with `--skip-dependency-check`, then `/maos-merge` only on the person's
+  instruction). It still needs an open issue; see "A hotfix is an interactive,
+  issue-backed direct delivery" in `docs/product/orchestrator/PRODUCT.md`.
 - Pure exploration, debugging, or a throwaway prototype is fine ad hoc — say
   so explicitly, and keep it out of version control until it becomes real
   work.

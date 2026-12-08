@@ -1857,6 +1857,48 @@ own words, and it writes the labels and comments that carry your
 intent, a scribe rather than a decision-maker (MI-7). The record is
 identical either way.
 
+### A hotfix is an interactive, issue-backed direct delivery
+
+A **hotfix** is a direct delivery that a person runs in an interactive
+session instead of through the pipeline's gated flow. It is the one
+sanctioned exception to "don't implement ad hoc" in the AI-session rules,
+and it is made of commands that already exist; there is no `/maos-hotfix`
+command, because AS-3 admits a hand-written command only when it names a
+single script, and a hotfix sequences chat-AI work that no script can.
+
+Six rules define it:
+
+1. **Interactive only.** A person runs it in a session. It is never
+   scheduled or run headless, and it adds no flow to `pipeline.json`. This
+   holds by construction: `-i` commands exist only for in-session use.
+2. **An issue is required.** A GitHub issue describing the change must
+   exist and be open before any branch. If none exists, create one first.
+   A hotfix without an issue is not a hotfix. `new-branch-pr.sh` enforces
+   it: it refuses a missing or closed issue before it opens anything.
+3. **Branch and PR:** `/maos-new-branch-pr {N}` opens the branch and a
+   draft PR linked with `Closes #N` and labelled `source-issue:{N}`.
+4. **Implement:** `/maos-coder-i {N}`. A hotfix branch has not been
+   through `prd-writer`, so the coder's dependencies are unmet; run it with
+   `--skip-dependency-check`, which bypasses only that check, for that one
+   step on that one issue, and is logged when it takes effect.
+5. **Review:** `/maos-pr-reviewer-i {N}`, again with
+   `--skip-dependency-check`, before merge. Blocking findings are fixed, or
+   the person explicitly decides to accept them.
+6. **Merge:** only on the person's explicit instruction, through
+   `/maos-merge`, which closes the issue (MI-7).
+
+A hotfix skips the sizer, the PRD and docs gates, and the docs PR. The
+issue's own acceptance criteria and the reviewer step stand in for them.
+Rules 2 and 3 are checked by the scripts; rules 4 to 6 rest on the
+person following the sequence, since no script observes that a session ran
+a reviewer before merging.
+
+**Release notes are unchanged.** The `HOTFIX` category stays what it is: a
+merged PR with no issue-closing reference. A PR that follows this
+definition is issue-linked, so it appears under the issue-driven
+categories, and `HOTFIX` remains a signal that a PR merged without an
+issue.
+
 ---
 
 ## What is allowed to differ

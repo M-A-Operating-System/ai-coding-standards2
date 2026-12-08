@@ -8,7 +8,8 @@ off to `scripts/create-pr.sh` -- the same script the
 `01_product_docs/create-pr` pipeline step runs, so an interactive run and a
 headless one produce the identical branch, PR, label and announcement.
 
-Idempotent: an existing branch and PR are reported, never recreated.
+Idempotent: an existing branch and PR are reported, never recreated. It
+refuses a missing or closed issue: a branch is only opened for an open issue.
 
 ## Input
 

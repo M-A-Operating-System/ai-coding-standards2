@@ -39,12 +39,21 @@ setup() {
 echo "create-pr REPO=${REPO} ISSUE_NUMBER=${ISSUE_NUMBER} BRANCH=${BRANCH} PR_CLOSES_ISSUE=${PR_CLOSES_ISSUE}"
 STUB
   chmod +x "${WORK_DIR}/scripts/create-pr.sh"
+  # gh stub: answers the issue-state lookup from GH_STATE (default open);
+  # GH_STATE=missing makes the lookup fail like a 404.
+  mkdir -p "${WORK_DIR}/bin"
+  cat >"${WORK_DIR}/bin/gh" <<'STUB'
+#!/usr/bin/env bash
+[ "${GH_STATE:-open}" = "missing" ] && exit 1
+echo "${GH_STATE:-open}"
+STUB
+  chmod +x "${WORK_DIR}/bin/gh"
 }
 
 teardown() { rm -rf "${WORK_DIR}"; }
 
 run_it() {
-  ( cd "${WORK_DIR}" && bash "${WORK_DIR}/${SCRIPT_REL}" "$@" \
+  ( cd "${WORK_DIR}" && PATH="${WORK_DIR}/bin:${PATH}" bash "${WORK_DIR}/${SCRIPT_REL}" "$@" \
       >"${WORK_DIR}/out.txt" 2>&1 )
 }
 
@@ -120,6 +129,27 @@ if [ "${rc}" -ne 0 ] && grep -q "not declared in pipeline.json" "${WORK_DIR}/out
   pass "an unknown step stops with a named reason"
 else
   fail "expected a stop naming the unknown step; rc=${rc}"
+  cat "${WORK_DIR}/out.txt"
+fi
+
+# ---------------------------------------------------------------------------
+# An issue is required, and it must be open (issue #859)
+# ---------------------------------------------------------------------------
+rc=0; GH_STATE=closed REPO="owner/repo" run_it 42 || rc=$?
+if [ "${rc}" -ne 0 ] && grep -q "is closed, not open" "${WORK_DIR}/out.txt" \
+   && ! grep -q "^create-pr " "${WORK_DIR}/out.txt"; then
+  pass "a closed issue is refused before create-pr.sh runs"
+else
+  fail "expected a refusal for a closed issue; rc=${rc}"
+  cat "${WORK_DIR}/out.txt"
+fi
+
+rc=0; GH_STATE=missing REPO="owner/repo" run_it 42 || rc=$?
+if [ "${rc}" -ne 0 ] && grep -q "create the issue first" "${WORK_DIR}/out.txt" \
+   && ! grep -q "^create-pr " "${WORK_DIR}/out.txt"; then
+  pass "a missing issue is refused before create-pr.sh runs"
+else
+  fail "expected a refusal for a missing issue; rc=${rc}"
   cat "${WORK_DIR}/out.txt"
 fi
 teardown
