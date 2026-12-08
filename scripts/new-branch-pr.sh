@@ -40,7 +40,7 @@ fi
 # A branch is only ever opened for an open issue. This is the hotfix route's
 # "an issue is required" rule (issue #859): without it a person could open a
 # branch and PR for a number that does not exist or is already closed.
-STATE=$(gh api "repos/${REPO}/issues/${ISSUE_NUMBER}" --jq .state 2>/dev/null) || {
+STATE=$(gh api "repos/${REPO}/issues/${ISSUE_NUMBER}" --jq .state) || {
     echo "ERROR: cannot read issue #${ISSUE_NUMBER} in ${REPO}; create the issue first" >&2
     exit 1
 }
