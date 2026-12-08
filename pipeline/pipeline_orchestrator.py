@@ -5540,6 +5540,7 @@ def _should_run(
     repo: str = "",
     manual_override: bool = False,
     active_stop_level: int = 0,
+    skip_dependency_check: bool = False,
 ) -> Optional[bool]:
     """Evaluate whether an agent should be dispatched for a work item.
 
@@ -5726,8 +5727,18 @@ def _should_run(
         labels, agent_def, pipeline_map,
         gh=gh, repo=repo, work_item_number=work_item.number,
     ):
-        log.debug("  skip %-40s  [dependencies unmet]", agent_def.agent)
-        return False
+        if not skip_dependency_check:
+            log.debug("  skip %-40s  [dependencies unmet]", agent_def.agent)
+            return False
+        # An explicit, single-step, single-issue request to run anyway (issue
+        # #708): a person who has judged the prerequisites unnecessary for this
+        # run, e.g. a hotfix. Say so loudly so what this run produces is never
+        # mistaken for the output of the normal gated sequence.
+        log.warning(
+            "  run  %-40s  [dependencies unmet -- BYPASSED by --skip-dependency-check; "
+            "this step is not running through the normal gated sequence]",
+            agent_def.agent,
+        )
 
     # A condition about the item's other work (issue #406): "every child is
     # closed" for a coordinating step that has been waiting, or "at least one
@@ -8323,6 +8334,7 @@ def process_work_item(
     concurrency: Optional[ComponentClaims] = None,
     interactive_result: bool = False,
     manual_override: bool = False,
+    skip_dependency_check: bool = False,
 ) -> int:
     """Evaluate all agents against a single issue or PR.
 
@@ -8417,6 +8429,7 @@ def process_work_item(
             agent_def, work_item, labels, pipeline_map, concurrency,
             gh=gh, repo=repo, manual_override=manual_override,
             active_stop_level=_item_stop_level,
+            skip_dependency_check=skip_dependency_check,
         )
         if should_run is None:
             break
@@ -8732,6 +8745,18 @@ def parse_args() -> argparse.Namespace:
         ),
     )
     p.add_argument(
+        "--skip-dependency-check",
+        action="store_true",
+        help=(
+            "Run the one step named by --agent on the one --issue even if its "
+            "pipeline dependencies are unmet (issue #708), for a person who has "
+            "judged the prerequisites unnecessary for this run, such as a hotfix. "
+            "Requires --agent and --issue, so it can never reach more than one "
+            "step. Without it, unmet dependencies still skip the step, even for a "
+            ":requested override. The bypass is logged as a warning."
+        ),
+    )
+    p.add_argument(
         "--confirm-gate",
         action="store_true",
         help=(
@@ -8767,6 +8792,9 @@ class RunContext:
     default_extra_tools: Optional[list]
     interactive_result: bool = False
     manual_override: bool = False
+    # Run the one --agent named even if its dependencies are unmet (issue #708).
+    # Only ever set together with --agent and --issue, so it can reach one step.
+    skip_dependency_check: bool = False
     # True when this tick was scoped to one work item (--issue). A scheduled
     # flow is about the repository, not that item, so a scoped tick leaves the
     # cadences to the unscoped ticks that own them.
@@ -9295,6 +9323,13 @@ def _wake(args) -> "Optional[RunContext]":
     # narrows the *iteration* list to one agent.
     pipeline_map = pipeline_by_name(agents)
 
+    if args.skip_dependency_check and not (args.agent and args.issue):
+        log.error(
+            "--skip-dependency-check requires --agent and --issue: it bypasses "
+            "dependencies for exactly one step on exactly one issue"
+        )
+        sys.exit(1)
+
     # --interactive-result: apply mode for /maos-{agent}-i's second phase.
     # Scope this tick's iteration to exactly the named agent so applying one
     # person-produced result never also spawns a real subprocess for some
@@ -9427,6 +9462,7 @@ def _wake(args) -> "Optional[RunContext]":
         dry_run=args.dry_run, default_extra_tools=default_extra_tools,
         interactive_result=args.interactive_result,
         manual_override=args.manual_override,
+        skip_dependency_check=args.skip_dependency_check,
         scoped_to_item=args.issue is not None,
     )
 
@@ -9641,6 +9677,7 @@ def _do_work(ctx: "RunContext") -> int:
             concurrency=ctx.concurrency,
             interactive_result=ctx.interactive_result,
             manual_override=ctx.manual_override,
+            skip_dependency_check=ctx.skip_dependency_check,
         )
         total_triggered += n
         if n > 0:

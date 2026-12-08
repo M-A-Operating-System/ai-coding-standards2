@@ -2662,7 +2662,8 @@ class TestPhasesFilter:
             pipeline="pipeline.json", phases="01_product_docs",
             issue=None, kind=None, dry_run=True,
             headless=False, print_prompt=False, interactive_result=False,
-            manual_override=False, confirm_gate=False, agent=None,
+            manual_override=False, skip_dependency_check=False,
+            confirm_gate=False, agent=None,
         )
 
         wi = _make_work_item_with_labels(1, set())
@@ -4998,6 +4999,7 @@ class TestPriorityScheduling:
         args_mock.pipeline = MagicMock()
         args_mock.phases = None
         args_mock.interactive_result = False
+        args_mock.skip_dependency_check = False
         args_mock.agent = None
         args_mock.confirm_gate = False
         mock_parse_args.return_value = args_mock
@@ -5064,6 +5066,7 @@ class TestPriorityScheduling:
         args_mock.pipeline = MagicMock()
         args_mock.phases = None
         args_mock.interactive_result = False
+        args_mock.skip_dependency_check = False
         args_mock.confirm_gate = False
         args_mock.agent = None
         mock_parse_args.return_value = args_mock

@@ -124,6 +124,7 @@ class TestMainStopMarkerBehavior:
         args.headless = False
         args.print_prompt = False
         args.interactive_result = False
+        args.skip_dependency_check = False
         args.confirm_gate = False
         args.agent = None
         for k, v in kwargs.items():

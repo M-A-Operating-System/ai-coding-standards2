@@ -74,6 +74,15 @@ auto-detects a PR number too, when one is given instead.
    existing terminal status) — check labels, or use `/unblock-agent` /
    `/retry-agent` first.
 
+To run `{agent}` anyway when its dependencies are deliberately unmet (a
+hotfix, or local debugging), run a targeted tick in place of step 3. It
+bypasses the dependency check for this one step on this one issue and logs
+that it did, so the result is never mistaken for one produced through the
+normal gated sequence:
+   ```bash
+   python3 "$SCRIPT" --repo "$REPO" --agent {agent} --issue $ARGUMENTS --skip-dependency-check
+   ```
+
 {marker}
 """
 
@@ -145,7 +154,9 @@ auto-detects a PR number too, when one is given instead.
    [ -f "$SCRIPT" ] || SCRIPT=ai-coding-standards2/pipeline/pipeline_orchestrator.py
    ```
 2. Make `{agent}` eligible even if it is not the pipeline's natural next step
-   (stays in place until Phase 2 consumes it):
+   (stays in place until Phase 2 consumes it). This bypasses only the
+   trigger-label check; unmet dependencies still block Phase 2 unless you add
+   `--skip-dependency-check` to the command in step 6:
    ```bash
    gh issue edit $ARGUMENTS --repo "$REPO" --add-label "{short}:requested"
    ```
@@ -178,6 +189,9 @@ auto-detects a PR number too, when one is given instead.
    ```bash
    python3 "$SCRIPT" --repo "$REPO" --agent {agent} --issue $ARGUMENTS --interactive-result
    ```
+   If `{agent}`'s dependencies are deliberately unmet (a hotfix, or local
+   debugging), add `--skip-dependency-check`: it bypasses the dependency check
+   for this one step on this one issue and logs that it did.
 7. Report what happened from the resulting labels. If `{short}:requested` is
    still present afterward, nothing was applied — the orchestrator's own
    output names why (an invalid/missing `result.json`, or an eligibility
