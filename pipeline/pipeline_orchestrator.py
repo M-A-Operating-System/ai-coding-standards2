@@ -7524,9 +7524,11 @@ def _announce_and_prompt(
 ) -> None:
     """Post the closing announcement and, if awaiting a gate, the gate prompt.
 
-    summary: the step's own account from result.json (#871). Falls back to
-    sentinel_message, which only ever carried the review/blocked message, so a
-    completing step's announcement used to record an empty summary.
+    summary: the step's own account from result.json (#871), recorded only when
+    sentinel_message is empty. sentinel_message wins when set: it carries the
+    orchestrator's own corrections and diagnostics and the review/blocked message,
+    which the step's own account must not replace. A completing step has none, so
+    its announcement used to record an empty summary.
 
     pushed_sha: the commit this run's own push put on the branch, when it
     pushed one. Preferred over re-reading the pull request's head, which is
@@ -7537,7 +7539,7 @@ def _announce_and_prompt(
             work_item.number,
             _build_closing_announcement(
                 agent_def, work_item, session_id, applied_status,
-                summary or sentinel_message,
+                sentinel_message or summary,
                 expected_effect=agent_def.expected_effect,
                 subject=pushed_sha or step_subject(gh, agent_def, work_item),
             ),

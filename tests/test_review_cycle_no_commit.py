@@ -111,8 +111,16 @@ class TestClosingAnnouncementCarriesTheStepsOwnSummary:
     def test_the_result_summary_is_recorded(self):
         assert self._posted_summary("Fixed RV-001.") == "Fixed RV-001."
 
-    def test_it_falls_back_to_the_sentinel_message(self):
+    def test_the_sentinel_message_is_recorded_when_there_is_no_summary(self):
         assert self._posted_summary("", sentinel_message="needs a person") == "needs a person"
+
+    def test_the_sentinel_message_wins_over_the_steps_own_summary(self):
+        """The orchestrator's correction or the blocked reason must not be replaced
+        by the model's own (possibly stale) account of the run."""
+        assert self._posted_summary(
+            "Reviewed the PR; no defects.",
+            sentinel_message="outcome_policy override: code-computed verdict is 'review'",
+        ) == "outcome_policy override: code-computed verdict is 'review'"
 
 
 class TestApplyResultIsWiredToThem:
