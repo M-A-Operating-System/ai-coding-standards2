@@ -70,6 +70,7 @@ from calculate_pdd_measurements import (
     _extract_parent_issue_number,
     _compute_hierarchy,
     _load_all_cycle_ids,
+    _load_all_pdd_records,
     _backfill_one_issue,
     _read_existing_pdd_record,
     _replace_metrics_record,
@@ -77,6 +78,7 @@ from calculate_pdd_measurements import (
     METRIC_VERSION,
     AGENT_ID,
     CYCLE_ID_NAMESPACE,
+    METRICS_BRANCH,
     PRD_WRITER_ARTEFACT_MARKER,
 )
 
@@ -1942,6 +1944,188 @@ class TestAppendMetricsRecordScriptPath:
         )
         assert captured_cmd[1] == expected_script
         assert not captured_cmd[1].startswith(str(tmp_path))
+
+
+class TestRangeBackfillSingleFetch:
+    """Scenario R1: range backfill fetches the ledger exactly once, not N times.
+
+    Scenario: Range backfill fetches the ledger exactly once
+      -> test_range_backfill_fetches_ledger_exactly_once
+
+    Scenario: Range backfill preserves per-issue replace/skip/write decisions
+      -> test_backfill_one_issue_preloaded_existing_record_replaced
+      -> test_backfill_one_issue_preloaded_no_record_appended
+    """
+
+    def test_load_all_pdd_records_returns_dict(self):
+        """_load_all_pdd_records returns a dict keyed by github_issue_number."""
+        existing = {
+            "record_type": "pdd_measurements",
+            "github_issue_number": 10,
+            "cycle_id": "cid-10",
+            "timestamp_start": "2026-01-01T00:00:00Z",
+            "timestamp_end": "2026-01-01T00:00:01Z",
+        }
+        git_fetch_ok = MagicMock(returncode=0)
+        git_show_ok = MagicMock(returncode=0, stdout=json.dumps(existing) + "\n")
+
+        with patch(
+            "calculate_pdd_measurements.subprocess.run",
+            side_effect=[git_fetch_ok, git_show_ok],
+        ):
+            result = _load_all_pdd_records({})
+
+        assert result[10]["cycle_id"] == "cid-10"
+
+    def test_load_all_pdd_records_fetch_fails_returns_empty(self):
+        """_load_all_pdd_records returns empty dict when git fetch fails."""
+        with patch(
+            "calculate_pdd_measurements.subprocess.run",
+            return_value=MagicMock(returncode=1),
+        ):
+            result = _load_all_pdd_records({})
+        assert result == {}
+
+    def test_load_all_pdd_records_ignores_non_pdd_rows(self):
+        """_load_all_pdd_records skips rows with a different record_type."""
+        rows = "\n".join([
+            json.dumps({"record_type": "step", "github_issue_number": 1, "cycle_id": "s1"}),
+            json.dumps({"record_type": "pdd_measurements", "github_issue_number": 2,
+                        "cycle_id": "p2", "timestamp_start": "t", "timestamp_end": "t"}),
+        ]) + "\n"
+        with patch(
+            "calculate_pdd_measurements.subprocess.run",
+            side_effect=[MagicMock(returncode=0), MagicMock(returncode=0, stdout=rows)],
+        ):
+            result = _load_all_pdd_records({})
+
+        assert 1 not in result
+        assert 2 in result
+
+    def test_range_backfill_fetches_ledger_exactly_once(self, monkeypatch):
+        """R1: a range backfill over 2 in-range issues performs exactly one git fetch.
+
+        Uses --dry-run to skip append/replace calls so the only git fetch is the
+        single pre-load in _load_all_pdd_records, not one per issue from
+        _read_existing_pdd_record (the N-fetch behaviour this change removes).
+        """
+        monkeypatch.setenv("REPO", "owner/repo")
+
+        issues_data = json.dumps([
+            _make_approved_issue(500, _VALID_BODY),
+            _make_approved_issue(501, _VALID_BODY),
+        ])
+        approved_resp = MagicMock(returncode=0, stdout=issues_data)
+        fetch_calls: list = []
+
+        def side_effect(cmd, **kwargs):
+            if isinstance(cmd, list) and cmd[:2] == ["gh", "api"]:
+                url = cmd[2] if len(cmd) > 2 else ""
+                if "per_page" in url:
+                    return approved_resp
+                if "comments" in url:
+                    return _make_comments_response(_IN_RANGE_CREATED_AT)
+                return MagicMock(returncode=0, stdout=json.dumps({}))
+            if isinstance(cmd, list) and cmd[:2] == ["git", "fetch"]:
+                fetch_calls.append(cmd)
+                return MagicMock(returncode=1)
+            return MagicMock(returncode=0)
+
+        with patch("calculate_pdd_measurements.subprocess.run", side_effect=side_effect):
+            sys.argv = [
+                "calculate_pdd_measurements.py", "--backfill",
+                "--from", _RANGE_FROM, "--to", _RANGE_TO, "--dry-run",
+            ]
+            main()
+
+        assert len(fetch_calls) == 1, (
+            f"expected exactly 1 git fetch for a 2-issue range backfill, got {len(fetch_calls)}"
+        )
+
+    def test_backfill_one_issue_preloaded_existing_record_replaced(self, monkeypatch):
+        """R2: when pdd_records is supplied, existing record is used without a git fetch."""
+        monkeypatch.setenv("REPO", "owner/repo")
+        issue = _make_approved_issue(502, _VALID_BODY)
+        known: set = set()
+
+        existing_cycle_id = str(uuid.uuid5(CYCLE_ID_NAMESPACE, "pdd-measurements/issue-502"))
+        existing_ts = "2026-11-01T08:00:00Z"
+        pdd_records_map = {
+            502: {
+                "record_type": "pdd_measurements",
+                "github_issue_number": 502,
+                "cycle_id": existing_cycle_id,
+                "timestamp_start": existing_ts,
+                "timestamp_end": existing_ts,
+            }
+        }
+
+        fetch_calls: list = []
+        replace_calls: list = []
+
+        def side_effect(cmd, **kwargs):
+            if isinstance(cmd, list) and cmd[:2] == ["gh", "api"] and "comments" in str(cmd):
+                return _make_comments_response(_IN_RANGE_CREATED_AT)
+            if isinstance(cmd, list) and cmd[:2] == ["git", "fetch"]:
+                fetch_calls.append(cmd)
+                return MagicMock(returncode=0)
+            if isinstance(cmd, list) and "replace-metrics-record.sh" in str(cmd):
+                record_path = cmd[-1]
+                with open(record_path) as f:
+                    replace_calls.append(json.loads(f.read().strip()))
+                return MagicMock(returncode=0, stdout="replaced", stderr="")
+            return MagicMock(returncode=0)
+
+        import datetime as _dt
+        from_date = _dt.date.fromisoformat(_RANGE_FROM)
+        to_date = _dt.date.fromisoformat(_RANGE_TO)
+
+        with patch("calculate_pdd_measurements.subprocess.run", side_effect=side_effect):
+            with patch("os.path.isfile", return_value=True):
+                result = _backfill_one_issue(
+                    issue, known, from_date, to_date, {}, pdd_records=pdd_records_map,
+                )
+
+        assert result is True
+        assert fetch_calls == [], "no per-issue git fetch when pdd_records is preloaded"
+        assert len(replace_calls) == 1
+        assert replace_calls[0]["cycle_id"] == existing_cycle_id
+        assert replace_calls[0]["timestamp_start"] == existing_ts
+
+    def test_backfill_one_issue_preloaded_no_record_appended(self, monkeypatch):
+        """R2: when pdd_records has no entry for the issue, a new row is appended."""
+        monkeypatch.setenv("REPO", "owner/repo")
+        issue = _make_approved_issue(503, _VALID_BODY)
+        known: set = set()
+
+        pdd_records_map: dict = {}
+        append_calls: list = []
+
+        def side_effect(cmd, **kwargs):
+            if isinstance(cmd, list) and cmd[:2] == ["gh", "api"] and "comments" in str(cmd):
+                return _make_comments_response(_IN_RANGE_CREATED_AT)
+            if isinstance(cmd, list) and cmd[:2] == ["git", "fetch"]:
+                return MagicMock(returncode=1)
+            if isinstance(cmd, list) and "append-metrics-record.sh" in str(cmd):
+                record_path = cmd[-1]
+                with open(record_path) as f:
+                    append_calls.append(json.loads(f.read().strip()))
+                return MagicMock(returncode=0, stdout="appended", stderr="")
+            return MagicMock(returncode=0)
+
+        import datetime as _dt
+        from_date = _dt.date.fromisoformat(_RANGE_FROM)
+        to_date = _dt.date.fromisoformat(_RANGE_TO)
+
+        with patch("calculate_pdd_measurements.subprocess.run", side_effect=side_effect):
+            with patch("os.path.isfile", return_value=True):
+                result = _backfill_one_issue(
+                    issue, known, from_date, to_date, {}, pdd_records=pdd_records_map,
+                )
+
+        assert result is True
+        assert len(append_calls) == 1
+        assert append_calls[0]["github_issue_number"] == 503
 
 
 class TestReplaceMetricsRecordScriptPath:

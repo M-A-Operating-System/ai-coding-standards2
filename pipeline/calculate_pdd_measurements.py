@@ -601,6 +601,36 @@ def _load_all_cycle_ids(env: dict) -> set:
     return cycle_ids
 
 
+def _load_all_pdd_records(env: dict) -> dict:
+    """Return a dict mapping github_issue_number to its pdd_measurements record."""
+    fetch = subprocess.run(
+        ["git", "fetch", "origin", METRICS_BRANCH],
+        capture_output=True, text=True, env=env,
+    )
+    if fetch.returncode != 0:
+        return {}
+    result = subprocess.run(
+        ["git", "show", f"origin/{METRICS_BRANCH}:{METRICS_RECORDS_FILE}"],
+        capture_output=True, text=True, env=env,
+    )
+    if result.returncode != 0:
+        return {}
+    records: dict = {}
+    for line in result.stdout.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            rec = json.loads(line)
+            if rec.get("record_type") == "pdd_measurements":
+                issue_num = rec.get("github_issue_number")
+                if issue_num is not None and issue_num not in records:
+                    records[issue_num] = rec
+        except (json.JSONDecodeError, ValueError):
+            continue
+    return records
+
+
 def _backfill_one_issue(
     issue: dict,
     known_cycle_ids: set,
@@ -608,6 +638,7 @@ def _backfill_one_issue(
     to_date: datetime.date | None = None,
     env: dict | None = None,
     dry_run: bool = False,
+    pdd_records: dict | None = None,
 ) -> bool:
     """Measure one issue for backfill. Returns True if a record was written.
 
@@ -703,7 +734,10 @@ def _backfill_one_issue(
 
     if has_range:
         _env = env or {}
-        existing = _read_existing_pdd_record(issue_number, _env)
+        if pdd_records is not None:
+            existing = pdd_records.get(issue_number)
+        else:
+            existing = _read_existing_pdd_record(issue_number, _env)
         if existing is not None:
             for _field in ("cycle_id", "timestamp_start", "timestamp_end"):
                 if existing.get(_field) is None:
@@ -758,8 +792,12 @@ def _run_backfill(
         print("backfill: loading existing cycle IDs from ledger", file=sys.stderr)
         known_cycle_ids = _load_all_cycle_ids(env)
         print(f"backfill: {len(known_cycle_ids)} existing cycle IDs loaded", file=sys.stderr)
+        pdd_records = None
     else:
         known_cycle_ids = set()
+        print("backfill: loading pdd_measurements records from ledger", file=sys.stderr)
+        pdd_records = _load_all_pdd_records(env)
+        print(f"backfill: {len(pdd_records)} pdd_measurements records loaded", file=sys.stderr)
 
     try:
         issues = _fetch_all_approved_issues()
@@ -776,6 +814,7 @@ def _run_backfill(
         try:
             did_write = _backfill_one_issue(
                 issue, known_cycle_ids, from_date, to_date, env, dry_run=dry_run,
+                pdd_records=pdd_records,
             )
             if did_write:
                 action = "would measure" if dry_run else "measured"
