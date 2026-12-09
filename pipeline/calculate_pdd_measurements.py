@@ -601,20 +601,26 @@ def _load_all_cycle_ids(env: dict) -> set:
     return cycle_ids
 
 
-def _load_all_pdd_records(env: dict) -> dict:
-    """Return a dict mapping github_issue_number to its pdd_measurements record."""
+def _load_all_pdd_records(env: dict) -> dict | None:
+    """Return a dict mapping github_issue_number to its pdd_measurements record.
+
+    Returns None, not {}, when the ledger cannot be read, so a failed read is
+    distinguishable from an empty ledger: the caller falls back to the
+    per-issue read, which retries for each issue instead of letting one
+    transient failure turn every replace into an append.
+    """
     fetch = subprocess.run(
         ["git", "fetch", "origin", METRICS_BRANCH],
         capture_output=True, text=True, env=env,
     )
     if fetch.returncode != 0:
-        return {}
+        return None
     result = subprocess.run(
         ["git", "show", f"origin/{METRICS_BRANCH}:{METRICS_RECORDS_FILE}"],
         capture_output=True, text=True, env=env,
     )
     if result.returncode != 0:
-        return {}
+        return None
     records: dict = {}
     for line in result.stdout.splitlines():
         line = line.strip()
@@ -797,7 +803,13 @@ def _run_backfill(
         known_cycle_ids = set()
         print("backfill: loading pdd_measurements records from ledger", file=sys.stderr)
         pdd_records = _load_all_pdd_records(env)
-        print(f"backfill: {len(pdd_records)} pdd_measurements records loaded", file=sys.stderr)
+        if pdd_records is None:
+            print(
+                "backfill: could not read the ledger; reading it once per issue instead",
+                file=sys.stderr,
+            )
+        else:
+            print(f"backfill: {len(pdd_records)} pdd_measurements records loaded", file=sys.stderr)
 
     try:
         issues = _fetch_all_approved_issues()

@@ -1977,11 +1977,29 @@ class TestRangeBackfillSingleFetch:
 
         assert result[10]["cycle_id"] == "cid-10"
 
-    def test_load_all_pdd_records_fetch_fails_returns_empty(self):
-        """_load_all_pdd_records returns empty dict when git fetch fails."""
+    def test_load_all_pdd_records_fetch_fails_returns_none(self):
+        """A failed fetch is None, not {}: distinguishable from an empty ledger."""
         with patch(
             "calculate_pdd_measurements.subprocess.run",
             return_value=MagicMock(returncode=1),
+        ):
+            result = _load_all_pdd_records({})
+        assert result is None
+
+    def test_load_all_pdd_records_show_fails_returns_none(self):
+        """A failed git show after a successful fetch is also None."""
+        with patch(
+            "calculate_pdd_measurements.subprocess.run",
+            side_effect=[MagicMock(returncode=0), MagicMock(returncode=1)],
+        ):
+            result = _load_all_pdd_records({})
+        assert result is None
+
+    def test_load_all_pdd_records_empty_ledger_is_an_empty_dict(self):
+        """A readable but empty ledger stays {}, not None."""
+        with patch(
+            "calculate_pdd_measurements.subprocess.run",
+            side_effect=[MagicMock(returncode=0), MagicMock(returncode=0, stdout="")],
         ):
             result = _load_all_pdd_records({})
         assert result == {}
@@ -2002,20 +2020,19 @@ class TestRangeBackfillSingleFetch:
         assert 1 not in result
         assert 2 in result
 
-    def test_range_backfill_fetches_ledger_exactly_once(self, monkeypatch):
-        """R1: a range backfill over 2 in-range issues performs exactly one git fetch.
-
-        Uses --dry-run to skip append/replace calls so the only git fetch is the
-        single pre-load in _load_all_pdd_records, not one per issue from
-        _read_existing_pdd_record (the N-fetch behaviour this change removes).
-        """
+    def _run_range_backfill(self, monkeypatch, ledger_ok):
+        """Run a 2-issue --dry-run range backfill; return (git fetch calls, main's stdout)."""
         monkeypatch.setenv("REPO", "owner/repo")
-
         issues_data = json.dumps([
             _make_approved_issue(500, _VALID_BODY),
             _make_approved_issue(501, _VALID_BODY),
         ])
         approved_resp = MagicMock(returncode=0, stdout=issues_data)
+        existing = {
+            "record_type": "pdd_measurements", "github_issue_number": 500,
+            "cycle_id": "cid-500", "timestamp_start": "2026-01-01T00:00:00Z",
+            "timestamp_end": "2026-01-01T00:00:01Z",
+        }
         fetch_calls: list = []
 
         def side_effect(cmd, **kwargs):
@@ -2028,7 +2045,9 @@ class TestRangeBackfillSingleFetch:
                 return MagicMock(returncode=0, stdout=json.dumps({}))
             if isinstance(cmd, list) and cmd[:2] == ["git", "fetch"]:
                 fetch_calls.append(cmd)
-                return MagicMock(returncode=1)
+                return MagicMock(returncode=0 if ledger_ok else 1)
+            if isinstance(cmd, list) and cmd[:2] == ["git", "show"]:
+                return MagicMock(returncode=0, stdout=json.dumps(existing) + "\n")
             return MagicMock(returncode=0)
 
         with patch("calculate_pdd_measurements.subprocess.run", side_effect=side_effect):
@@ -2037,10 +2056,33 @@ class TestRangeBackfillSingleFetch:
                 "--from", _RANGE_FROM, "--to", _RANGE_TO, "--dry-run",
             ]
             main()
+        return fetch_calls
+
+    def test_range_backfill_fetches_ledger_exactly_once(self, monkeypatch, capsys):
+        """R1 and R2: a readable ledger is fetched once for the whole range, and the
+        per-issue decisions come from it (500 has a record, 501 has none).
+
+        Uses --dry-run so the only git fetch is the single pre-load in
+        _load_all_pdd_records, not one per issue from _read_existing_pdd_record.
+        """
+        fetch_calls = self._run_range_backfill(monkeypatch, ledger_ok=True)
 
         assert len(fetch_calls) == 1, (
             f"expected exactly 1 git fetch for a 2-issue range backfill, got {len(fetch_calls)}"
         )
+        out = capsys.readouterr().out
+        assert "issue #500: would replace row (cycle_id='cid-500')" in out
+        assert "issue #501: would write new row" in out
+
+    def test_range_backfill_reads_per_issue_when_the_ledger_cannot_be_read(
+        self, monkeypatch, capsys,
+    ):
+        """A failed single read is not an empty ledger: the backfill falls back to the
+        per-issue read (1 failed pre-load + 1 fetch per issue), as it did before."""
+        fetch_calls = self._run_range_backfill(monkeypatch, ledger_ok=False)
+
+        assert len(fetch_calls) == 3
+        assert "reading it once per issue instead" in capsys.readouterr().err
 
     def test_backfill_one_issue_preloaded_existing_record_replaced(self, monkeypatch):
         """R2: when pdd_records is supplied, existing record is used without a git fetch."""
