@@ -2415,6 +2415,35 @@ def _is_review_loop_reinvoke_target(
     )
 
 
+NO_COMMIT_REVIEW_NOTE = (
+    "No commit was made in this review cycle, so the blocking findings that "
+    "triggered it are probably still open."
+)
+
+
+def _review_cycle_no_commit_note(
+    agent_def: "AgentDef",
+    pipeline_map: dict[str, "AgentDef"],
+    labels: set[str],
+    pushed_sha: Optional[str],
+) -> str:
+    """Say so when a review-cycle re-invocation of a committing step pushed nothing (#871).
+
+    A re-invoked step runs in cycle 2 or later (the initial build is cycle 1),
+    and it only runs because a review blocked. Pushing nothing then is not a
+    quiet success: the coder on #801 did exactly that twice and the loop went
+    on to review the same commit again, with nothing in the record to say why.
+    """
+    if (
+        agent_def.commit_after
+        and not pushed_sha
+        and _is_review_loop_reinvoke_target(agent_def, pipeline_map)
+        and _get_review_cycle(labels) >= 2
+    ):
+        return NO_COMMIT_REVIEW_NOTE
+    return ""
+
+
 def _handle_review_loop(
     gh: "GitHubClient",
     agent_def: "AgentDef",
@@ -4567,6 +4596,7 @@ def _resolve_agent_invocation(
     default_extra_tools: Optional[list[str]] = None,
     *,
     cwd: Optional[str] = None,
+    invocation_mode: Optional[str] = None,
 ) -> Optional["ResolvedInvocation"]:
     """Resolve an agent invocation's prompt and tool allowlist without spawning.
 
@@ -4579,6 +4609,13 @@ def _resolve_agent_invocation(
     invocation will run in -- the prompt's own `AI_AGILE_ROOT=` line must
     match it (see _build_agent_env's ai_agile_root docstring for why). None
     for every other step.
+
+    invocation_mode (#871): a re_invoke target's AI_AGILE_INVOCATION_MODE.
+    It is also exported in the agent's environment, but a step in a resumed
+    session does not look there: the coder on #801 read two review-cycle
+    prompts identical to its first, took them for a re-run of the build, and
+    never read the review. The prompt's Runtime context states it, so the mode
+    is in front of the agent on every invocation.
     """
     agent_file = SUBMODULE_ROOT / ".claude/agents" / f"{agent_def.agent}.md"
 
@@ -4604,6 +4641,7 @@ def _resolve_agent_invocation(
     num_var = "ISSUE_NUMBER" if work_item.kind == "issue" else "PR_NUMBER"
     kind_label = "Issue" if work_item.kind == "issue" else "PR"
     agent_session_id = _compute_agent_session_id(agent_def, work_item, repo)
+    mode_line = f"AI_AGILE_INVOCATION_MODE={invocation_mode}\n" if invocation_mode else ""
 
     prompt = (
         f"{agents_md}\n\n"
@@ -4622,7 +4660,8 @@ def _resolve_agent_invocation(
         f"SESSION_SCOPE={agent_def.session_scope.strip()}\n"
         f"AI_AGILE_ROOT={(cwd or os.environ.get('AI_AGILE_ROOT', str(SUBMODULE_ROOT))).strip()}\n"
         f"AI_AGILE_CONTEXT={str(AI_AGILE_CONTEXT).strip()}\n"
-        f"AI_AGILE_SCRATCH={_scratch_path(agent_session_id).strip()}\n\n"
+        f"AI_AGILE_SCRATCH={_scratch_path(agent_session_id).strip()}\n"
+        f"{mode_line}\n"
         f"Before exiting, write your result to {_scratch_path(agent_session_id).strip()}/{_RESULT_FILENAME} "
         f"(the resolved AI_AGILE_SCRATCH path above — use the Write tool with this literal path; "
         f"see AGENTS.md's \"How you communicate\" for why). "
@@ -4696,6 +4735,7 @@ def invoke_agent(
     resolved = _resolve_agent_invocation(
         agent_def, work_item, repo, agent_text_override, default_extra_tools,
         cwd=cwd,
+        invocation_mode=(flow_env or {}).get("AI_AGILE_INVOCATION_MODE"),
     )
     if resolved is None:
         agent_file = SUBMODULE_ROOT / ".claude/agents" / f"{agent_def.agent}.md"
@@ -7480,8 +7520,13 @@ def _announce_and_prompt(
     sentinel_message: str,
     gh: "GitHubClient",
     pushed_sha: Optional[str] = None,
+    summary: str = "",
 ) -> None:
     """Post the closing announcement and, if awaiting a gate, the gate prompt.
+
+    summary: the step's own account from result.json (#871). Falls back to
+    sentinel_message, which only ever carried the review/blocked message, so a
+    completing step's announcement used to record an empty summary.
 
     pushed_sha: the commit this run's own push put on the branch, when it
     pushed one. Preferred over re-reading the pull request's head, which is
@@ -7491,7 +7536,8 @@ def _announce_and_prompt(
         gh.post_comment(
             work_item.number,
             _build_closing_announcement(
-                agent_def, work_item, session_id, applied_status, sentinel_message,
+                agent_def, work_item, session_id, applied_status,
+                summary or sentinel_message,
                 expected_effect=agent_def.expected_effect,
                 subject=pushed_sha or step_subject(gh, agent_def, work_item),
             ),
@@ -8173,9 +8219,14 @@ def _apply_result(
 
     _apply_terminal_status(gh, agent_def, work_item, applied_status)
 
+    _own_summary = (step_result.summary if step_result is not None else "").strip()
+    _no_commit_note = _review_cycle_no_commit_note(
+        agent_def, pipeline_map, labels, _pushed.get("sha"),
+    )
     _announce_and_prompt(
         agent_def, work_item, session_id, applied_status, sentinel_message, gh,
         pushed_sha=_pushed.get("sha"),
+        summary=" ".join(p for p in (_own_summary, _no_commit_note) if p),
     )
 
     # Apply the step's requested label changes, filtered against its
