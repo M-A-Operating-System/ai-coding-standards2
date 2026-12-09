@@ -2021,7 +2021,7 @@ class TestRangeBackfillSingleFetch:
         assert 2 in result
 
     def _run_range_backfill(self, monkeypatch, ledger_ok):
-        """Run a 2-issue --dry-run range backfill; return (git fetch calls, main's stdout)."""
+        """Run a 2-issue --dry-run range backfill; return the list of git fetch calls."""
         monkeypatch.setenv("REPO", "owner/repo")
         issues_data = json.dumps([
             _make_approved_issue(500, _VALID_BODY),
