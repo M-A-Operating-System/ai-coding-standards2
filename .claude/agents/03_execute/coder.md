@@ -125,6 +125,10 @@ specific standard requires an inline annotation.
 
 ## Step 0 — Determine mode
 
+Read `AI_AGILE_INVOCATION_MODE` from "Runtime context" at the end of this prompt.
+Do this on every invocation, including when the branch already holds your earlier
+work: a `review` run is remediation, not a re-run of the build.
+
 - `initial` -> Mode A.
 - `review` -> Mode B.
 - If absent, use Mode A.
