@@ -461,7 +461,7 @@ class TestStep7dAttributionAndTraceability:
         text = _load_prd_writer_text()
         step = _extract_step_7d(text)
         assert step, "Step 7d section not found"
-        assert "<!-- R" in step
+        assert "@R" in step
 
     def test_step_7d_does_not_interleave_with_original_list(self):
         text = _load_prd_writer_text()
@@ -584,3 +584,61 @@ class TestBehaviourRulesCoverQuestions:
             "the Behaviour rules section must reference Step 4's "
             "blocking-question mechanism"
         )
+
+
+# ---------------------------------------------------------------------------
+# Issue #879: the acceptance criteria are written as native Gherkin
+# ---------------------------------------------------------------------------
+
+PRD_DOCS_UPDATER_MD = (
+    REPO_ROOT / ".claude" / "agents" / "01_product_docs" / "prd-docs-updater.md"
+)
+
+
+class TestScenariosAreWrittenAsNativeGherkin:
+    def test_step_6b_template_is_a_fenced_gherkin_block_with_a_feature_line(self):
+        step = _extract_step_6b(_load_prd_writer_text())
+        assert step, "Step 6b section not found"
+        assert "```gherkin" in step
+        assert "Feature:" in step and "  Scenario:" in step and "    Given" in step
+
+    def test_step_6b_no_longer_shows_the_markdown_scenario_template(self):
+        step = _extract_step_6b(_load_prd_writer_text())
+        assert "#### Scenario: {short imperative name}" not in step
+        assert "**Given**" not in step
+
+    def test_step_6b_traces_a_scenario_with_a_tag_not_a_comment(self):
+        step = _extract_step_6b(_load_prd_writer_text())
+        assert "@R1" in step and "<!-- R" not in step
+
+    def test_step_7d_adds_derived_scenarios_inside_the_same_gherkin_block(self):
+        step = _extract_step_7d(_load_prd_writer_text())
+        assert "`gherkin` block" in step
+        assert "before the closing fence" in step
+        assert "# Derived by prd-writer" in step
+
+    def test_step_7d_leaves_an_older_form_spec_in_the_older_form(self):
+        step = _extract_step_7d(_load_prd_writer_text())
+        assert "is never rewritten into the new form" in step
+        assert "`#### Scenario:` blocks" in step
+
+
+class TestPrdDocsUpdaterReadsBothForms:
+    def _step_2(self):
+        text = PRD_DOCS_UPDATER_MD.read_text()
+        start = text.index("## Step 2")
+        return text[start:text.index("\n## ", start + 1)]
+
+    def test_extracts_scenarios_from_a_gherkin_fenced_block(self):
+        step = self._step_2()
+        assert "info string is\n`gherkin`" in step or "info string is `gherkin`" in step
+        assert "`#### Scenario: {name}` block" in step
+
+    def test_writes_a_gherkin_scenario_in_the_current_markdown_form(self):
+        step = self._step_2()
+        assert "`Scenario: {name}` becomes `## Scenario: {name}`" in step
+        assert "**Given** ..." in step
+        assert "`<!-- R1 -->`" in step
+
+    def test_marks_the_rendering_rule_as_transitional(self):
+        assert "removed when the migration lands" in self._step_2()

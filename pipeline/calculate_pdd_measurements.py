@@ -72,6 +72,13 @@ ANY_HEADING_RE = re.compile(r"^#{1,6}\s")
 SCENARIO_RE = re.compile(r"^#{1,6}\s+Scenario:\s*(.+)$")
 STEP_RE = re.compile(r"^\s*\*\*(Given|When|Then|And|But)\*\*")
 
+# The same two patterns for native Gherkin, which prd-writer writes inside a
+# fenced code block whose info string is "gherkin" (issue #879). Tags, comments,
+# "Feature:", "Background:", "Examples:" and table rows match neither pattern.
+NATIVE_SCENARIO_RE = re.compile(r"^\s*Scenario(?: Outline)?:\s*(.+)$")
+NATIVE_STEP_RE = re.compile(r"^\s*(Given|When|Then|And|But)\s")
+GHERKIN_FENCE_INFO = "gherkin"
+
 # prd-writer (Step 6b, Step 7d) always nests this section at three hashes,
 # one level under its own "## PRD" / pre-existing issue heading -- so the
 # section ends at the next sibling "###" heading (e.g. "### Out of scope"),
@@ -125,6 +132,7 @@ def _extract_gherkin_section(body: str) -> str | None:
     """
     lines = body.splitlines()
     in_section = False
+    in_fence = False
     section_lines: list[str] = []
 
     for line in lines:
@@ -133,7 +141,11 @@ def _extract_gherkin_section(body: str) -> str | None:
                 in_section = True
             continue
 
-        if SECTION_END_RE.match(line):
+        # Inside a fenced block a line starting with "#" is a comment (a Gherkin
+        # comment, for one) and "---" is text: neither ends the section.
+        if line.strip().startswith("```"):
+            in_fence = not in_fence
+        elif not in_fence and SECTION_END_RE.match(line):
             break
         section_lines.append(line)
 
@@ -208,16 +220,23 @@ def _parse_gherkin_section(section: str) -> dict:
     }
 
     current_scenario: dict | None = None
-    in_fence = False
+    fence: str | None = None  # None, "gherkin" or "other"
 
     for line in lines:
-        if line.strip().startswith("```"):
-            in_fence = not in_fence
+        stripped = line.strip()
+        if stripped.startswith("```"):
+            if fence is None:
+                info = stripped[3:].strip().lower()
+                fence = "gherkin" if info == GHERKIN_FENCE_INFO else "other"
+            else:
+                fence = None
             continue
-        if in_fence:
+        if fence == "other":
             continue
+        scenario_re = NATIVE_SCENARIO_RE if fence == "gherkin" else SCENARIO_RE
+        step_re = NATIVE_STEP_RE if fence == "gherkin" else STEP_RE
 
-        scenario_match = SCENARIO_RE.match(line)
+        scenario_match = scenario_re.match(line)
         if scenario_match:
             if current_scenario is not None:
                 if current_scenario["steps"] == 0:
@@ -235,7 +254,7 @@ def _parse_gherkin_section(section: str) -> dict:
             continue
 
         if current_scenario is not None:
-            step_match = STEP_RE.match(line)
+            step_match = step_re.match(line)
             if step_match:
                 keyword = step_match.group(1).lower()
                 keyword_counts[keyword] += 1

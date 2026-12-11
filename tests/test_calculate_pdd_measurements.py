@@ -359,6 +359,170 @@ class TestFencedCodeBlocks:
         assert result["total_steps"] == 2
 
 
+# ---------------------------------------------------------------------------
+# Issue #879: prd-writer writes native Gherkin in a fenced "gherkin" block
+# ---------------------------------------------------------------------------
+
+_OLD_FORM = """
+### Acceptance criteria (Gherkin)
+
+#### Scenario: First
+**Given** a precondition
+**When** an action
+**Then** an outcome
+**And** another outcome
+
+#### Scenario: Second
+**Given** another precondition
+**When** another action
+**But** not this
+**Then** a result
+
+### Out of scope
+"""
+
+_NEW_FORM = """
+### Acceptance criteria (Gherkin)
+
+```gherkin
+Feature: Example
+
+  # Derived by prd-writer from requirements above.
+
+  @R1
+  Scenario: First
+    Given a precondition
+    When an action
+    Then an outcome
+    And another outcome
+
+  @R2
+  Scenario: Second
+    Given another precondition
+    When another action
+    But not this
+    Then a result
+```
+
+### Out of scope
+"""
+
+
+class TestNativeGherkinBlock:
+    def test_new_form_counts_match_the_old_form(self):
+        old = _parse_body(_OLD_FORM)
+        new = _parse_body(_NEW_FORM)
+        assert new == old
+        assert new["scenarios"] == 2 and new["total_steps"] == 8
+        assert new["and_steps"] == 1 and new["but_steps"] == 1
+
+    def test_a_comment_at_column_zero_inside_the_block_does_not_end_the_section(self):
+        # "# Derived by ..." at column 0 starts with "#" and a space, which ends
+        # an unfenced section; inside the fence it is a Gherkin comment. (An
+        # indented comment, as in _NEW_FORM, would not have exercised this.)
+        body = """
+### Acceptance criteria (Gherkin)
+
+```gherkin
+Feature: Example
+
+# Derived by prd-writer from requirements above.
+Scenario: After the comment
+  Given a step
+  Then a result
+```
+
+### Out of scope
+"""
+        section = _extract_gherkin_section(body)
+        assert "Scenario: After the comment" in section
+        assert "### Out of scope" not in section
+        assert _parse_body(body)["scenarios"] == 1
+
+    def test_tags_feature_and_examples_rows_are_not_steps(self):
+        body = """
+### Acceptance criteria (Gherkin)
+
+```gherkin
+Feature: Outline
+
+  @R1 @slow
+  Scenario Outline: Many inputs
+    Given the input <value>
+    When it is processed
+    Then the result is <result>
+
+    Examples:
+      | value | result |
+      | 1     | one    |
+      | 2     | two    |
+```
+"""
+        result = _parse_body(body)
+        assert result["scenarios"] == 1
+        assert result["total_steps"] == 3
+
+    def test_a_body_with_both_forms_counts_both(self):
+        body = """
+### Acceptance criteria (Gherkin)
+
+#### Scenario: Older
+**Given** a step
+**Then** a result
+
+```gherkin
+Feature: Newer
+
+  Scenario: Newer
+    Given a step
+    Then a result
+```
+"""
+        result = _parse_body(body)
+        assert result["scenarios"] == 2
+        assert result["total_steps"] == 4
+
+    def test_a_fenced_block_that_is_not_gherkin_is_still_ignored(self):
+        body = """
+### Acceptance criteria (Gherkin)
+
+```gherkin
+Feature: Real
+
+  Scenario: Real
+    Given a step
+    Then a result
+```
+
+```bash
+Scenario: not a scenario
+Given not a step
+```
+"""
+        result = _parse_body(body)
+        assert result["scenarios"] == 1
+        assert result["total_steps"] == 2
+
+    def test_a_zero_step_scenario_in_the_block_still_fails(self):
+        body = """
+### Acceptance criteria (Gherkin)
+
+```gherkin
+Feature: Empty
+
+  Scenario: Empty
+```
+"""
+        section = _extract_gherkin_section(body)
+        with pytest.raises(SystemExit) as exc_info:
+            _parse_gherkin_section(section)
+        assert exc_info.value.code != 0
+
+    def test_a_hash_heading_after_the_block_ends_the_section(self):
+        section = _extract_gherkin_section(_NEW_FORM)
+        assert section.rstrip().endswith("```")
+
+
 class TestMalformedInput:
     def test_zero_step_scenario_fails(self):
         section = _extract_gherkin_section(BODY_ZERO_STEP_SCENARIO)

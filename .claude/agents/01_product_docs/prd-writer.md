@@ -265,10 +265,23 @@ describing it in the abstract:
   it when the issue names one, rather than describing "secure behaviour"
   in the abstract.
 
-#### Scenario: {short imperative name}
-**Given** {precondition as fact about system state}
-**When** {single user action or event, present tense}
-**Then** {observable outcome, present tense, falsifiable}
+Write the scenarios as one fenced code block whose info string is `gherkin`,
+containing a valid Gherkin document, so the approved scenarios can be copied
+verbatim into a `.feature` file. Put the requirement a scenario covers in a
+tag on the line above it (`@R1`):
+
+```gherkin
+Feature: {short feature name}
+
+  @R1
+  Scenario: {short imperative name}
+    Given {precondition as fact about system state}
+    When {single user action or event, present tense}
+    Then {observable outcome, present tense, falsifiable}
+```
+
+Use `And` or `But` for further steps. Use `Scenario Outline:` with an
+`Examples:` table only when the same behaviour is checked with several inputs.
 
 ### Out of scope
 
@@ -397,9 +410,10 @@ Assess existing scenarios against every distinct behavioral requirement. Generat
    split a single behaviour into multiple scenarios to pad the count.
 3. Preserve structural and technical requirements as explicit testable contracts. Do not discard them or force them into artificial user-visible scenarios; validate them with suitable structural, integration, or contract checks.
 4. For each remaining candidate not already covered by an existing scenario,
-   write one `#### Scenario:` block with Given/When/Then. The Then-clause
-   must be falsifiable. Tag each scenario with a trailing comment citing the
-   source requirement for traceability (e.g. `<!-- R24 -->`). When the
+   write one `Scenario:` with Given/When/Then, inside the section's
+   `gherkin` block (Step 6 format). The Then-clause must be falsifiable. Tag
+   each scenario with a Gherkin tag on the line above it citing the source
+   requirement for traceability (e.g. `@R24`). When the
    source states only a behaviour with no explicit precondition, infer the
    Given from surrounding context using the same technique Step 6 uses when
    drafting from a looser problem statement.
@@ -409,8 +423,11 @@ Assess existing scenarios against every distinct behavioral requirement. Generat
 **Place the derived scenarios in one section, never a second heading with the
 same title.** If the body already contains a literal `### Acceptance
 criteria (Gherkin)` heading (from a prior prd-writer pass), append the
-derived scenarios inside that same section, after its last existing
-`#### Scenario:` block and before the next `##`/`###` heading — do not
+derived scenarios inside that same section — inside its `gherkin` block,
+after the last existing scenario and before the closing fence; if the section
+holds only the older `#### Scenario:` blocks, add them in that form, after the
+last one and before the next `##`/`###` heading. An approved or human-authored
+spec is never rewritten into the new form. Do not
 interleave with, renumber, or open a second `### Acceptance criteria
 (Gherkin)` heading. A duplicate heading would make the PRD's Gherkin
 coverage span two identically-titled sections, and prd-docs-updater's copy
@@ -418,29 +435,31 @@ step reads the PRD as one such section per body.
 
 If the body has no `### Acceptance criteria (Gherkin)` heading yet (the
 stakeholder's existing criteria use a different heading or format), create
-the section fresh at the point in the body immediately following that
-existing acceptance-criteria content.
+the section fresh, in the Step 6 `gherkin` format, at the point in the body
+immediately following that existing acceptance-criteria content.
 
-Mark the derived scenarios with the label below so they stay distinguishable
+Mark the derived scenarios with the comment below so they stay distinguishable
 from human-authored ones sharing the same section:
 
-```markdown
-*Derived by prd-writer from requirements above.*
+```gherkin
+  # Derived by prd-writer from requirements above.
 
-#### Scenario: {short imperative name}
-**Given** {precondition as fact about system state}
-**When** {single user action or event, present tense}
-**Then** {observable outcome, present tense, falsifiable}
-<!-- R1 -->
+  @R1
+  Scenario: {short imperative name}
+    Given {precondition as fact about system state}
+    When {single user action or event, present tense}
+    Then {observable outcome, present tense, falsifiable}
 ```
 
-The section label ("Derived by prd-writer") distinguishes machine-derived
-scenarios from human-authored content.
+The comment ("Derived by prd-writer") distinguishes machine-derived
+scenarios from human-authored content. In a section that holds only the older
+`#### Scenario:` blocks, use the italic line `*Derived by prd-writer from
+requirements above.*` before them and a trailing `<!-- R1 -->` comment on each.
 
 **Coverage self-check (mandatory, before Step 9 — run unconditionally, regardless of the existing scenario count):** List every
 requirement tag enumerated in step 1 above, and against each one, check
-explicitly whether it is actually cited across *all* `#### Scenario:` blocks
-in the body — pre-existing and just-derived alike. Do this tag by tag; do
+explicitly whether it is actually cited across *all* scenarios
+in the body (`@R` tags and older `<!-- R -->` comments alike) — pre-existing and just-derived alike. Do this tag by tag; do
 not conclude coverage is complete without having checked every tag
 individually. A behavioral requirement enumerated but cited by no scenario is a gap. Technical or structural requirements may instead be covered by explicit contract/structural checks and must remain in the issue.
 For each gap:

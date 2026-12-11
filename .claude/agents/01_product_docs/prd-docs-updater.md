@@ -98,14 +98,27 @@ already-approved text into its durable, versioned home, not deciding
 whether to approve it.
 
 **Extract the approved scenarios.** Scan the whole PRD (issue body) read in
-Step 1 for every `#### Scenario: {name}` block (its Given/When/Then lines),
-in document order. Do not bound the scan to a single `### Acceptance
-criteria (Gherkin)` heading — prd-writer's Step 6d backfill can place
-scenarios under a heading with that exact title more than once (original
-content plus a later-derived batch), and every occurrence belongs in the
-copy. If the PRD has no `#### Scenario:` blocks at all — e.g. a
-bug/tech-debt/spike PRD with no user-observable scenario — skip the rest of
-this step; there is nothing to copy.
+Step 1 for every scenario, in document order. A scenario is either a
+`#### Scenario: {name}` block (its Given/When/Then lines) or a `Scenario:`
+(or `Scenario Outline:`) inside a fenced code block whose info string is
+`gherkin`, which is how prd-writer writes them now; a PRD may hold both.
+Do not bound the scan to a single `### Acceptance criteria (Gherkin)`
+heading — prd-writer's Step 6d backfill can place scenarios under a heading
+with that exact title more than once (original content plus a later-derived
+batch), and every occurrence belongs in the copy. If the PRD has no
+scenarios at all — e.g. a bug/tech-debt/spike PRD with no user-observable
+scenario — skip the rest of this step; there is nothing to copy.
+
+**Write the scenarios in the feature file's current form.** The feature files
+are still Markdown until they are migrated to `.feature` files, so a scenario
+taken from a `gherkin` block is written as the older form, with the step text
+unchanged: `Scenario: {name}` becomes `## Scenario: {name}`; each
+`Given`, `When`, `Then`, `And` and `But` line becomes a line starting with the
+keyword in bold (`**Given** ...`); a requirement tag such as `@R1` above the
+scenario becomes a trailing `<!-- R1 -->` comment; the `Feature:` line, other
+comments and blank lines are dropped. Do not otherwise change a scenario. A
+scenario already in the older form is copied as it is. This paragraph is
+removed when the migration lands.
 
 **Determine the feature slug.** If the issue carries an explicit `feature:`
 label (only present when the project has nominated a label vocabulary per
