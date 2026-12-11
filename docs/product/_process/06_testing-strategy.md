@@ -12,7 +12,7 @@ This document defines how the repository tests what it builds, and how that clos
 
 The process standards in this folder already describe the chain: product intent, capability, user story, Gherkin scenario, test, evidence (`01_ai-first-product-engineering.md`, `04_ai-agile-implementation.md`). The standards require it (STD-PROC-008, STD-PROC-012, STD-PROC-032, STD-TEST-007). What is missing is the mechanism that makes it true. This document sets the approach so that the work already proposed in issues #303, #849, #868, #873, #874 and #875 is one design, not six.
 
-It is a design for review. It changes no code, pipeline, standard or issue. Section 13 lists what is decided and what is still open.
+It is a design for review. It changes no code, pipeline, standard or issue. Section 14 lists what is decided and what is still open.
 
 ---
 
@@ -72,9 +72,21 @@ The 31% figure is a lower bound because a test may name its scenario in differen
 - **The pipeline.** `.claude/AGENTS.md` and `PRODUCT.md` document a `test-scenarios` task list populated by "the step that writes the scenarios" and ticked by "the step that runs them". `.claude/AGENTS.md` marks both steps as not built, and no such step is in `pipeline.json`.
 - **Issue #303**, "formalise deterministic, tech-stack-aware test generation from Gherkin feature files", open since 14 August. It states this problem and the goal precisely. It was never started: its classifier run failed with a credit-balance error and the `issue-classifier:failed` label has stayed on it.
 
-### 2.4 The gap
+### 2.4 How the feature-file format came to differ from Gherkin
 
-The standards describe the loop. The pipeline does not implement it: the coder writes tests by hand and links them with a comment; the reviewer checks the link by reading; nothing runs a scenario from its Gherkin text; nothing tells a unit test from a product test; nothing distinguishes a scoped run from the gate; nothing observes agent behaviour.
+The feature files are not native Gherkin, and that was a deliberate choice, not an accident:
+
+- The original process documents use real feature files (`bdd/public-repository/search-public-trees.feature` in `03_roadmap-specification.md`), and issue #236 records that the standards "describe the chain in terms of a real Cucumber-style `.feature` file".
+- The `prd-writer` agent authors scenarios in the Markdown body of a GitHub issue, as `#### Scenario:` headings with bold `**Given**`, `**When**` and `**Then**` lines. That is what a person reads and approves at the `prd-writer:approved` gate.
+- On 21 July 2026, #236 aligned the standards to a flow in which the approved scenarios are mechanically copied into `docs/features/{feature}.md`, and proposed replacing "Gherkin `.feature` file" language with that path. The first feature files were committed from 2 November 2026 (#657, #658), after `prd-docs-updater` gained the copy step.
+- The choice has a cost that was not weighed in #236 or #303, as far as the records show: a native Gherkin runner reads `.feature` files with a keyword at the start of each line, so it sees our headings as comments and our bold steps as unrecognised text. Nothing in `docs/features/` can be executed by a standard runner.
+- The format is also held together by convention: #771 was a script whose heading-level regex did not match what `prd-writer` writes.
+
+This strategy reverses that choice (section 5).
+
+### 2.5 The gap
+
+The standards describe the loop. The pipeline does not implement it, and the feature files cannot be run by a standard tool: the coder writes tests by hand and links them with a comment; the reviewer checks the link by reading; nothing runs a scenario from its Gherkin text; nothing tells a unit test from a product test; nothing distinguishes a scoped run from the gate; nothing observes agent behaviour.
 
 ---
 
@@ -110,7 +122,7 @@ Boundary rules:
 - Behaviour that appears in a feature scenario is covered by a product test. A unit test is never the only evidence for a scenario.
 - A product test asserts what a user or caller can observe, not internals. Internals are covered by unit tests.
 - The coder never edits a generated product test. It changes only when its scenario changes.
-- A bug fix changes or adds a scenario when the faulty behaviour is product behaviour, and a unit test when it is internal. Either way the revert-the-fix check (section 8) applies.
+- A bug fix changes or adds a scenario when the faulty behaviour is product behaviour, and a unit test when it is internal. Either way the revert-the-fix check (section 9) applies.
 - Generated product tests carry a `product` marker. Unit tests need none.
 
 STD-PROC-032 already excludes pure unit tests from drift, which matches this split.
@@ -121,15 +133,68 @@ Unit tests make a change safe to make. Product tests prove that what was specifi
 
 ---
 
-## 5. Closing the loop
+## 5. Feature files: format, layout and migration
 
-### 5.1 Forward: specification to executed test
+### 5.1 Conform to Gherkin
+
+Feature files are native Gherkin: plain-text `.feature` files with `Feature:`, `Background:`, `Scenario:`, `Scenario Outline:` and `Examples:`, a keyword at the start of every step line, and `@tags`. Any standard runner can read them without a conversion step. The Markdown form is retired.
+
+This follows C-7 and the repository's own standards, and it removes the conversion that the generator would otherwise need (section 2.4).
+
+### 5.2 Layout: capability folders
+
+Feature files are organised under capability folders:
+
+```text
+docs/features/
+    {capability}/
+        {feature}.feature
+```
+
+- A capability is the canonical unit of product, roadmap and delivery (STD-PROC-013), so a capability folder holds the behaviour that capability specifies.
+- One `Feature:` per file. Text written under the `Feature:` line is its description.
+- Tags carry what a repository wants to select by, such as a component or a `lite` marker; what a tag means is the repository's own decision.
+- The files stay under `docs/features/`, so the many existing references to that folder need only the path below it updated (section 5.5).
+
+### 5.3 Authoring flow after the change
+
+- `prd-writer` writes the acceptance criteria in the issue body as a fenced `gherkin` block in standard syntax, so a person still reads and approves it in Markdown and there is no ongoing conversion.
+- `prd-docs-updater` extracts the block verbatim into the capability folder as a `.feature` file. The copy stays mechanical: extraction, not conversion.
+- The scenario counter and the PDD measurement script (#759, #771) read the fenced block.
+
+### 5.4 The one-off migration script
+
+A script, `scripts/migrate_features_to_gherkin.py`, converts the existing Markdown feature files. It is run once, by a person, and is never run by the pipeline.
+
+1. **Propose.** A dry run reads every file in `docs/features/` and writes a proposed mapping from file to capability folder, for a person to review and edit. The script does not guess silently.
+2. **Convert.** It applies the reviewed mapping and rewrites each file: `# Feature: X` becomes `Feature: X`; the prose under it becomes the feature description; `## Scenario:` becomes an indented `Scenario:`; bold keywords become plain `Given`, `When`, `Then`, `And` and `But` lines; `<!-- R1 -->` comments become `# R1` comments so the requirement trace is kept.
+3. **Validate.** It parses every output with the standard Gherkin parser and checks the counts against the input. A mismatch stops it.
+4. **Report.** It lists every reference to an old path (section 5.5) and does not rewrite them.
+5. **Refuse to repeat.** It refuses to run if a destination exists, because it is a one-off.
+
+Rename and conversion go in separate commits so history follows the files.
+
+The conversion is mechanical because the files are uniform. Measured on `main` on 2026-12-11 (Appendix A): 69 feature files, each with one `# Feature:` title; 581 scenarios; 1,819 step lines, all in the `**Keyword**` form; no Scenario Outlines and no tables; 5 HTML comments; 17 lines of free prose, all under a feature title. The counts are the validation target: 69, 581 and 1,819.
+
+### 5.5 What the change touches
+
+About 100 references to `docs/features` outside the feature files themselves: 23 test files, the standards (`STD-PROC-005`, `STD-PROC-008`, `STD-PROC-012`, `STD-PROC-032`, `STD-TEST-007`, `STD-TEST-010`), the process documents, `scripts/`, `pipeline/`, and the `prd-writer`, `prd-docs-updater`, `coder` and `pr-reviewer` prompts, plus the measurement script. These are updated as a separate change, after the migration, not by the script.
+
+### 5.6 Consequence for generating tests
+
+With native `.feature` files a standard runner executes the scenarios directly, so the generator no longer needs to parse Markdown. What it generates changes: the binding module that attaches a runner to each feature file, and stubs for the steps that have no definition. Section 14.2 (P-1) records the effect on the choice of runner.
+
+---
+
+## 6. Closing the loop
+
+### 6.1 Forward: specification to executed test
 
 ```text
 Product intent
     -> capability
     -> user story with Gherkin acceptance criteria        (prd-writer, approved at its gate)
-    -> docs/features/{feature}.md                          (prd-docs-updater, merged before build)
+    -> docs/features/{capability}/{feature}.feature        (prd-docs-updater, merged before build)
     -> generated product tests, red                        (feature-to-tests, script)
     -> step definitions and code, tests go green           (coder)
     -> unit tests written alongside                        (coder)
@@ -139,7 +204,7 @@ Product intent
 
 The new link is "generated product tests, red". Today the coder writes tests after reading the feature file, so a scenario can be left without one unnoticed. After this strategy the tests exist before the coder starts, and an unrealised scenario is a visible red test.
 
-### 5.2 Backward: escaped defects to specification
+### 6.2 Backward: escaped defects to specification
 
 ```text
 Defect reported (client or development)
@@ -151,7 +216,7 @@ Defect reported (client or development)
 
 Each bug issue records where it was found (client repository, development, review) and its root-cause class (mode parity, step seam, prompt or agent behaviour, silent default, test gap). That is what makes section 2.1 measurable instead of impressionistic.
 
-### 5.3 What makes it mechanical
+### 6.3 What makes it mechanical
 
 | Check | Fails when | Where |
 | --- | --- | --- |
@@ -165,9 +230,9 @@ STD-PROC-032 states the drift rule already; these are its enforcement.
 
 ---
 
-## 6. How it fits the pipeline
+## 7. How it fits the pipeline
 
-### 6.1 The flow
+### 7.1 The flow
 
 The relevant part of `standard-delivery`, with the new steps marked:
 
@@ -191,11 +256,11 @@ prd-writer -> create-docs-pr -> prd-docs-updater -> merge-docs-pr -> create-pr
 
 The `testing` and `feature-to-tests` steps follow the existing conventions: a trigger label, dependencies, the `:skipped` label as the way out, and an artefact comment as the audit trail.
 
-### 6.2 The merge gate
+### 7.2 The merge gate
 
 Pull-request CI and every push to `main` run the whole suite: scope `all`, level `full`. A scoped or lite result is feedback and is never the sole evidence for merging. The reason is in section 2.1: the bugs were at seams between components and modes, and a scoped run misses those.
 
-### 6.3 Where it does not apply
+### 7.3 Where it does not apply
 
 - A hotfix has no docs PR, so `feature-to-tests` completes with a note. It still runs `testing`.
 - Epic and `blocked` issues and the `spike` classification are excluded, as `ci-gate` excludes them.
@@ -203,7 +268,7 @@ Pull-request CI and every push to `main` run the whole suite: scope `all`, level
 
 ---
 
-## 7. The two test parameters
+## 8. The two test parameters
 
 Every repository exposes one command, `scripts/test.sh`, with two parameters and optional test paths.
 
@@ -225,7 +290,7 @@ The step defaults to `lite` because it exists for quick feedback and the gate is
 
 ---
 
-## 8. Revert-the-fix
+## 9. Revert-the-fix
 
 For an issue classified `bug`, the `testing` step runs the PR's new or changed tests twice: against the PR head, where they must pass, and against the base source with the fix removed, where at least one must fail.
 
@@ -238,7 +303,7 @@ This covers both kinds of test. For product behaviour it is stronger: a generate
 
 ---
 
-## 9. Mode and environment parity
+## 10. Mode and environment parity
 
 Each behaviour that branches on execution mode (`interactive_result`, `performed_by`, spawned versus resolve-only) or on environment (GraphQL available or refused) is specified as a Scenario Outline in a `docs/features/` file for mode and environment behaviour, with every mode or environment as an Examples row:
 
@@ -258,7 +323,7 @@ The scenarios become product tests through `feature-to-tests`. A small test scan
 
 ---
 
-## 10. Agent behaviour
+## 11. Agent behaviour
 
 Some failures cannot be found by deterministic tests because they are the agent's behaviour. #871 is the case: a coder re-invoked after REQUEST CHANGES received a prompt identical to its first, never read its environment, took each cycle for a re-run, and committed nothing. Every test passed.
 
@@ -274,7 +339,7 @@ The agent-behaviour harness is the only place a model sits in the test loop. Eve
 
 ---
 
-## 11. Failing loudly
+## 12. Failing loudly
 
 These silent behaviours each hid a defect and are changed to fail:
 
@@ -287,7 +352,7 @@ These silent behaviours each hid a defect and are changed to fail:
 
 ---
 
-## 12. Measuring progress
+## 13. Measuring progress
 
 Three measures, each computable by script:
 
@@ -301,9 +366,9 @@ No targets are set here. They are set once the baselines are measured, so that a
 
 ---
 
-## 13. Decisions and open points
+## 14. Decisions and open points
 
-### 13.1 Decided
+### 14.1 Decided
 
 | ID | Decision | Source |
 | --- | --- | --- |
@@ -317,20 +382,26 @@ No targets are set here. They are set once the baselines are measured, so that a
 | D-8 | The merge gate runs scope `all`, level `full` | proposed in this document, not yet confirmed |
 | D-9 | The `testing` step defaults to `lite`; the command defaults to `full` | proposed in this document, not yet confirmed |
 | D-10 | Generation is per technology stack behind one interface, with pytest first | #303, and the repository's stack |
+| D-11 | Feature files conform to the Gherkin standard: native `.feature` files, not Markdown | stated in review |
+| D-12 | The existing feature files are converted by a one-off migration script, run manually | stated in review |
+| D-13 | Feature files are organised under capability folders | stated in review |
 
-### 13.2 Points needing a decision
+### 14.2 Points needing a decision
 
 | ID | Point | Recommendation |
 | --- | --- | --- |
-| P-1 | For the pytest default, should the generator emit plain test functions that call step definitions, or use a BDD runner such as pytest-bdd, where the scenarios themselves run? | Emit plain test functions. It needs no new dependency, works with the existing suite, and keeps the generated file readable. The runner can be adopted later behind the same interface, and a client repository may choose one in its own generator. |
-| P-2 | 69% of the 581 existing scenarios have no verbatim test reference. Backfill, or grandfather? | Grandfather. Apply the drift check to feature files changed after adoption, report the existing gap as a baseline, and backfill opportunistically when a feature file is next touched. This follows #303's "forward-looking" scope and C-8. |
+| P-1 | For the pytest default, should the generator emit plain test functions that call step definitions, or use a BDD runner such as pytest-bdd, where the scenarios themselves run? | Use the runner. This reverses the recommendation in the first draft of this document, which rested on the feature files being Markdown. That premise is gone (section 5), and the case for plain functions weakens: a generator that emits plain functions still has to parse Gherkin, which means a parser dependency or one written and maintained here, so the dependency is not avoided. With native `.feature` files a runner reads them directly, supports Scenario Outlines, and names the scenario in its output. The generator then produces a binding module per feature file and stubs for undefined steps in a separate module that the coder owns. Before it is adopted, confirm with the chosen runner and version that an undefined step fails only its own scenario, since the strategy depends on tests being red one at a time. A client repository may still choose another runner behind its own generator. |
+| P-2 | 69% of the 581 existing scenarios have no verbatim test reference. Backfill, or grandfather? | Grandfather. Apply the drift check to feature files changed after adoption, report the existing gap as a baseline, and backfill opportunistically when a feature file is next touched. This follows #303's "forward-looking" scope and C-8. After the migration the baseline is measured by bound scenarios instead of by verbatim title. |
 | P-3 | The `testing` step and `ci-gate` can both run the suite. Is the duplicated cost acceptable? | Yes, for now. `ci-gate` reads the full CI result; `testing` runs a lite, scoped run and the revert-the-fix run, which CI does not. Revisit if the cost shows in the metrics. |
 | P-4 | Should the test type (unit, product) become a third parameter of the command? | No. Markers already allow selecting by type, and a third parameter adds a contract to every client repository. Add it only when a case needs it. |
 | P-5 | The test-file glob that revert-the-fix uses to separate tests from source differs by language. Default or per-repository? | A default of `tests/` and `test_*`, overridable in a repository's own `pipeline.json`. |
+| P-6 | How is a capability assigned to each of the 69 existing feature files? I found no list of capabilities in the repository. | The migration script proposes a mapping from file to capability for a person to review and edit, and the reviewed mapping becomes the first capability list. It starts from the vocabulary the repository already has, such as the `component:` labels and the orchestrator's own areas. |
+| P-7 | How does a new issue name its capability? | `prd-docs-updater` reads it from a `capability:` label, the same way #236 proposed an explicit `feature:` label, and blocks with a named reason when it is absent, not guessing. |
+| P-8 | Do the feature files stay under `docs/features/` or move to a new root such as `bdd/`? | Stay. About 100 references already point at `docs/features/`, so only the path below it changes. The process documents' `bdd/` paths are examples. |
 
 ---
 
-## 14. Roadmap
+## 15. Roadmap
 
 The work maps onto the existing issues. Waves are ordered by dependency, not by effort.
 
@@ -338,23 +409,24 @@ The work maps onto the existing issues. Waves are ordered by dependency, not by 
 | --- | --- | --- | --- |
 | 0 | Agree this strategy; consolidate #303 and #875 into one design; update #873 and #874 to match | this document | none |
 | 1 | The standard test command and test-type definitions; this repository adopts `scripts/test.sh`; the `testing` step with revert-the-fix | #873 (R1, R2, R2a, R3, R9); the test-type rule from #875 (R7) | wave 0 |
-| 2 | `feature-to-tests`: the generator, the step, the freshness check, the coder and reviewer instructions | #303 as the parent design, with #875's decisions | waves 0 and 1 |
-| 3 | The smoke test, parity scenarios, fail-loud changes, the call-site rule, the bug-template fields | #873 (R4 to R8) | wave 2 for parity scenarios; the rest independent |
-| 4 | The agent-behaviour harness, the coder cases, then the pr-reviewer cases | #874, then #849 | wave 1 |
+| 2 | Migrate the feature files: the one-off migration script, the capability folders, then the follow-up change to `prd-writer`, `prd-docs-updater`, the measurement script, the standards and the references | a new issue, to be raised | wave 0 |
+| 3 | `feature-to-tests`: the generator, the step, the freshness check, the coder and reviewer instructions | #303 as the parent design, with #875's decisions | waves 0, 1 and 2 |
+| 4 | The smoke test, parity scenarios, fail-loud changes, the call-site rule, the bug-template fields | #873 (R4 to R8) | wave 3 for parity scenarios; the rest independent |
+| 5 | The agent-behaviour harness, the coder cases, then the pr-reviewer cases | #874, then #849 | wave 1 |
 | Standing | The wiring test for the interactive push | #868 | none |
 
-Waves 3 and 4 can run in parallel with wave 2 where noted.
+Waves 4 and 5 can run in parallel with waves 2 and 3 where noted.
 
 ---
 
-## 15. Out of scope
+## 16. Out of scope
 
 - Generating step bodies or application code from scenarios.
-- Migrating existing tests or feature files.
+- Migrating existing tests. Feature files are migrated as described in section 5.4.
 - How a client repository determines its scopes, coverage per scope and `lite` set, and adopting this in existing client repositories.
 - Merge or extend semantics for a repository's own `pipeline/pipeline.json`; today it replaces the shipped one in full.
 - Inferring scope from the diff. Scope here is the declared component.
-- Targets for the measures in section 12.
+- Targets for the measures in section 13.
 
 ---
 
@@ -365,6 +437,7 @@ All measurements are of `main` on 2026-12-11 and can be repeated.
 - **Bug counts per week.** All issues were listed through the GitHub REST API; the leading bracketed tag of each title (`[BUG]`, `[ENHANCEMENT]`, and so on) gave its kind; issues were grouped by ISO week of creation. Titles without a tag, and sub-issues titled `[#N - x/y]`, are not counted as bugs. The count reflects what was filed, not what was found: an unfiled bug is not in it, and the repository's own issue-raising practice changed over the period.
 - **Feature files and scenarios.** Files matching `docs/features/*.md` were scanned for headings of the form `Scenario:` or `Scenario Outline:` at any heading level.
 - **Scenarios with a test reference.** For each scenario title, a case-insensitive search for the exact title in the concatenated text of every Python and shell file under `tests/`. A title that a test paraphrases is not counted, so 31% is a lower bound. It does not show whether a matching test is a good one.
+- **Feature file structure.** Every line of every file in `docs/features/*.md` was classified as a feature title, scenario heading, step, table row, other heading, HTML comment, rule line or prose: 69 titles, 581 scenarios, 1,819 steps in the `**Keyword**` form, no table rows, no other headings, 5 HTML comments and 17 prose lines. The 100 references are the lines outside `docs/features/` that contain the string `docs/features`, in 12 directories. The migration script's validation counts come from this measurement.
 - **Test functions.** Lines matching `def test_` in `tests/*.py`, summed; parametrised cases are not expanded. The suite's own report of passing cases (2,819) includes them.
 - **What the measurements cannot show.** Client repository bug rates, whether a referenced test actually asserts the scenario, and the cost of the whole suite in client repositories.
 
@@ -372,4 +445,4 @@ All measurements are of `main` on 2026-12-11 and can be repeated.
 
 - Standards: STD-PROC-005, STD-PROC-008, STD-PROC-012, STD-PROC-013, STD-PROC-032 (`standards/process.json`); STD-TEST-001, STD-TEST-007, STD-TEST-011, STD-TEST-012 (`standards/testing.json`).
 - Process documents: `01_ai-first-product-engineering.md`, `04_ai-agile-implementation.md`.
-- Issues: #303 (test generation from Gherkin), #849 (pr-reviewer evaluation), #868 (wiring test), #873 (deterministic testing), #874 (agentic behaviour tests), #875 (`feature-to-tests`); fixes cited in section 2.1.
+- Issues: #236 (the July 2026 change to `docs/features/{feature}.md`), #759 (Gherkin parser), #771 (heading-level mismatch), #303 (test generation from Gherkin), #849 (pr-reviewer evaluation), #868 (wiring test), #873 (deterministic testing), #874 (agentic behaviour tests), #875 (`feature-to-tests`); fixes cited in section 2.1.
