@@ -1,6 +1,6 @@
 # Testing Strategy
 
-**Version:** 0.2  
+**Version:** 0.3  
 **Status:** Draft Process Standard  
 **Folder:** `docs/product/_process`
 
@@ -10,7 +10,7 @@
 
 This document defines how the repository tests what it builds, and how that closes the loop from product specification to executed tests and back from escaped defects to the specification.
 
-It is part of the end-to-end process design, not the orchestration tooling design. It defines the testing stage of our specific process. That process is codified in the `pipeline/pipeline.json` that ships with the orchestrator, in the standards under `standards/`, and in the scripts those steps run. The orchestrator (`docs/product/orchestrator/`) is a generic engine: it runs whichever process a repository's own `pipeline.json` defines. A client can implement a different process with different steps, and nothing here is a requirement of the orchestrator. Where the process relies on a capability of the orchestrator, that capability is generic and carries no testing meaning (section 5.6).
+It is part of the end-to-end process design, not the orchestration tooling design. It defines the testing stage of our specific process. That process is codified in the `pipeline/pipeline.json` that ships with the orchestrator, in the standards under `standards/`, and in the scripts those steps run. The orchestrator (`docs/product/orchestrator/`) is a generic engine: it runs whichever process a repository's own `pipeline.json` defines. A client can implement a different process with different steps, and nothing here is a requirement of the orchestrator. The process relies only on generic orchestrator capabilities that carry no testing meaning (section 5.6).
 
 The process standards in this folder describe the chain: product intent, capability, user story, Gherkin scenario, test, evidence (`01_ai-first-product-engineering.md`, `04_ai-agile-implementation.md`). The standards require it (STD-PROC-008, STD-PROC-012, STD-PROC-032, STD-TEST-007). This document defines the mechanism that makes it true.
 
@@ -176,63 +176,48 @@ Pull-request CI and every push to `main` run the whole suite: scope `all`, level
 - Epic and `blocked` issues and the `spike` classification are excluded, as `ci-gate` excludes them.
 - A client repository that has its own `pipeline/pipeline.json` runs the process that file defines, because the file replaces the shipped one in full. It may adopt these steps by copying them, change them, or use different ones; the orchestrator requires none of them. How a client repository determines its own scopes, coverage per scope and `lite` set is its own decision.
 
-### 5.4 Step specifications
+### 5.4 The new steps
 
-**`03_execute/feature-to-tests`** (script `scripts/feature-to-tests.sh`, which runs the generator)
+**`feature-to-tests`**
 
-| Item | Specification |
-| --- | --- |
-| Trigger and dependency | trigger label `create-pr:complete`; depends on `01_product_docs/create-pr`; `03_execute/coder` is triggered by `feature-to-tests:complete` and depends on it |
-| Git | commits to the issue branch in an isolated worktree (`git_ops.commit_after`) |
-| Exclusions | classification `spike`; labels `epic` and `blocked`; a wall-clock budget; `:skipped` releases it |
-| Scope | the feature files changed by the issue's merged docs PR (`issue-N-docs`); with no docs PR it completes with a note |
-| Artefact | the feature files used, the scenarios generated, the scenarios skipped as already realised by a hand-written test, and the steps left undefined |
-| Outcomes | `complete`; `blocked` with the reason if a feature file does not parse or the generator cannot run |
+- Generates product tests from the feature files changed by the issue's merged docs PR, and commits them to the issue branch before the coder starts. An issue with no docs PR has nothing to generate, and the step completes with a note.
+- Reports in an artefact the feature files used, the scenarios generated, the scenarios skipped as already realised by a hand-written test, and the steps left undefined.
+- Completes, or blocks with the reason when a feature file does not parse or the generator cannot run.
 
-The generator, `scripts/generate_tests_from_features.py`:
+The generator:
 
 - Parses `Feature`, `Background`, `Scenario`, `Scenario Outline` with `Examples`, steps and tags. A file that does not parse is reported with the file and line.
 - Writes one test per scenario and one case per Outline row. The name is stable and derived from the feature file and the scenario title, and the test records its source (file and title).
-- Binds each feature file to a BDD runner and gives each step a hand-written step definition, matched by its text. For Python the runner is pytest-bdd: the generator writes one binding module per feature file. A step with no definition gets a stub in the step module the coder owns, and its scenario fails with `undefined step: <text>`: red and visible, never skipped, and failing only that scenario.
+- Binds each feature file to the repository's BDD runner and each step to a hand-written step definition, matched by its text. A step with no definition gets a stub in the step module the coder owns, and its scenario fails with `undefined step: <text>`: red and visible, never skipped, and failing only that scenario.
 - Gives every generated test a `product` marker, and turns tags into further markers.
 - Skips a scenario already referenced by a hand-written test (a `# Scenario: <title>` comment) and lists it, so a scenario is never realised twice.
 - Puts generated files under one directory with a generated-file marker on the first line. They are never hand-edited; regeneration overwrites them and deletes the generated tests of scenarios that no longer exist.
 - Is idempotent: running it twice on unchanged features changes nothing.
-- Is the step's `script`, so a repository overrides it in its own `pipeline.json` for another language or runner. The step's contract is only: given the feature files, write generated tests under the generated directory and report what was done.
+- Is the step's script, so a repository overrides it in its own `pipeline.json` for another language or runner. The contract is only: given the feature files, write generated tests under the generated directory and report what was done.
 
 The coder is told that generated tests exist, that its job is to implement the step definitions and the code until they pass, and not to edit a generated file or write a behaviour test with no scenario. The pr-reviewer treats a red or undefined generated test as a blocking `tests` finding.
 
-**`03_execute/testing`** (script `scripts/testing.sh`)
+**`testing`**
 
-| Item | Specification |
-| --- | --- |
-| Trigger and dependency | trigger label `ci-gate:complete`; depends on `03_execute/ci-gate`; `03_execute/merge-conflict` is triggered by `testing:complete` and depends on it |
-| What it runs | `scripts/test.sh` in a throwaway worktree of the PR head, removed afterwards, with `test_scope` and `test_level` taken from the step's parameters; when `test_scope` is not set the script derives it from the issue's `component:` labels |
-| Artefact | a comment with the parameters used, the exit status, the tests run and the failing output |
-| Outcomes | as `ci-gate`: tests pass, `complete`; tests fail, `review`, which loops back to the coder through the review loop (`max_cycles` 3); it cannot run (no `scripts/test.sh`, a worktree failure), `blocked` with the reason |
-| Exclusions | classification `spike`; labels `epic` and `blocked`; a wall-clock budget; `:skipped` releases it |
-| Overrides | a repository's own `pipeline.json` overrides the command, the test-file glob, `test_scope` and `test_level` |
-| Bug issues | also runs revert-the-fix (section 7) |
+- Runs `scripts/test.sh` in a throwaway worktree of the PR head, removed afterwards, with `test_scope` and `test_level` from the step's parameters. When `test_scope` is not set it is derived from the issue's `component:` labels.
+- Posts an artefact with the parameters used, the exit status, the tests run and the failing output.
+- When the tests pass it completes; when they fail it returns the work to the coder through the review loop, bounded as for `ci-gate`; when it cannot run (no `scripts/test.sh`, a worktree failure) it blocks with the reason.
+- For a `bug` issue it also runs revert-the-fix (section 7).
+- A repository's own `pipeline.json` overrides the command, the test-file glob, `test_scope` and `test_level`.
 
 ### 5.5 The smoke test
 
 A test drives the orchestrator end to end against a fixture repository, so the sequence of steps is tested and not only each step:
 
-- The fixture repository uses real git. A fake `gh` executable on `PATH`, backed by in-memory repository state, stands in for GitHub, and a stub in place of the `claude` executable writes a scripted `result.json` for each step.
+- The fixture repository uses real git. Fake `gh` and `claude` executables placed first on the executable search path stand in for GitHub, backed by in-memory repository state, and for the agent, writing a scripted `result.json` for each step. The orchestrator launches both by name, so it uses them unchanged.
 - It covers the `standard-delivery` flow and an epic with two children, each in a headless spawn and in an `--interactive-result` run.
 - It asserts the final labels, the branches, the commits pushed and the closing announcements. It does not assert mock calls.
-- It fails on any `WARNING` that is not in a reviewed allowlist file under `tests/`.
+- It fails on any `WARNING` that is not in a reviewed allowlist.
 - It runs in CI on every pull request, and it fails when a regression in a mode-specific path is reintroduced.
 
-### 5.6 What the process relies on from the orchestrator
+### 5.6 The process and the orchestrator
 
-The process is written to need as little as possible from the orchestrator. It relies on these generic capabilities, none of which has testing meaning:
-
-- Script steps with a trigger label, dependencies, `commit_after`, a `review_loop`, exclusions and the `:skipped` label.
-- A step-level `parameters` map, passed to the script as environment variables. The orchestrator gives the values no meaning. The `testing` step uses it for `test_scope`, `test_level`, the test command and the test-file glob.
-- Calling `gh` and `claude` by name, so the smoke test can substitute them on `PATH`.
-
-The bug-only behaviour of `testing` is in its script, which reads the issue's classification. The scope default is in its script, which reads the issue's `component:` labels. The orchestrator is unaware of both.
+The process relies only on generic orchestrator capabilities: script steps with triggers, dependencies, commits, a review loop and a skip label, and a step-level `parameters` map that the orchestrator passes to the script as environment variables and gives no meaning. The `testing` step uses the map for `test_scope`, `test_level`, the test command and the test-file glob. Everything specific to testing is in the scripts: the bug-only behaviour reads the issue's classification, and the scope default reads the issue's `component:` labels.
 
 ---
 
