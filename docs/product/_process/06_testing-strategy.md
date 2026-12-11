@@ -10,9 +10,11 @@
 
 This document defines how the repository tests what it builds, and how that closes the loop from product specification to executed tests and back from escaped defects to the specification.
 
-The process standards in this folder already describe the chain: product intent, capability, user story, Gherkin scenario, test, evidence (`01_ai-first-product-engineering.md`, `04_ai-agile-implementation.md`). The standards require it (STD-PROC-008, STD-PROC-012, STD-PROC-032, STD-TEST-007). What is missing is the mechanism that makes it true. This document sets the approach so that the work already proposed in issues #303, #849, #868, #873, #874 and #875 is one design, not six.
+It is part of the end-to-end process design, not the orchestration tooling design. It defines the testing stage of our specific process. That process is codified in the `pipeline/pipeline.json` that ships with the orchestrator, in the standards under `standards/`, and in the scripts those steps run. The orchestrator itself (`docs/product/orchestrator/`) is a generic engine: it runs whichever process a repository's own `pipeline.json` defines. A client can implement a different process, with different steps, and nothing here is a requirement of the orchestrator. Where this process needs the orchestrator to do something new, that is a generic capability with no testing meaning, and it is listed in section 7.6 so that it can be specified in the orchestrator design.
 
-It is a design for review. It changes no code, pipeline, standard or issue. Section 14 lists what is decided and what is still open.
+The process standards in this folder already describe the chain: product intent, capability, user story, Gherkin scenario, test, evidence (`01_ai-first-product-engineering.md`, `04_ai-agile-implementation.md`). The standards require it (STD-PROC-008, STD-PROC-012, STD-PROC-032, STD-TEST-007). What is missing is the mechanism that makes it true. This document sets one approach for it. It supersedes the draft requirements in issues #303, #873, #874, #875 and #879, which are closed in favour of #876 and mapped in Appendix C.
+
+It is a design for review. It changes no code, pipeline or standard. Section 14 lists what is decided and what is still open.
 
 ---
 
@@ -30,6 +32,7 @@ The criteria come first so the strategy can be checked against them, not against
 | C-6 | **Deterministic where possible.** A model is used only for what a script cannot do: writing assertion logic, and judging whether a failure is for the right reason. |
 | C-7 | **Tool-agnostic.** A client repository can use its own language and runner behind one interface. |
 | C-8 | **Incremental.** No mass rewrite of existing tests or feature files. |
+| C-9 | **Process, not tooling.** Testing behaviour lives in the process: the shipped `pipeline.json`, the standards and the scripts. The orchestrator gains only generic capabilities, and a client can run a different process on the same orchestrator. |
 
 ---
 
@@ -240,11 +243,11 @@ STD-PROC-032 states the drift rule already; these are its enforcement.
 
 ---
 
-## 7. How it fits the pipeline
+## 7. How the process is codified in the shipped pipeline
 
 ### 7.1 The flow
 
-The relevant part of `standard-delivery`, with the new steps marked:
+The testing stage is part of the `standard-delivery` flow in the shipped `pipeline.json`. These are steps of our process, expressed in the generic step format the orchestrator already runs. The relevant part of the flow, with the new steps marked:
 
 ```text
 prd-writer -> create-docs-pr -> prd-docs-updater -> merge-docs-pr -> create-pr
@@ -274,7 +277,7 @@ Pull-request CI and every push to `main` run the whole suite: scope `all`, level
 
 - A hotfix has no docs PR, so `feature-to-tests` completes with a note. It still runs `testing`.
 - Epic and `blocked` issues and the `spike` classification are excluded, as `ci-gate` excludes them.
-- A client repository that has its own `pipeline/pipeline.json` replaces the shipped one in full, so it adds the steps and sets its own parameters there. How a client repository determines its own scopes, coverage per scope and `lite` set is its own decision and is outside this strategy. Adopting this in existing client repositories is tracked in those repositories.
+- A client repository that has its own `pipeline/pipeline.json` runs the process that file defines, because the file replaces the shipped one in full. It may adopt these steps by copying them, change them, or use different ones; the orchestrator requires none of them. How a client repository determines its own scopes, coverage per scope and `lite` set is its own decision and is outside this strategy. Adopting this process in existing client repositories is tracked in those repositories.
 
 ### 7.4 Step specifications
 
@@ -308,7 +311,7 @@ The coder and pr-reviewer instructions that go with it: the coder is told that g
 | Item | Specification |
 | --- | --- |
 | Trigger and dependency | trigger label `ci-gate:complete`; depends on `03_execute/ci-gate`; `03_execute/merge-conflict` is triggered by `testing:complete` and depends on it |
-| What it runs | `scripts/test.sh` in a throwaway worktree of the PR head, removed afterwards, with the `test_scope` and `test_level` declared on the step |
+| What it runs | `scripts/test.sh` in a throwaway worktree of the PR head, removed afterwards, with `test_scope` and `test_level` taken from the step's parameters (section 7.6); when `test_scope` is not set the script derives it from the issue's `component:` labels |
 | Artefact | a comment with the parameters used, the exit status, the tests run and the failing output |
 | Outcomes | as `ci-gate`: tests pass, `complete`; tests fail, `review`, which loops back to the coder through the review loop (`max_cycles` 3); it cannot run (no `scripts/test.sh`, a worktree failure), `blocked` with the reason |
 | Exclusions | classification `spike`; labels `epic` and `blocked`; a wall-clock budget; `:skipped` releases it |
@@ -324,6 +327,21 @@ A test drives the orchestrator end to end against a fixture repository, so the s
 - It asserts the final labels, the branches, the commits pushed and the closing announcements. It does not assert mock calls.
 - It fails on any `WARNING` that is not in a reviewed allowlist file under `tests/`.
 - It runs in CI on every pull request, and it must fail when a #865-style regression is deliberately reintroduced.
+
+### 7.6 What the process needs from the orchestrator
+
+The process above is written to need as little as possible from the orchestrator. Each need is stated here, with whether it exists, so that anything missing is specified in the orchestrator design (`docs/product/orchestrator/`) as a generic capability and raised as its own change.
+
+| Need | Status | Notes |
+| --- | --- | --- |
+| Script steps with a trigger label, dependencies, `commit_after`, a `review_loop`, exclusions and the `:skipped` label | exists | `ci-gate`, `create-pr` and `merge-docs-pr` already work this way |
+| Passing parameters to a script step (`test_scope`, `test_level`, the test command, the test-file glob) | **does not exist** | The step schema has `additionalProperties: false` and no parameter or environment field. A generic step-level `parameters` map, passed to the script as environment variables, is needed. The orchestrator gives the values no meaning. |
+| Running a step only for bug issues | not needed | `exclude_classifications` exists; the `testing` script reads the issue's classification and skips revert-the-fix itself, so the orchestrator stays unaware of it |
+| Deriving the scope from the issue's `component:` labels | not needed | the script reads the labels; the orchestrator is not involved |
+| Checking generated files in CI | exists | the generated-artifacts freshness workflow |
+| A smoke test that substitutes `gh` and `claude` on `PATH` | to verify | it works only if the orchestrator calls both by name and not by absolute path; this is checked when the smoke test is built |
+
+A change to the orchestrator that this table calls for is specified in the orchestrator design, in generic terms, and does not mention testing.
 
 ---
 
@@ -449,7 +467,7 @@ No targets are set here. They are set once the baselines are measured, so that a
 | D-3 | Unit tests are written by the coder; product tests are an output of the design process generated from features | stated in review |
 | D-4 | There are at least two test parameters: `test_scope` and `test_level` | stated in review |
 | D-5 | How a client repository determines its scopes, coverage and `lite` set is its own decision, not designed here | stated in review |
-| D-6 | The orchestrator is a configurable CI: checks are configured steps in `pipeline.json`, not separate workflows | stated in review |
+| D-6 | The orchestrator is a generic engine and a configurable CI. Our process is the shipped `pipeline.json`, and testing steps are steps of that process, not orchestrator features. A client can implement different processes and steps. | stated in review |
 | D-7 | A standard default test command exists, so no per-repository setting is needed in the common case | stated in review |
 | D-8 | The merge gate runs scope `all`, level `full` | proposed in this document, not yet confirmed |
 | D-9 | The `testing` step defaults to `lite`; the command defaults to `full` | proposed in this document, not yet confirmed |
@@ -458,6 +476,7 @@ No targets are set here. They are set once the baselines are measured, so that a
 | D-12 | The existing feature files are converted by a one-off migration script, run manually | stated in review |
 | D-13 | Feature files are organised under capability folders | stated in review |
 | D-14 | The new steps, `feature-to-tests` and `testing`, are deterministic script steps; a model is not used to generate tests or to run them | #303 left placement open; decided here from D-2 and C-6 |
+| D-15 | The testing strategy belongs to the end-to-end process design (`docs/product/_process/`), not the orchestrator tooling design; the orchestrator design records only the generic capabilities it needs (section 7.6) | stated in review |
 
 ### 14.2 Points needing a decision
 
@@ -472,6 +491,7 @@ No targets are set here. They are set once the baselines are measured, so that a
 | P-7 | How does a new issue name its capability? | `prd-docs-updater` reads it from a `capability:` label, the same way #236 proposed an explicit `feature:` label, and blocks with a named reason when it is absent, not guessing. |
 | P-8 | Do the feature files stay under `docs/features/` or move to a new root such as `bdd/`? | Stay. About 100 references already point at `docs/features/`, so only the path below it changes. The process documents' `bdd/` paths are examples. |
 | P-9 | #303 proposed detecting the technology stack and choosing the Gherkin runner from it. Should the pipeline detect the stack, or should a repository declare its generator? | Declare. A repository names its generator as the `script` of the step in its own `pipeline.json`, which already replaces the shipped definition in full, so no detection logic is added to the orchestrator and there is nothing to mis-detect. The default is the pytest generator. The runners #303 listed remain candidates for a repository's own generator: pytest-bdd and behave for Python, cucumber-js and jest-cucumber for JavaScript and TypeScript, SpecFlow for .NET, and cucumber-ruby for Ruby. This departs from #303's proposal and is recorded here so the departure is a decision. |
+| P-10 | How does a script step receive its parameters? | A generic `parameters` map on a step, passed to the script as environment variables (section 7.6). It is an orchestrator change specified in the orchestrator design and raised as its own issue; the process depends on it for `test_scope` and `test_level`, and until it exists the script falls back to the documented defaults. |
 ---
 
 ## 15. Roadmap
@@ -481,7 +501,7 @@ The work maps onto the existing issues. Waves are ordered by dependency, not by 
 | Wave | Content | Issues | Depends on |
 | --- | --- | --- | --- |
 | 0 | Agree this strategy. The earlier issues #873, #874, #875, #879 and #303 are closed and superseded by #876; their requirements are carried in this document (Appendix C), and implementation issues are raised from the waves below | #876 (this document) | none |
-| 1 | The standard test command and test-type definitions; this repository adopts `scripts/test.sh`; the `testing` step with revert-the-fix | to be raised from #873's draft requirements R1, R2, R2a, R3 and R9, and #875's R7 | wave 0 |
+| 1 | The generic step `parameters` map in the orchestrator (section 7.6); the standard test command and test-type definitions; this repository adopts `scripts/test.sh`; the `testing` step with revert-the-fix | a new orchestrator issue for the `parameters` map; the rest to be raised from #873's draft requirements R1, R2, R2a, R3 and R9, and #875's R7 | wave 0 |
 | 2 | Migrate the existing feature files and unapproved open issues with the one-off script, then the follow-up changes to `prd-writer`, `prd-docs-updater`, the measurement script, the standards and the references | #878 (the script); the `prd-writer` change from #879's draft requirements | wave 0 |
 | 3 | `feature-to-tests`: the generator, the step, the freshness check, the coder and reviewer instructions | to be raised from #875 and #303 | waves 0, 1 and 2 |
 | 4 | The smoke test, parity scenarios, fail-loud changes, the call-site rule, the bug-template fields | to be raised from #873's R4 to R8 | wave 3 for parity scenarios; the rest independent |
@@ -500,6 +520,7 @@ Waves 4 and 5 can run in parallel with waves 2 and 3 where noted.
 - Merge or extend semantics for a repository's own `pipeline/pipeline.json`; today it replaces the shipped one in full.
 - Inferring scope from the diff. Scope here is the declared component.
 - Targets for the measures in section 13.
+- The orchestrator changes listed in section 7.6, which are specified in the orchestrator design and raised separately.
 - Deterministic orchestrator tests that need a model in the loop; those belong to the agent-behaviour harness (section 11).
 - Changing an agent prompt as a result of an agent-behaviour case.
 
