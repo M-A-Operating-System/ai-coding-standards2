@@ -18,6 +18,7 @@ The objective is continuous independent assurance that the full product is adequ
 3. An operational end-to-end SDLC already performs unit, feature, integration and regression testing for forward-path development.
 4. Independent agentic QA operates separately from SDLC release management and tollgate processes.
 5. Findings enter the existing SDLC issue pipeline and remain subject to existing human approval and prioritization controls.
+6. Continuous independent assurance is an out-of-band operating process, not a continuously running agent or an SDLC pipeline stage. It may execute through scheduled batches, event-driven triggers and on-demand runs, while remaining independent of development and release workflows.
 
 ## Objects of Assurance
 **Product definition assurance:** Assess completeness, internal consistency, traceability and testability of the approved product definition. Report ambiguities and missing criteria as specification issues; do not invent requirements.
@@ -39,6 +40,8 @@ flowchart TD
     H --> I[Deployed product]
     I --> C
 ```
+
+The assurance capability operates as a parallel, out-of-band loop. Scheduled, event-triggered and on-demand executions instantiate testing agents when work is available; persistent knowledge, coverage history and findings are retained between runs. Continuous assurance does not imply continuous agent execution or token consumption.
 
 The assurance capability autonomously determines test journeys and scenarios, maintains evidence and coverage history, and records observed behavior against the authoritative definition. It may consult existing SDLC tests for context but is not limited to reproducing their coverage.
 
