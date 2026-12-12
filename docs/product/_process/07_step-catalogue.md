@@ -32,7 +32,7 @@ For example, a soft-delete feature can use the same parameterised read binding f
 
 ## 3. Test library structure
 
-Approved specifications follow Product → Capability → Feature. Executable support follows the repository's test runner and can be reused by several features. The repository root identifies the product.
+Approved specifications follow Product → Capability → Feature. The PDLC uses the same layout for specifications of its own workflow behaviour, as illustrated in the [Testing Strategy](06_testing-strategy.md#57-verifying-the-pdlc-itself). Executable support follows the repository's test runner and can be reused by several features. The repository root identifies the product.
 
 ```text
 <product-repository>/
