@@ -181,6 +181,20 @@ The process relies only on generic orchestrator capabilities: script steps with 
 
 ---
 
+### 5.7 Verifying the PDLC itself
+
+The PDLC's own product features use the same Gherkin and evidence model. For **Product Verification → Test Design Before Build**, start a fixture repository from a known process version with an approved PDD containing a scenario and an outline. Run the candidate shipped workflow through its normal entry point and assert observable gate decisions.
+
+| Fixture condition | Expected workflow result |
+| --- | --- |
+| The approved design contains a scenario and an outline with two examples | The inventory contains the three expected concrete case IDs. |
+| An approved case has an unresolved binding | Test design validation blocks and the coder does not start. |
+| The bindings resolve and test design validation succeeds | The workflow permits the coder to start and records the validation evidence. |
+| Full CI omits a required case or reports results from an older revision | The merge gate stays closed and identifies the missing or stale evidence. |
+| All required cases pass on the revision being merged | The case-evidence check passes for that revision. |
+
+These are proposed acceptance cases for the PDLC feature. Engine smoke tests can reuse the fixture to exercise sequencing and modes. Agent behaviour tests cover how an agent responds to a given input. Record the candidate revision, the process version governing the change, and the case results.
+
 ## 6. The two test parameters
 
 Every repository exposes one command, `scripts/test.sh`, with two parameters and optional test paths. It is a rule in `standards/testing.json`.
