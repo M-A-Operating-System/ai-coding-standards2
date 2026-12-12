@@ -2,7 +2,7 @@
 
 **Version:** 1.0  
 **Status:** Draft Process Standard  
-**Folder:** `docs/_process`
+**Folder:** `docs/product/_process`
 
 ---
 
@@ -147,8 +147,8 @@ Examples:
 | Artifact | Codified Form |
 | --- | --- |
 | Product Overview | Markdown with stable sections |
-| Product Module | Markdown or YAML |
-| Product Component | Markdown or YAML |
+| Product Feature | Markdown or Gherkin |
+| Implementation Component | Markdown or YAML |
 | Capability | YAML with optional Markdown narrative |
 | Roadmap | YAML |
 | BDD Specification | Gherkin |
@@ -207,11 +207,9 @@ Test Specification
     ↓
 BDD Scenario
     ↓
+Feature
+    ↓
 Capability
-    ↓
-Component
-    ↓
-Module
     ↓
 Product Document
 ```
@@ -249,8 +247,8 @@ The graph is formed by relationships between artifacts.
 Core nodes include:
 
 - Product
-- Module
-- Component
+- Feature
+- Implementation component
 - Capability
 - Outcome
 - Phase
@@ -265,9 +263,9 @@ Core nodes include:
 
 Core relationships include:
 
-- Product contains Module
-- Module contains Component
-- Component contains Capability
+- Product defines capabilities
+- Capability contains features
+- Features exercise implementation components
 - Outcome requires Capability
 - Phase contains Outcome
 - Capability is verified by BDD Specification
@@ -284,7 +282,7 @@ The repository does not require a separate graph database to begin using this mo
 
 The desired state is the product that should exist.
 
-It is defined through product documentation, modules, components, capabilities, and outcomes.
+It is defined through product documentation, capabilities, features, and outcomes.
 
 The current state is what actually exists.
 
@@ -380,6 +378,12 @@ issue is the tracked gap until the code lands.
 The test-design check verifies execution readiness after product approval. A change to the approved behaviour goes back to the product approver. The [Testing Strategy](06_testing-strategy.md) defines the checks and evidence, and [Step Definitions and Bindings](07_step-catalogue.md) describes the test library.
 
 ---
+
+## Changing the PDLC
+
+For a change to the PDLC itself, record the approved design revision and the active process version governing the work. Run the candidate pipeline and its gates in an isolated fixture repository. The active merge policy governs approval of the candidate. A candidate gate cannot waive an active requirement.
+
+At release, record the PDLC version and source revision, compatibility with supported runner and pipeline configurations, and any migration or rollback instructions. Repositories using their own pipeline adopt the change explicitly. Record deployment or adoption validation against the version actually in use The product owner reviews defects, rework, and user feedback against the affected capability and feature and decides what to prioritise. This is a human-led process. Automated self-improvement is outside the implemented capability set.
 
 ## Governance
 
