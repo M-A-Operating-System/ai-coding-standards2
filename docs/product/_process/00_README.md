@@ -205,8 +205,8 @@ The graph is not separate from the repository. The graph is encoded in the repos
 | `03_roadmap-specification.md` | Defines how roadmap progress is calculated from capability evidence |
 | `04_ai-agile-implementation.md` | Defines the AI-first implementation loop |
 | `05_product-architecture-and-technical-architecture.md` | Defines how product architecture and technical architecture operate in parallel |
-| `06_testing-strategy.md` | Defines how the repository tests what it builds and closes the loop from specification to executed tests |
-| `07_step-catalogue.md` | Defines how scenario steps get their meaning from a design-owned catalogue and generic executors, so product tests are generated without hand-written step definitions |
+| `06_testing-strategy.md` | Defines the flow from approved Gherkin through case compilation, test design, execution, and evidence |
+| `07_step-catalogue.md` | Defines the test library structure and the contract for reusable step bindings across runners |
 
 These documents are complementary and should be read together.
 
