@@ -383,7 +383,9 @@ The test-design check verifies execution readiness after product approval. A cha
 
 For a change to the PDLC itself, record the approved design revision and the active process version governing the work. Run the candidate pipeline and its gates in an isolated fixture repository. The active merge policy governs approval of the candidate. A candidate gate cannot waive an active requirement.
 
-At release, record the PDLC version and source revision, compatibility with supported runner and pipeline configurations, and any migration or rollback instructions. Repositories using their own pipeline adopt the change explicitly. Record deployment or adoption validation against the version actually in use The product owner reviews defects, rework, and user feedback against the affected capability and feature and decides what to prioritise. This is a human-led process. Automated self-improvement is outside the implemented capability set.
+At release, record the PDLC version and source revision, compatibility with supported runner and pipeline configurations, and any migration or rollback instructions. Repositories using their own pipeline adopt the change explicitly. Record deployment or adoption validation against the version actually in use.
+
+The product owner reviews defects, rework, and user feedback against the affected capability and feature and decides what to prioritise. This is a human-led process. Automated self-improvement is outside the implemented capability set.
 
 ## Governance
 
