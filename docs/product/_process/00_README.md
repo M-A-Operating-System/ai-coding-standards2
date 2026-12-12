@@ -2,13 +2,15 @@
 
 **Version:** 1.0  
 **Status:** Draft Process Standard  
-**Folder:** `docs/_process`
+**Folder:** `docs/product/_process`
 
 ---
 
 ## Purpose
 
-This folder defines the process standards for an AI-first product engineering repository.
+This folder defines the desired behaviour of the **Product-Led Design and Software Development Lifecycle (PDLC)**. The PDLC is a product used by product owners, engineers, and reviewers to turn product intent into approved, implemented, verified, and released changes.
+
+The shipped pipeline, standards, agent instructions, scripts, and evidence formats implement the PDLC. The generic orchestrator executes repository configuration. Repositories can adopt the shipped process or supply their own pipeline. Changes to the PDLC are managed as product changes. Automated self-improvement is outside the implemented capability set. Feedback is reviewed by the product owner, who decides whether to propose a change.
 
 This repository is not intended to be a loose collection of documents, tickets, code, tests, and reports. It is intended to operate as a codified product knowledge system where humans define intent and provide oversight, while AI systems perform much of the analysis, generation, implementation, verification, and reporting work.
 
@@ -59,63 +61,11 @@ The AI role shifts from assistant-at-the-edge to active execution engine operati
 
 ---
 
-## Linear Product Knowledge Chain
+## Product and implementation hierarchies
 
-All product engineering artifacts should fit into a single linear knowledge chain.
+The product hierarchy is **Product → Capability → Feature**. A feature owns its scenarios and concrete test cases. The implementation hierarchy is **Product → Component → File → Function**. A feature can exercise several components through their supported interfaces. Stable case IDs connect the approved behaviour to evidence even when the code moves.
 
-```text
-Product Intent
-    ↓
-Product Documentation
-    ↓
-Modules
-    ↓
-Components
-    ↓
-Capabilities
-    ↓
-BDD Specifications
-    ↓
-Test Specifications
-    ↓
-Implementation
-    ↓
-Evidence
-```
-
-This chain is intentionally linear.
-
-The process should not require teams to reverse engineer product intent from source code, infer specifications from tests, or manually reconcile roadmap status from delivery tickets. Each artifact should be generated from, linked to, or traceable back to the artifact that preceded it.
-
-The same chain can also be traversed backward.
-
-```text
-Evidence
-    ↓
-Test Specification
-    ↓
-BDD Specification
-    ↓
-Capability
-    ↓
-Component
-    ↓
-Module
-    ↓
-Product Documentation
-    ↓
-Product Intent
-```
-
-This backward traceability is what allows AI systems and human reviewers to answer questions such as:
-
-- Why does this code exist?
-- Which capability does this test verify?
-- Which business outcome is impacted by this failure?
-- Which roadmap phase is blocked by this missing capability?
-- Which product document originally described this behavior?
-
----
+For this product, **PDLC → Product Verification → Test Design Before Build** is a feature. Its implementation spans the shipped pipeline, case compiler, test-writing instructions, and evidence validation. A fixture repository can verify the feature by driving an approved change through the workflow and checking the gate decisions. See the [worked example](06_testing-strategy.md#57-verifying-the-pdlc-itself).
 
 ## Machine Readable and Human Readable
 
@@ -130,7 +80,7 @@ Recommended artifact forms include:
 | Artifact | Recommended Form |
 | --- | --- |
 | Product Documentation | Markdown with stable headings and identifiers |
-| Module Definitions | Markdown and/or YAML |
+| Feature Definitions | Markdown and native Gherkin |
 | Component Definitions | Markdown and/or YAML |
 | Capability Definitions | YAML with companion Markdown where needed |
 | Roadmaps | YAML, generated Markdown |
@@ -181,10 +131,8 @@ Every major artifact should have a stable identifier and explicit links to adjac
 
 Examples:
 
-- A product document references modules.
-- A module references components.
-- A component references capabilities.
-- A capability references BDD specifications.
+- A product defines capabilities, and a capability defines features.
+- A feature references its Gherkin specifications and the interfaces or components it exercises.
 - A BDD specification references test specifications.
 - A test produces evidence.
 - An outcome references capabilities.
