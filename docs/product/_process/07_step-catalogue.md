@@ -24,7 +24,7 @@ An observation must distinguish an assertion failure from an unreadable response
 
 ## 2. Handoff and validation
 
-The `pdd-writer` authors the approved scenarios and expected outcomes. The `test-writer` registers those scenarios with the chosen runner where needed, reuses existing bindings, and adds missing fixtures and bindings. If the test requires a product interface still to be built, record the interface, what the test will observe, and the comparison that earns a pass. If test design exposes an unresolved product decision, return the scenario to PDD approval.
+The `test-writer` takes the approved scenarios, registers them where the runner requires it, and reuses or adds bindings and fixtures. If the test requires a product interface still to be built, record the interface, what the test will observe, and the comparison that earns a pass. If test design exposes an unresolved product decision, return the scenario to PDD approval.
 
 During test design, verify case discovery and unique step resolution with the actual runner or a validator that applies its matching rules. Run cases before implementation where the environment and interface are available. A product assertion can show that the approved behaviour is missing. An undefined step, ambiguous binding, or fixture failure requires test rework. CI must execute the approved cases against the implementation and correlate their results to stable case IDs.
 
