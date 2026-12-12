@@ -70,6 +70,8 @@ It does not say which framework, service, database, or deployment model should b
 
 ---
 
+Each shipped product has its own capability and feature hierarchy. The Orchestration Harness owns generic execution behaviour such as enforcing configured dependencies. The PDLC owns the delivery policy, such as requiring test design validation before implementation for its standard delivery flow. The PDLC's dependence on the harness is an integration between products. A feature remains under the product that defines its behaviour.
+
 ## Technical Architecture
 
 Technical architecture defines the engineering approach used to implement capabilities. The implementation hierarchy is **Product → Component → File → Function**. A feature can span several components. Map the feature to the relevant interfaces or components and use file and function references for change impact and diagnosis.
