@@ -112,22 +112,7 @@ AI works best when each step has a clear upstream input and a clear downstream o
 
 ## AI-First Delivery Loop
 
-The recommended loop is:
-
-```text
-1. Human defines or updates product intent.
-2. AI derives or updates capabilities.
-3. Human reviews and approves capabilities.
-4. AI generates BDD specifications.
-5. Human reviews and approves BDD.
-6. AI generates tests and implementation plans.
-7. AI implements code changes.
-8. AI executes verification.
-9. Human reviews evidence.
-10. Roadmap and traceability reports are generated.
-```
-
-This loop preserves human control while allowing AI to do the work.
+The [AI-First Delivery Loop](01_ai-first-product-engineering.md#ai-first-delivery-loop) defines the sequence and approval points. Implementation starts after approved design publication, case compilation, and test design validation.
 
 ---
 
@@ -181,20 +166,11 @@ BDD should remain understandable by product, engineering, QA, and AI systems.
 
 ---
 
-## Test Specification Generation
+## Test Case Preparation
 
-Test specifications should be generated from BDD scenarios.
+The approved Gherkin feature file defines the test cases. Cucumber compiles the scenarios and example rows into a concrete case inventory. The `test-writer` registers the cases where required and prepares or reuses runner bindings and fixtures. Test design validation precedes coding. An ambiguity in approved behaviour returns to PDD review.
 
-Each test should be traceable to:
-
-- BDD feature
-- BDD scenario
-- Capability
-- Component
-- Module
-- Outcome where applicable
-
-Tests should produce structured evidence that can be consumed by reports and AI systems.
+Each result is traceable to the approved case ID, feature, capability, and tested revision. See the [Testing Strategy](06_testing-strategy.md) for the pipeline and evidence contract.
 
 ---
 
