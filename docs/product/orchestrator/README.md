@@ -1,55 +1,15 @@
-# AI Agile — Product Documentation
-
-**AI Agile** is a complete, self-contained agentic framework for a
-product-led software development lifecycle, delivered as a single git
-submodule. Specialised AI agents move every change from a single GitHub
-issue through to shipped, tested, documented code — with humans approving at
-well-defined gates. Everything runs on GitHub: issues, labels, comments,
-branches, and PRs. There is no sidecar database, no separate dashboard, and
-no hidden state. A consuming repo drops the submodule in and inherits the
-whole lifecycle; this repo stays the sole definition of every agent,
-pipeline stage, gate, and standard. The only thing a project owns locally is
-its ADRs — the exceptions it records against the centrally-defined standards.
-
----
-
-## New here? Start here
-
-Read these four, in this order, and you will understand the system:
-
-1. **[The 60-second summary](#the-60-second-summary)** below — the whole
-   loop in one paragraph.
-2. **[PRODUCT.md](PRODUCT.md#vision)** — the problem this solves and what
-   the orchestrator promises (the *why* and the *what*).
-3. **[lifecycle.md](lifecycle.md)** — the five phases, then its
-   [End-to-end happy path](lifecycle.md#end-to-end-happy-path) section,
-   which walks one ticket from issue to merged PR (the *how*).
-4. **[glossary.md](glossary.md)** — keep it open; the other docs assume the
-   terms it defines (gate, sentinel, work item, `:wip`, session, …).
-
-Want to skip straight to running something? See **[quick-start.md](quick-start.md)**
-for the shortest path to a first pipeline run.
-
-Then read **[PRODUCT.md](PRODUCT.md#personas)** to find your own role, and
-dip into the reference docs below as you need them. You do **not** need to
-read all of them in order to get started.
-
----
+# Orchestration Harness
 
 ## The 60-second summary
 
-Every change starts as a GitHub issue. The **orchestrator** — a
-deterministic Python program — reads the status **labels** on that issue,
-identifies which **agent** is eligible to run next based on the dependency
-graph in [`pipeline/pipeline.json`](../../../pipeline/pipeline.json), and
-invokes it. Each agent does one job and produces a single artefact — a PRD,
-a design, a PR, a retrospective — then either marks itself complete or
-requests human review. Humans approve at **gates** by applying a label;
-they never edit the agent's work to push it through. Every transition is
-appended to an immutable **audit log**. Code is held to **standards**
-declared in machine-readable JSON, and recurring violations feed the next
-iteration of those standards. The whole loop is transparent, resumable, and
-auditable on GitHub alone.
+The Orchestration Harness runs configured AI-enabled workflows. It reads GitHub work-item state and the pipeline dependencies, selects the next eligible step, and records the result. Agents and scripts do the work. People approve changes at the configured gates.
+
+## New here? Start here
+
+- [Product design](PRODUCT.md) defines the harness's responsibilities, step contract, and guarantees.
+- [Workflow reference](lifecycle.md) shows the standard flow in action.
+- [Quick start](quick-start.md) gets a repository running.
+- [PDLC design](../_process/00_README.md) describes the specific delivery process shipped with the harness.
 
 ---
 
