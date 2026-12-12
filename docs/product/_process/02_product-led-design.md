@@ -248,7 +248,7 @@ Capability
     ↓
 Approved Issue (Gherkin scenarios) -- single approval gate
     ↓
-Feature File (docs/features/{feature}.md)
+Feature File (docs/features/{capability}/{feature}.feature)
     ↓
 Test
     ↓
@@ -321,7 +321,7 @@ Search Public Trees
 Approved Issue (Gherkin scenario, authored for human review):
 Scenario: Search returns matching public trees by keyword
 
-Copied on approval to Feature File (docs/features/search-public-trees.md):
+Copied on approval to Feature File (docs/features/public-repository/search-public-trees.feature):
 Feature: Search Public Trees
   Scenario: Search returns matching public trees by keyword
 ```
@@ -377,11 +377,11 @@ Recommended workflow:
 4. Human reviews and approves the structure.
 5. AI drafts an issue with capability-derived Gherkin scenarios.
 6. Human reviews and approves the issue -- capability scope and scenarios approved together.
-7. AI copies the approved scenarios into docs/features/{feature}.md.
-8. The feature file becomes the basis for test and implementation work.
+7. AI copies the approved scenarios into docs/features/{capability}/{feature}.feature.
+8. The approved feature file feeds case compilation and test design before implementation.
 ```
 
-This workflow keeps humans in control of intent and approval while using AI to perform analysis and generation.
+See the [AI-First Delivery Loop](01_ai-first-product-engineering.md#ai-first-delivery-loop) for the handoff from approved design through release.
 
 ---
 
