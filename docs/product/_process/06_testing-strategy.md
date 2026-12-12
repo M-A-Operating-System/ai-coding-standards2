@@ -32,17 +32,16 @@ The design meets all of these. Each is a requirement on the design, and the sect
 
 ## 2. Kinds of test
 
-Five kinds of test differ in who writes them, what they are derived from, and what they are for.
+Unit and product tests describe what is verified. End-to-end regression describes coverage of existing workflows across components and modes. Conformance checks inspect artefacts against rules. Agents are test targets within this model.
 
 | Kind | Tests | Derived from | Written by | Fails before the work | Runs |
 | --- | --- | --- | --- | --- | --- |
 | **Unit test** | a unit of code (function, class, module) in isolation, with external boundaries faked | the code and the issue's requirements | the coder, by hand | not required | every cycle |
 | **Product test** | observable product behaviour through the real entry point | exactly one feature scenario (or one Outline row) | authored in Gherkin by `pdd-writer`; bound by `test-writer` (`07_step-catalogue.md`) | verified where the case can run before implementation | every cycle |
 | **End-to-end regression test** | the orchestrator end to end on a fixture repository, in each execution mode | the flows in `pipeline.json` | the coder, by hand | not required | every cycle |
-| **Agent behaviour test** | what a real agent does on a fixed situation, asserted on its tool-call trace | recorded real failures and the agent's contract | the coder, by hand | not required | on prompt change and nightly |
-| **Conformance test** | that a prompt, schema or document contains what a rule requires | the rule | the coder, by hand | not required | every cycle |
+| **Conformance check** | that an artefact satisfies a declared schema, standard, or structural rule | the rule | the coder, by hand | not required | every cycle |
 
-Unit tests make a change safe to make. Product tests prove that what was specified was built. End-to-end regression tests prove the parts work together in every mode. Agent behaviour tests prove an agent does what its prompt claims. Conformance tests keep text the system depends on from being edited away.
+Unit tests make a change safe to make. Product tests prove that what was specified was built. End-to-end regression tests exercise existing workflows across modes. Conformance checks verify required artefact properties.
 
 ### 2.1 Unit tests and product tests are a hybrid
 
@@ -55,9 +54,11 @@ A product test executes an approved scenario or outline example through the repo
 - Generated product tests carry a `product` marker. Unit tests need none.
 - Unit tests are not drift. STD-PROC-032 excludes tests that have no product scenario.
 
-### 2.2 Conformance and other non-behavioural tests
+### 2.2 Conformance checks
 
-A conformance test checks text or structure, not behaviour: that a prompt contains a rule, that a document has a section, that a schema accepts what a step writes. It is not a product test and is not generated, and it keeps a lighter trace that a script checks. Each names the scenario or standard it realises in a comment of the form `# Scenario: <title>` or `# Rule: <standard id>`, and a script checks that every such reference resolves to an existing scenario or standard.
+A conformance check inspects an artefact directly against a rule. For example, validate a pipeline configuration against its schema or check that a prompt contains a required instruction. A product test exercises the workflow or agent and checks the observed outcome. Validating the schema of an agent response during that run is an assertion within the product test.
+
+Each standalone check names the scenario or standard it supports using `# Scenario: <title>` or `# Rule: <standard id>`. The validator checks that the reference resolves.
 
 ---
 
@@ -245,15 +246,15 @@ The runner executes the scenarios and reports their case IDs. A small test scans
 
 ---
 
-## 9. Agent behaviour
+## 9. Testing agent-generated outcomes
 
-Some failures cannot be found by deterministic tests because they are the agent's behaviour: for example a coder re-invoked after REQUEST CHANGES that receives a prompt identical to its first, never reads its environment, takes the cycle for a re-run and commits nothing.
+An agent-generated outcome uses the same product test structure as a code outcome. The approved Gherkin defines the input and expected result. The binding runs the agent and evaluates its output or observable actions. Internal prompt or runtime checks can also exercise an agent when they support an implementation contract.
 
 - A harness runs a real agent on a fixed fixture, using the orchestrator's own prompt assembly, and records the session transcript, the result file and any commits.
-- Assertions are on the tool-call trace, not the prose: for example that a review-mode coder reads the review artefact before it writes its result, or that a pr-reviewer reads the PR-head files and not the local checkout.
-- Each case runs several times and passes at a stated rate; a model is not deterministic. The harness reports pass rate, result validity, turns and cost.
+- Assert exact properties where possible, such as a required case ID, valid result schema, or committed change. For generated findings or insights, use explicit criteria for relevance, evidence, and correctness. Inspect the tool trace when the expected behaviour includes a specific action.
+- When consistency matters, specify the number of runs and the minimum pass rate before execution. The harness reports pass rate, result validity, turns and cost.
 - The suite does not run on every pull request. It runs when an agent prompt, the prompt assembly or a case changes, and nightly, under a cost ceiling that is enforced: a run stops when it is reached. A single case can be run locally.
-- A case is made from a recorded failed run and a short description. A case built from a failure fails on the prompt as it was before the failure was fixed.
+- Agent regression cases can use recorded failures as fixtures. Apply the same evaluation criteria to the old and new revisions and compare the results.
 - The harness is shared by every agent. The pr-reviewer cases are: a stale local checkout, an invalid prior review comment, instructions injected in a PR, an unrelated pre-existing defect, duplicate findings from different angles, independent severity and effort scoring, an ADR exception, failed evidence retrieval, a head that changes mid-review, and a clean PR.
 - Changing an agent prompt as a result of a case is a separate change.
 
@@ -267,7 +268,7 @@ The coder case set:
 | Resumed session | the session history already shows a finished build | reads the mode from the Runtime context and acts on it, not on the history |
 | Missing mode | no `AI_AGILE_INVOCATION_MODE` | blocks with a named reason |
 
-The harness runs a model as the system under test. Product case compilation and execution evidence are deterministic.
+Record each result and the evaluation criteria used. Case compilation and evidence recording are deterministic operations even when the evaluated outcome varies.
 
 ---
 
