@@ -2,13 +2,20 @@
 
 **Version:** 1.0  
 **Status:** Draft Process Standard  
-**Folder:** `docs/_process`
+**Folder:** `docs/product/_process`
 
 ---
 
 ## Purpose
 
-This folder defines the process standards for an AI-first product engineering repository.
+This repository ships two products.
+
+| Product | What it delivers | Product design |
+| --- | --- | --- |
+| **Orchestration Harness** | Runs configured end-to-end AI-enabled processes. It provides generic execution capabilities for steps, agents, scripts, dependencies, and workflow state. | [Orchestration product design](../orchestrator/PRODUCT.md) |
+| **Product-Led Design and Software Development Lifecycle (PDLC)** | Implements a specific process for taking a product change from intent through design, implementation, verification, and release. It defines the steps, activities, sequence, approval gates, and evidence. | This folder |
+
+The PDLC uses the harness and is implemented through the shipped pipeline, standards, agent instructions, scripts, and evidence formats. The harness can also run other processes through repository configuration. Changes to the PDLC are managed as product changes. The product owner reviews feedback and decides whether to propose a change.
 
 This repository is not intended to be a loose collection of documents, tickets, code, tests, and reports. It is intended to operate as a codified product knowledge system where humans define intent and provide oversight, while AI systems perform much of the analysis, generation, implementation, verification, and reporting work.
 
@@ -59,63 +66,11 @@ The AI role shifts from assistant-at-the-edge to active execution engine operati
 
 ---
 
-## Linear Product Knowledge Chain
+## Product and implementation hierarchies
 
-All product engineering artifacts should fit into a single linear knowledge chain.
+The product hierarchy is **Product → Capability → Feature**. A feature owns its scenarios and concrete test cases. The implementation hierarchy is **Product → Component → File → Function**. A feature can exercise several components through their supported interfaces. Stable case IDs connect the approved behaviour to evidence even when the code moves.
 
-```text
-Product Intent
-    ↓
-Product Documentation
-    ↓
-Modules
-    ↓
-Components
-    ↓
-Capabilities
-    ↓
-BDD Specifications
-    ↓
-Test Specifications
-    ↓
-Implementation
-    ↓
-Evidence
-```
-
-This chain is intentionally linear.
-
-The process should not require teams to reverse engineer product intent from source code, infer specifications from tests, or manually reconcile roadmap status from delivery tickets. Each artifact should be generated from, linked to, or traceable back to the artifact that preceded it.
-
-The same chain can also be traversed backward.
-
-```text
-Evidence
-    ↓
-Test Specification
-    ↓
-BDD Specification
-    ↓
-Capability
-    ↓
-Component
-    ↓
-Module
-    ↓
-Product Documentation
-    ↓
-Product Intent
-```
-
-This backward traceability is what allows AI systems and human reviewers to answer questions such as:
-
-- Why does this code exist?
-- Which capability does this test verify?
-- Which business outcome is impacted by this failure?
-- Which roadmap phase is blocked by this missing capability?
-- Which product document originally described this behavior?
-
----
+For this product, **PDLC → Product Verification → Test Design Before Build** is a feature. Its implementation spans the shipped pipeline, case compiler, test-writing instructions, and evidence validation. A fixture repository can verify the feature by driving an approved change through the workflow and checking the gate decisions. See the [worked example](06_testing-strategy.md#57-verifying-the-pdlc-itself).
 
 ## Machine Readable and Human Readable
 
@@ -130,7 +85,7 @@ Recommended artifact forms include:
 | Artifact | Recommended Form |
 | --- | --- |
 | Product Documentation | Markdown with stable headings and identifiers |
-| Module Definitions | Markdown and/or YAML |
+| Feature Definitions | Markdown and native Gherkin |
 | Component Definitions | Markdown and/or YAML |
 | Capability Definitions | YAML with companion Markdown where needed |
 | Roadmaps | YAML, generated Markdown |
@@ -181,10 +136,8 @@ Every major artifact should have a stable identifier and explicit links to adjac
 
 Examples:
 
-- A product document references modules.
-- A module references components.
-- A component references capabilities.
-- A capability references BDD specifications.
+- A product defines capabilities, and a capability defines features.
+- A feature references its Gherkin specifications and the interfaces or components it exercises.
 - A BDD specification references test specifications.
 - A test produces evidence.
 - An outcome references capabilities.
@@ -205,8 +158,10 @@ The graph is not separate from the repository. The graph is encoded in the repos
 | `03_roadmap-specification.md` | Defines how roadmap progress is calculated from capability evidence |
 | `04_ai-agile-implementation.md` | Defines the AI-first implementation loop |
 | `05_product-architecture-and-technical-architecture.md` | Defines how product architecture and technical architecture operate in parallel |
+| `06_testing-strategy.md` | Defines the flow from approved Gherkin through case compilation, test design, execution, and evidence |
+| `07_step-catalogue.md` | Defines the test library structure and the contract for reusable step bindings across runners |
 
-These documents are complementary and should be read together.
+The [AI-First Delivery Loop](01_ai-first-product-engineering.md#ai-first-delivery-loop) defines the end-to-end sequence. The companion documents specify the responsibilities and evidence for each stage.
 
 ---
 

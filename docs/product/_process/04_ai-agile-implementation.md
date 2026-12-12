@@ -2,7 +2,7 @@
 
 **Version:** 1.0  
 **Status:** Draft Process Standard  
-**Folder:** `docs/_process`
+**Folder:** `docs/product/_process`
 
 ---
 
@@ -28,7 +28,7 @@ The purpose of delivery is not to complete tickets.
 
 The purpose of delivery is to realize product intent.
 
-The product intent is codified in product documentation, modules, components, capabilities, outcomes, and BDD specifications.
+The product intent is codified in product documentation, capabilities, features, outcomes, and Gherkin specifications.
 
 AI systems operate against that codified intent to generate implementation plans, tests, code, documentation, and evidence.
 
@@ -112,22 +112,7 @@ AI works best when each step has a clear upstream input and a clear downstream o
 
 ## AI-First Delivery Loop
 
-The recommended loop is:
-
-```text
-1. Human defines or updates product intent.
-2. AI derives or updates capabilities.
-3. Human reviews and approves capabilities.
-4. AI generates BDD specifications.
-5. Human reviews and approves BDD.
-6. AI generates tests and implementation plans.
-7. AI implements code changes.
-8. AI executes verification.
-9. Human reviews evidence.
-10. Roadmap and traceability reports are generated.
-```
-
-This loop preserves human control while allowing AI to do the work.
+The [AI-First Delivery Loop](01_ai-first-product-engineering.md#ai-first-delivery-loop) defines the sequence and approval points. Implementation starts after approved design publication, case compilation, and test design validation.
 
 ---
 
@@ -139,8 +124,8 @@ A capability entering implementation should have:
 
 - Stable identifier
 - Product source
-- Module
-- Component
+- Feature in scope
+- Affected implementation components where known
 - Business description
 - Linked outcome
 - Acceptance expectations
@@ -181,20 +166,11 @@ BDD should remain understandable by product, engineering, QA, and AI systems.
 
 ---
 
-## Test Specification Generation
+## Test Case Preparation
 
-Test specifications should be generated from BDD scenarios.
+The approved Gherkin feature file defines the test cases. Cucumber compiles the scenarios and example rows into a concrete case inventory. The `test-writer` registers the cases where required and prepares or reuses runner bindings and fixtures. Test design validation precedes coding. An ambiguity in approved behaviour returns to PDD review.
 
-Each test should be traceable to:
-
-- BDD feature
-- BDD scenario
-- Capability
-- Component
-- Module
-- Outcome where applicable
-
-Tests should produce structured evidence that can be consumed by reports and AI systems.
+Each result is traceable to the approved case ID, feature, capability, and tested revision. See the [Testing Strategy](06_testing-strategy.md) for the pipeline and evidence contract.
 
 ---
 
@@ -246,7 +222,7 @@ Evidence may include:
 
 Evidence should be structured and machine-readable where possible.
 
-Evidence updates roadmap progress.
+Each result records the approved case and tested revision. For changes to the PDLC, evidence also identifies the active process version and the candidate revision exercised in the fixture. Release and adoption evidence identify the process version in use. Roadmap progress follows the milestone required by the outcome.
 
 ---
 
@@ -283,8 +259,7 @@ AI systems should identify technical debt during implementation and verification
 Technical debt should be linked to:
 
 - Capability
-- Component
-- Module
+- Feature and affected implementation components
 - Technical standard
 - Evidence or finding
 - Recommended remediation

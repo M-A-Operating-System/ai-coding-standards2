@@ -2,7 +2,7 @@
 
 **Version:** 1.0  
 **Status:** Draft Process Standard  
-**Folder:** `docs/_process`
+**Folder:** `docs/product/_process`
 
 ---
 
@@ -18,7 +18,7 @@ This is not a traditional engineering process with AI added as a productivity to
 
 ## Foundational Statement
 
-This repository is an AI-first product engineering system.
+This standard defines the operating model for the shipped **PDLC product**. The **Orchestration Harness** is a separate product that executes the configured process. See the [two product definitions](00_README.md#purpose).
 
 Every artifact should be:
 
@@ -147,8 +147,8 @@ Examples:
 | Artifact | Codified Form |
 | --- | --- |
 | Product Overview | Markdown with stable sections |
-| Product Module | Markdown or YAML |
-| Product Component | Markdown or YAML |
+| Product Feature | Markdown or Gherkin |
+| Implementation Component | Markdown or YAML |
 | Capability | YAML with optional Markdown narrative |
 | Roadmap | YAML |
 | BDD Specification | Gherkin |
@@ -207,11 +207,9 @@ Test Specification
     ↓
 BDD Scenario
     ↓
+Feature
+    ↓
 Capability
-    ↓
-Component
-    ↓
-Module
     ↓
 Product Document
 ```
@@ -249,8 +247,8 @@ The graph is formed by relationships between artifacts.
 Core nodes include:
 
 - Product
-- Module
-- Component
+- Feature
+- Implementation component
 - Capability
 - Outcome
 - Phase
@@ -265,9 +263,9 @@ Core nodes include:
 
 Core relationships include:
 
-- Product contains Module
-- Module contains Component
-- Component contains Capability
+- Product defines capabilities
+- Capability contains features
+- Features exercise implementation components
 - Outcome requires Capability
 - Phase contains Outcome
 - Capability is verified by BDD Specification
@@ -284,7 +282,7 @@ The repository does not require a separate graph database to begin using this mo
 
 The desired state is the product that should exist.
 
-It is defined through product documentation, modules, components, capabilities, and outcomes.
+It is defined through product documentation, capabilities, features, and outcomes.
 
 The current state is what actually exists.
 
@@ -326,37 +324,37 @@ Delivery runs in **two sequenced phases -- design, then build** -- with the
 approved design published to `main` before any code is written:
 
 ```text
-Human defines or updates product intent (docs/product/{capability}.md)
+Human defines product intent and priorities
     ↓
-AI drafts an issue: user story + Gherkin scenarios
+pdd-writer drafts the detailed design and Gherkin acceptance criteria
     ↓
-Human reviews and approves the issue -- the single approval gate
+Human approves the capability scope and Gherkin together
     ↓
-=== Design phase ===
-AI copies the approved scenarios into docs/features/{feature}.md
-(create the file, append a new scenario, or replace a revised scenario by slug)
-and updates docs/product/ to match the approved intent
+Approved design and native .feature files merge to main
     ↓
-The approved DESIGN DOCUMENTATION merges to main -- ahead of any code
+Build branch starts from the approved design
     ↓
-=== Build phase ===
-AI cuts the code branch from the now-current main (it already contains the
-latest approved design) and generates tests that realize the scenarios in
-docs/features/{feature}.md
+feature-to-tests compiles the concrete case inventory with Cucumber
     ↓
-AI generates or modifies code
+test-writer prepares runner registration, bindings, fixtures, and assertions
     ↓
-AI runs verification
+validate-test-design checks case discovery and binding readiness
     ↓
-Human reviews evidence; the code merges to main
+Coder implements the approved behaviour
     ↓
-Roadmap status is generated
+CI verifies the revision and reconciles required case results
+    ↓
+Human reviews evidence and approves merge as required
+    ↓
+Release approval and deployment validation under the repository's release process
+    ↓
+Roadmap status and operational feedback inform the next product decision
 ```
 
 Capability scope and Gherkin scenarios are approved together, in the same issue review. There is
 no separate capability-approval step: the issue carries both, and human approval of the issue is
 the single gate that lets scenarios become a durable, versioned spec. Copying the approved
-scenarios into `docs/features/{feature}.md` is a mechanical step, not a second approval -- it
+scenarios into `docs/features/{capability}/{feature}.feature` is a mechanical step, not a second approval -- it
 preserves what was already approved.
 
 **Why two phases.** The design phase ends by merging the approved documentation
@@ -369,7 +367,7 @@ model made real across the design-to-build boundary. Two concrete benefits:
   after another issue's design has merged inherits that approved design instead
   of working blind against a stale tree.
 - **Design conflicts surface early.** Two changes that touch the same design
-  (e.g. the same `docs/features/{feature}.md` scenario) collide at the small
+  (e.g. the same `docs/features/{capability}/{feature}.feature` scenario) collide at the small
   docs merge, at design time -- not late, when both changes' code *and* docs
   would conflict at once.
 
@@ -377,9 +375,17 @@ Publishing approved design ahead of its implementation is consistent with the
 product-led model: the documentation is the destination and the still-open
 issue is the tracked gap until the code lands.
 
-This loop makes human approval explicit while allowing AI to perform execution work.
+The test-design check verifies execution readiness after product approval. A change to the approved behaviour goes back to the product approver. The [Testing Strategy](06_testing-strategy.md) defines the checks and evidence, and [Step Definitions and Bindings](07_step-catalogue.md) describes the test library.
 
 ---
+
+## Changing the PDLC
+
+For a change to the PDLC itself, record the approved design revision and the active process version governing the work. Run the candidate pipeline and its gates in an isolated fixture repository. The active merge policy governs approval of the candidate. A candidate gate cannot waive an active requirement.
+
+At release, record the PDLC version and source revision, compatibility with supported runner and pipeline configurations, and any migration or rollback instructions. Repositories using their own pipeline adopt the change explicitly. Record deployment or adoption validation against the version actually in use.
+
+The product owner reviews defects, rework, and user feedback against the affected capability and feature and decides what to prioritise. This is a human-led process. Automated self-improvement is outside the implemented capability set.
 
 ## Governance
 

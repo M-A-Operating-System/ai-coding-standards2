@@ -2,7 +2,7 @@
 
 **Version:** 1.0  
 **Status:** Draft Process Standard  
-**Folder:** `docs/_process`
+**Folder:** `docs/product/_process`
 
 ---
 
@@ -54,11 +54,9 @@ Product-led design uses:
 ```text
 Product
     ↓
-Module
-    ↓
-Component
-    ↓
 Capability
+    ↓
+Feature
 ```
 
 The roadmap uses:
@@ -292,6 +290,12 @@ A capability should only be considered verified when all required evidence passe
 
 ---
 
+## Release and adoption evidence
+
+Verification describes the candidate revision that satisfies its required checks. Release evidence records the published process version and source revision. Adoption evidence records the process version actually in use in the target repository or environment and the validation performed there. A repository with a custom pipeline can record adoption for the capabilities it explicitly integrates.
+
+Each roadmap outcome identifies the milestone it requires. Use verification for engineering completion, release evidence for availability, and adoption evidence when the outcome depends on teams using the capability. Derive progress from the evidence for that milestone. Feedback and defects inform human-led prioritisation.
+
 ## Outcome Status
 
 Outcome progress is calculated from required capability status.
@@ -299,7 +303,7 @@ Outcome progress is calculated from required capability status.
 ```text
 Outcome Progress
 =
-Verified Required Capabilities
+Required Capabilities With Evidence for the Outcome Milestone
 /
 Total Required Capabilities
 ```

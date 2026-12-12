@@ -2,7 +2,7 @@
 
 **Version:** 1.0  
 **Status:** Draft Process Standard  
-**Folder:** `docs/_process`
+**Folder:** `docs/product/_process`
 
 ---
 
@@ -36,7 +36,7 @@ Technical Architecture
     How should the product be implemented?
 ```
 
-The intersection point is the capability.
+Product capabilities and features link to the implementation components and interfaces that realise them.
 
 ---
 
@@ -47,11 +47,9 @@ Product architecture uses the product-led design hierarchy.
 ```text
 Product
     ↓
-Module
-    ↓
-Component
-    ↓
 Capability
+    ↓
+Feature
 ```
 
 This hierarchy describes the desired product state.
@@ -62,9 +60,8 @@ Example:
 
 ```text
 Product: Decision Tree Repository
-Module: Public Repository
-Component: Tree Viewer
 Capability: View Public Tree
+Feature: Open a public tree by URL
 ```
 
 This says what the product should enable.
@@ -73,9 +70,11 @@ It does not say which framework, service, database, or deployment model should b
 
 ---
 
+Each shipped product has its own capability and feature hierarchy. The Orchestration Harness owns generic execution behaviour such as enforcing configured dependencies. The PDLC owns the delivery policy, such as requiring test design validation before implementation for its standard delivery flow. The PDLC's dependence on the harness is an integration between products. A feature remains under the product that defines its behaviour.
+
 ## Technical Architecture
 
-Technical architecture defines the engineering approach used to implement capabilities.
+Technical architecture defines the engineering approach used to implement capabilities. The implementation hierarchy is **Product → Component → File → Function**. A feature can span several components. Map the feature to the relevant interfaces or components and use file and function references for change impact and diagnosis.
 
 It may include:
 
@@ -108,11 +107,9 @@ Product Value Stream
 
 Product Documentation
     ↓
-Module
-    ↓
-Component
-    ↓
 Capability
+    ↓
+Feature
     ↓
 BDD Specification
 ```
@@ -203,10 +200,12 @@ Example:
 ```yaml
 id: search-public-trees
 name: Search Public Trees
-module: public-repository
-component: search
+features:
+  - keyword-search
+implementation_components:
+  - search
 bdd:
-  - bdd/public-repository/search-public-trees.feature
+  - docs/features/search-public-trees/keyword-search.feature
 technical_guidance:
   architecture_patterns:
     - public-search-service
@@ -244,7 +243,7 @@ docs/
 The process standards live in:
 
 ```text
-docs/_process/
+docs/product/_process/
 ```
 
 Product documentation lives in:
@@ -270,7 +269,7 @@ Example AI implementation context:
 ```text
 Product Context:
 Capability: Search Public Trees
-BDD: bdd/public-repository/search-public-trees.feature
+BDD: docs/features/search-public-trees/keyword-search.feature
 
 Technical Context:
 Use the public search service pattern.
@@ -306,8 +305,8 @@ This is technical debt.
 Technical debt should be linked to:
 
 - Capability
-- Component
-- Module
+- Feature
+- Affected implementation component
 - Technical standard
 - Evidence
 - Remediation recommendation
@@ -361,11 +360,9 @@ Product architecture defines the desired product behavior.
 ```text
 Product
     ↓
-Module
-    ↓
-Component
-    ↓
 Capability
+    ↓
+Feature
 ```
 
 Technical architecture defines implementation best practices.
