@@ -8,13 +8,7 @@
 
 ## Purpose
 
-This document defines how the repository tests what it builds, and how that closes the loop from product specification to executed tests and back from escaped defects to the specification.
-
-This strategy defines testing behaviour for the shipped **PDLC product**. The shipped `pipeline/pipeline.json`, standards, and scripts implement its test steps, their sequence, and the evidence rules. The separate [Orchestration Harness product](../orchestrator/PRODUCT.md) executes configured steps and dependencies. A repository can use the harness to run another process through its own pipeline configuration.
-
-The process standards in this folder describe the chain: product intent, capability, user story, Gherkin scenario, test, evidence (`01_ai-first-product-engineering.md`, `04_ai-agile-implementation.md`). The standards require it (STD-PROC-008, STD-PROC-012, STD-PROC-032, STD-TEST-007). This document defines the mechanism that makes it true.
-
----
+The PDLC tests approved product behaviour and records evidence against the revision under review. This strategy defines case compilation, test preparation, execution, and regression proof. The [delivery loop](01_ai-first-product-engineering.md#ai-first-delivery-loop) shows where those steps run. The [Orchestration Harness](../orchestrator/README.md) runs the configured workflow.
 
 ## 1. Core design principles
 
