@@ -6,7 +6,7 @@
 
 ## Purpose
 
-Gherkin specifies product behaviour. The Cucumber Gherkin compiler expands approved scenarios into concrete cases for the shared inventory. The repository's test runner executes those scenarios through reusable bindings. This document defines what the `test-writer` supplies after PDD approval and before product implementation. See [Testing Strategy](06_testing-strategy.md).
+Approved native Gherkin `.feature` files are the authoritative product test definition for both code and agent outcomes. The runner bindings implement the approved steps. The Cucumber Gherkin compiler expands approved scenarios into concrete cases for the shared inventory. The repository's test runner executes those scenarios through reusable bindings. This document defines what the `test-writer` supplies after PDD approval and before product implementation. See [Testing Strategy](06_testing-strategy.md).
 
 ## 1. Step definition contract
 
@@ -20,7 +20,7 @@ A binding connects a Gherkin phrase to an operation in the repository's test har
 
 Each concrete step must resolve to exactly one binding under the selected runner's matching rules. Given, When, and Then express the roles in the scenario. The runner determines how its bindings match. Cucumber ignores those keywords when looking up bindings, so a repository using Cucumber must avoid overlapping expressions across roles.
 
-An observation must distinguish an assertion failure from an unreadable response, setup failure, or other execution error. A code-backed binding can perform specialised setup or assertion logic. A repository may also implement bindings as declarative catalogue entries backed by shared executors. Both forms follow the same review and validation contract.
+For an agent scenario, a binding can invoke a real agent and evaluate its response, actions, or generated artefacts using the criteria in the approved feature. An observation must distinguish an assertion failure from an unreadable response, setup failure, or other execution error. A code-backed binding can perform specialised setup or assertion logic. A repository may also implement bindings as declarative catalogue entries backed by shared executors. Both forms follow the same review and validation contract.
 
 ## 2. Handoff and validation
 
