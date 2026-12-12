@@ -18,7 +18,7 @@ This is not a traditional engineering process with AI added as a productivity to
 
 ## Foundational Statement
 
-This repository is an AI-first product engineering system.
+This standard defines the operating model for the shipped **PDLC product**. The **Orchestration Harness** is a separate product that executes the configured process. See the [two product definitions](00_README.md#purpose).
 
 Every artifact should be:
 
