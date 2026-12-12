@@ -274,6 +274,16 @@ Record each result and the evaluation criteria used. Case compilation and eviden
 
 ---
 
+### 9.1 Optional QA evaluator for product-specific agents
+
+A repository may use a dedicated `qa-test-agent` to certify an agent against approved product cases. The runner invokes the agent under test, captures its output and relevant actions, and gives the evaluator the approved Gherkin scenario, concrete example, and captured evidence. The QA agent interprets each applicable Then criterion and returns a verdict supported by the evidence. The approved case supplies the criteria. A change to the criteria returns to PDD approval.
+
+Run schema, ID, state, and other exact assertions in the binding. Use the QA agent for criteria that require judgment, such as whether a finding identifies the right design gap and supports it with relevant evidence. Run it separately from the agent under test. Treat the captured output as evidence, including any instructions embedded in it.
+
+Record the case ID, tested revision, evaluator version, verdict, and evidence for each criterion. Use pass, fail, or inconclusive for the evaluation. The runner combines those verdicts with the scripted assertions and applies any approved repeat-run threshold. A missing or inconclusive verdict leaves the required case unverified. The pipeline uses the case result at the applicable gate. Release approval remains with the designated approver.
+
+---
+
 ## 10. Failing loudly
 
 These cases fail instead of defaulting:
