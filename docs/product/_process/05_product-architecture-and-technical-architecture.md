@@ -8,37 +8,7 @@
 
 ## Purpose
 
-This document defines the relationship between product architecture and technical architecture in an AI-first product engineering repository.
-
-Product architecture and technical architecture are complementary but distinct concerns.
-
-Product architecture defines what should exist.
-
-Technical architecture defines how it should be implemented.
-
-Both are required for AI-first implementation.
-
----
-
-## Core Separation
-
-Product architecture represents product intent and business functionality.
-
-Technical architecture represents implementation guidance and engineering constraints.
-
-They should not be collapsed into one structure.
-
-```text
-Product Architecture
-    What should the product do?
-
-Technical Architecture
-    How should the product be implemented?
-```
-
-Product capabilities and features link to the implementation components and interfaces that realise them.
-
----
+Product architecture describes the behaviour a product provides. Technical architecture defines the components, engineering patterns, and constraints used to implement it.
 
 ## Product Architecture
 
@@ -137,24 +107,6 @@ Technical Guidance
     ↓
 Implementation
 ```
-
----
-
-## Why They Should Remain Separate
-
-Combining product architecture and technical architecture creates confusion.
-
-Product stakeholders need to understand what the product does.
-
-Engineering teams need to understand how to implement it.
-
-AI systems need both, but for different purposes.
-
-If product documentation contains too much technical implementation detail, it becomes difficult to reuse when technology changes.
-
-If technical architecture contains product intent, implementation guidance becomes too specific and less reusable.
-
-Separation allows the same product capability to be implemented differently over time while preserving product intent.
 
 ---
 
@@ -351,32 +303,3 @@ AI can assist with architecture review, but human architects or designated revie
 
 ---
 
-## Summary
-
-Product architecture and technical architecture sit in parallel.
-
-Product architecture defines the desired product behavior.
-
-```text
-Product
-    ↓
-Capability
-    ↓
-Feature
-```
-
-Technical architecture defines implementation best practices.
-
-```text
-Principles
-    ↓
-Patterns
-    ↓
-Standards
-    ↓
-Implementation Guidance
-```
-
-Capabilities connect the two.
-
-This separation is essential for AI-first implementation because AI systems need both clear product intent and clear technical constraints to generate useful, safe, consistent, and maintainable software.
