@@ -10,7 +10,7 @@
 
 This document defines how the repository tests what it builds, and how that closes the loop from product specification to executed tests and back from escaped defects to the specification.
 
-It is part of the end-to-end process design, not the orchestration tooling design. It defines the testing stage of our specific process. That process is codified in the `pipeline/pipeline.json` that ships with the orchestrator, in the standards under `standards/`, and in the scripts those steps run. The orchestrator (`docs/product/orchestrator/`) is a generic engine: it runs whichever process a repository's own `pipeline.json` defines. A client can implement a different process with different steps, and nothing here is a requirement of the orchestrator. The process relies only on generic orchestrator capabilities that carry no testing meaning (section 5.6).
+This strategy defines testing behaviour for the shipped **PDLC product**. The shipped `pipeline/pipeline.json`, standards, and scripts implement its test steps, their sequence, and the evidence rules. The separate [Orchestration Harness product](../orchestrator/PRODUCT.md) executes configured steps and dependencies. A repository can use the harness to run another process through its own pipeline configuration.
 
 The process standards in this folder describe the chain: product intent, capability, user story, Gherkin scenario, test, evidence (`01_ai-first-product-engineering.md`, `04_ai-agile-implementation.md`). The standards require it (STD-PROC-008, STD-PROC-012, STD-PROC-032, STD-TEST-007). This document defines the mechanism that makes it true.
 
@@ -84,7 +84,7 @@ docs/features/
 ```
 
 - A capability is the canonical unit of product, roadmap and delivery (STD-PROC-013), and its folder holds the behaviour that capability specifies.
-- One `Feature:` per file. The repository identifies the product and the capability folder identifies the product capability. Text written under the `Feature:` line is its description.
+- One `Feature:` per file. The capability folder identifies the owning capability. In a multi-product repository, each capability ID must identify its product unambiguously. Text written under the `Feature:` line is its description.
 - Tags carry what a repository selects by, such as a component or `lite`. What a tag means is the repository's own decision.
 
 ### 3.3 Authoring
