@@ -11,6 +11,8 @@ Both products use shared architecture standards and taxonomies.
 
 ## 1. Orchestration Harness
 
+<a href="docs/product/orchestrator/README.md">Read the Orchestration Harness product introduction</a>.
+
 A GitHub issue is the original work request. The framework can move that
 request through a predefined sequence of scripted and agentic steps. For a
 code change, the same issue stays linked to the pull request used to review
@@ -25,10 +27,11 @@ Human approval gates, tool permissions, execution budgets, and retry limits
 control how work progresses. GitHub records the work and its approvals so
 teams can trace a change back to the original request.
 
-See the [orchestrator documentation](docs/product/orchestrator/README.md) and
-the [flow definitions](pipeline/pipeline.json).
+See the [flow definitions](pipeline/pipeline.json).
 
 ## 2. Product-Led Design and Software Development Lifecycle
+
+<a href="docs/product/_process/00_README.md">Read the PDLC product introduction</a>.
 
 AI Agile ships with a product-first delivery flow, including preconfigured
 agents, scripted steps, and their dependencies. The flow starts by defining
@@ -43,7 +46,7 @@ pull request advances to human review and merge.
 
 A consuming repository can replace the default pipeline with its own `pipeline/pipeline.json`, defining the sequence and dependencies for its project.
 
-See the [PDLC process design](docs/product/_process/00_README.md) and the [workflow reference](docs/product/orchestrator/lifecycle.md).
+See the [workflow reference](docs/product/orchestrator/lifecycle.md).
 
 ## Shared architecture standards and taxonomies
 
