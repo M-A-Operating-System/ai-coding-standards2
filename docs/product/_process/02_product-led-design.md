@@ -8,85 +8,7 @@
 
 ## Purpose
 
-This document defines how products are designed and documented in an AI-first product engineering repository.
-
-Product-led design means that product documentation defines the desired future state of the product before implementation work is planned or executed.
-
-The product definition is the source of truth for what should exist.
-
-Implementation is evidence of how much of that desired state has been realized.
-
----
-
-## Relationship to AI-First Product Engineering
-
-This standard supports the AI-first engineering model by making product intent explicit, structured, and traceable.
-
-AI systems can only implement effectively when they understand what product outcome they are trying to create.
-
-Product-led design provides that intent.
-
-```text
-Product Documentation
-    ↓
-Capability
-    ↓
-Feature
-    ↓
-BDD Specifications
-```
-
-Each layer should be understandable to humans and usable by AI systems.
-
----
-
-## Product Documentation Defines Desired State
-
-Product documentation describes the final desired state of a product.
-
-It should answer:
-
-```text
-What should the product become?
-```
-
-It should not primarily answer:
-
-```text
-How has the product currently been implemented?
-```
-
-The current implementation may be incomplete, transitional, or technically constrained. Product documentation should define the intended end state clearly enough that AI systems and human teams can work toward it.
-
----
-
-## Desired State and Current State
-
-The distinction between desired state and current state is central.
-
-Desired state is defined by:
-
-```text
-Product Documentation
-    ↓
-Capability
-    ↓
-Feature
-```
-
-Current state is evidenced by:
-
-```text
-Code
-    ↓
-Tests
-    ↓
-Verification Evidence
-```
-
-The roadmap is the measured gap between desired state and current verified state.
-
----
+Product-led design defines the desired behaviour and the outcomes it serves. Describe what users should be able to do and how success will be observed. The [architecture standard](05_product-architecture-and-technical-architecture.md) describes how this behaviour connects to implementation.
 
 ## Product Design Hierarchy
 
@@ -203,47 +125,9 @@ Evidence
 
 ---
 
-## Product Documentation for Humans and AI
+## Writing the design
 
-Product documentation should be written in a style that supports both human review and AI consumption.
-
-Recommended practices:
-
-- Use stable headings.
-- Use consistent terminology.
-- Use explicit identifiers where practical.
-- Avoid vague language.
-- Avoid unexplained assumptions.
-- Separate business behavior from implementation details.
-- Link to related features, capabilities, outcomes, and relevant implementation interfaces.
-- Use tables for structured lists.
-- Use examples to clarify behavior.
-
-AI systems should be able to read the product documentation and propose a capability model without needing hidden context.
-
----
-
-## Product Documentation Should Avoid Implementation Detail
-
-Product documentation should avoid over-specifying technology unless technology is itself part of the product behavior.
-
-Avoid including:
-
-- Framework choices
-- Database table designs
-- Internal service names
-- Deployment topology
-- Low-level code structure
-
-Those belong in technical architecture or implementation documentation.
-
-Product documentation defines the destination.
-
-Technical architecture defines the preferred route.
-
-Implementation defines the current location.
-
----
+Use stable headings and IDs, explicit expectations, and examples that readers can verify. Link each feature to its capability and outcome. Record relevant implementation interfaces as references to technical architecture. Include a technology choice in the product design when it is part of the behaviour a user depends on.
 
 ## Capability Derivation
 
@@ -343,22 +227,3 @@ Implementation completion is measured separately through evidence.
 
 ---
 
-## Summary
-
-Product-led design defines the desired future state of the product.
-
-The design hierarchy is:
-
-```text
-Product
-    ↓
-Capability
-    ↓
-Feature
-```
-
-Capabilities are the bridge between product intent and AI-first implementation.
-
-Product documentation should be written for both humans and AI systems. It should be structured, explicit, traceable, and focused on desired product behavior rather than current implementation details.
-
-The output of product-led design is a codified product model that AI systems can use to generate specifications, tests, implementation plans, and code under human oversight.
