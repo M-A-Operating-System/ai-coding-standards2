@@ -248,7 +248,9 @@ The runner executes the scenarios and reports their case IDs. A small test scans
 
 ## 9. Testing agent-generated outcomes
 
-An agent-generated outcome uses the same product test structure as a code outcome. The approved Gherkin defines the input and expected result. The binding runs the agent and evaluates its output or observable actions. Internal prompt or runtime checks can also exercise an agent when they support an implementation contract.
+Approved native Gherkin `.feature` files are the authoritative product test definition for both code and agent outcomes. Given, When, and Then define the starting conditions, action, and expected outcome. The Cucumber Gherkin compiler derives the case inventory from those files.
+
+For an agent outcome, the runner's bindings prepare the fixture, invoke the real agent, and evaluate its output or observable actions. When passing output can vary, the approved scenario states the acceptance criteria, including any required consistency threshold. The binding implements those criteria. Changes to the expected outcome or pass criteria return to PDD approval. Internal prompt or runtime checks can also exercise an agent when they support an implementation contract.
 
 - A harness runs a real agent on a fixed fixture, using the orchestrator's own prompt assembly, and records the session transcript, the result file and any commits.
 - Assert exact properties where possible, such as a required case ID, valid result schema, or committed change. For generated findings or insights, use explicit criteria for relevance, evidence, and correctness. Inspect the tool trace when the expected behaviour includes a specific action.
