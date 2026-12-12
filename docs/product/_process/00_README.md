@@ -208,7 +208,7 @@ The graph is not separate from the repository. The graph is encoded in the repos
 | `06_testing-strategy.md` | Defines the flow from approved Gherkin through case compilation, test design, execution, and evidence |
 | `07_step-catalogue.md` | Defines the test library structure and the contract for reusable step bindings across runners |
 
-These documents are complementary and should be read together.
+The [AI-First Delivery Loop](01_ai-first-product-engineering.md#ai-first-delivery-loop) defines the end-to-end sequence. The companion documents specify the responsibilities and evidence for each stage.
 
 ---
 
