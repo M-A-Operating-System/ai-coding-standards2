@@ -38,11 +38,11 @@ Five kinds of test differ in who writes them, what they are derived from, and wh
 | --- | --- | --- | --- | --- | --- |
 | **Unit test** | a unit of code (function, class, module) in isolation, with external boundaries faked | the code and the issue's requirements | the coder, by hand | not required | every cycle |
 | **Product test** | observable product behaviour through the real entry point | exactly one feature scenario (or one Outline row) | authored in Gherkin by `pdd-writer`; bound by `test-writer` (`07_step-catalogue.md`) | verified where the case can run before implementation | every cycle |
-| **Smoke test** | the orchestrator end to end on a fixture repository, in each execution mode | the flows in `pipeline.json` | the coder, by hand | not required | every cycle |
+| **End-to-end regression test** | the orchestrator end to end on a fixture repository, in each execution mode | the flows in `pipeline.json` | the coder, by hand | not required | every cycle |
 | **Agent behaviour test** | what a real agent does on a fixed situation, asserted on its tool-call trace | recorded real failures and the agent's contract | the coder, by hand | not required | on prompt change and nightly |
 | **Conformance test** | that a prompt, schema or document contains what a rule requires | the rule | the coder, by hand | not required | every cycle |
 
-Unit tests make a change safe to make. Product tests prove that what was specified was built. Smoke tests prove the parts work together in every mode. Agent behaviour tests prove an agent does what its prompt claims. Conformance tests keep text the system depends on from being edited away.
+Unit tests make a change safe to make. Product tests prove that what was specified was built. End-to-end regression tests prove the parts work together in every mode. Agent behaviour tests prove an agent does what its prompt claims. Conformance tests keep text the system depends on from being edited away.
 
 ### 2.1 Unit tests and product tests are a hybrid
 
@@ -159,7 +159,7 @@ Pull-request CI and every push to `main` run the whole suite: scope `all`, level
 
 **`testing`** runs `scripts/test.sh` in a throwaway worktree of the PR head with the configured scope and level. It reports the tested revision, case ID, runner, outcome, and failure reason. It returns assertion failures for rework and reports infrastructure errors as blocked. For bug issues it also runs revert-the-fix (§7).
 
-### 5.5 The smoke test
+### 5.5 End-to-end regression test
 
 A test drives the orchestrator end to end against a fixture repository, so the sequence of steps is tested and not only each step:
 
@@ -187,7 +187,7 @@ The PDLC's own product features use the same Gherkin and evidence model. For **P
 | Full CI omits a required case or reports results from an older revision | The merge gate stays closed and identifies the missing or stale evidence. |
 | All required cases pass on the revision being merged | The case-evidence check passes for that revision. |
 
-These are proposed acceptance cases for the PDLC feature. Engine smoke tests can reuse the fixture to exercise sequencing and modes. Agent behaviour tests cover how an agent responds to a given input. Record the candidate revision, the process version governing the change, and the case results.
+These are proposed acceptance cases for the PDLC feature. Engine regression tests can reuse the fixture to exercise sequencing and modes. Agent behaviour tests cover how an agent responds to a given input. Record the candidate revision, the process version governing the change, and the case results.
 
 ## 6. The two test parameters
 
@@ -280,7 +280,7 @@ These cases fail instead of defaulting:
 | A re-invoke target runs without `AI_AGILE_INVOCATION_MODE` | the step blocks with a named reason |
 | A `result.json` has an empty `summary` | it is rejected as malformed |
 | A review cycle in which the coder commits nothing | it is surfaced, and the closing announcement carries the step's own summary |
-| A normal run logs a warning | none is expected; each recurring warning is fixed or removed, and the smoke test fails on any warning not on a reviewed allowlist |
+| A normal run logs a warning | none is expected; each recurring warning is fixed or removed, and the end-to-end regression test fails on any warning not on a reviewed allowlist |
 
 ---
 
