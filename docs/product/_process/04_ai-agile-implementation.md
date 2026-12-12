@@ -2,7 +2,7 @@
 
 **Version:** 1.0  
 **Status:** Draft Process Standard  
-**Folder:** `docs/_process`
+**Folder:** `docs/product/_process`
 
 ---
 
@@ -28,7 +28,7 @@ The purpose of delivery is not to complete tickets.
 
 The purpose of delivery is to realize product intent.
 
-The product intent is codified in product documentation, modules, components, capabilities, outcomes, and BDD specifications.
+The product intent is codified in product documentation, capabilities, features, outcomes, and Gherkin specifications.
 
 AI systems operate against that codified intent to generate implementation plans, tests, code, documentation, and evidence.
 
@@ -124,8 +124,8 @@ A capability entering implementation should have:
 
 - Stable identifier
 - Product source
-- Module
-- Component
+- Feature in scope
+- Affected implementation components where known
 - Business description
 - Linked outcome
 - Acceptance expectations
@@ -222,7 +222,7 @@ Evidence may include:
 
 Evidence should be structured and machine-readable where possible.
 
-Evidence updates roadmap progress.
+Each result records the approved case and tested revision. For changes to the PDLC, evidence also identifies the active process version and the candidate revision exercised in the fixture. Release and adoption evidence identify the process version in use. Roadmap progress follows the milestone required by the outcome.
 
 ---
 
@@ -259,8 +259,7 @@ AI systems should identify technical debt during implementation and verification
 Technical debt should be linked to:
 
 - Capability
-- Component
-- Module
+- Feature and affected implementation components
 - Technical standard
 - Evidence or finding
 - Recommended remediation
