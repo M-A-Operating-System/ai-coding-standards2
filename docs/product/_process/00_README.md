@@ -8,9 +8,14 @@
 
 ## Purpose
 
-This folder defines the desired behaviour of the **Product-Led Design and Software Development Lifecycle (PDLC)**. The PDLC is a product used by product owners, engineers, and reviewers to turn product intent into approved, implemented, verified, and released changes.
+This repository ships two products.
 
-The shipped pipeline, standards, agent instructions, scripts, and evidence formats implement the PDLC. The generic orchestrator executes repository configuration. Repositories can adopt the shipped process or supply their own pipeline. Changes to the PDLC are managed as product changes. Automated self-improvement is outside the implemented capability set. Feedback is reviewed by the product owner, who decides whether to propose a change.
+| Product | What it delivers | Product design |
+| --- | --- | --- |
+| **Orchestration Harness** | Runs configured end-to-end AI-enabled processes. It provides generic execution capabilities for steps, agents, scripts, dependencies, and workflow state. | [Orchestration product design](../orchestrator/PRODUCT.md) |
+| **Product-Led Design and Software Development Lifecycle (PDLC)** | Implements a specific process for taking a product change from intent through design, implementation, verification, and release. It defines the steps, activities, sequence, approval gates, and evidence. | This folder |
+
+The PDLC uses the harness and is implemented through the shipped pipeline, standards, agent instructions, scripts, and evidence formats. The harness can also run other processes through repository configuration. Changes to the PDLC are managed as product changes. The product owner reviews feedback and decides whether to propose a change.
 
 This repository is not intended to be a loose collection of documents, tickets, code, tests, and reports. It is intended to operate as a codified product knowledge system where humans define intent and provide oversight, while AI systems perform much of the analysis, generation, implementation, verification, and reporting work.
 
