@@ -34,10 +34,10 @@ The design meets all of these. Each is a requirement on the design, and the sect
 
 Unit and product tests describe what is verified. End-to-end regression describes coverage of existing workflows across components and modes. Conformance checks inspect artefacts against rules. Agents are test targets within this model.
 
-| Kind | Tests | Derived from | Written by | Fails before the work | Runs |
+| Kind | Tests | Derived from | Written by | Baseline expectation | Runs |
 | --- | --- | --- | --- | --- | --- |
 | **Unit test** | a unit of code (function, class, module) in isolation, with external boundaries faked | the code and the issue's requirements | the coder, by hand | not required | every cycle |
-| **Product test** | observable product behaviour through the real entry point | exactly one feature scenario (or one Outline row) | authored in Gherkin by `pdd-writer`; bound by `test-writer` (`07_step-catalogue.md`) | verified where the case can run before implementation | every cycle |
+| **Product test** | observable product behaviour through the real entry point | exactly one feature scenario (or one Outline row) | authored in Gherkin by `pdd-writer`; bound by `test-writer` (`07_step-catalogue.md`) | depends on the change type (section 7) | every cycle |
 | **End-to-end regression test** | the orchestrator end to end on a fixture repository, in each execution mode | the flows in `pipeline.json` | the coder, by hand | not required | every cycle |
 | **Conformance check** | that an artefact satisfies a declared schema, standard, or structural rule | the rule | the coder, by hand | not required | every cycle |
 
@@ -154,11 +154,11 @@ Pull-request CI and every push to `main` run the whole suite: scope `all`, level
 
 **`test-writer`** uses the repository's runner, such as pytest-bdd for Python or Cucumber.js for TypeScript. It registers the cases where needed, reuses bindings, and implements missing bindings, fixtures, and assertions. It records any dependency on a product interface still to be implemented. A missing or ambiguous product decision returns to the PDD gate.
 
-**`validate-test-design`** verifies that each expected case is discovered and that every concrete step resolves to exactly one binding under the selected runner. Collection alone is insufficient. Where a working test environment and entry point exist, it runs the cases and records the expected assertion failure for new behaviour. Missing bindings, fixture failures, and unavailable environments are execution blockers. If the approved interface is itself part of the build, record the specific dependency and the agreed binding contract. CI still requires successful execution on the implementation revision.
+**`validate-test-design`** verifies that each expected case is discovered and that every concrete step resolves to exactly one binding under the selected runner. Collection alone is insufficient. Where a working test environment and entry point exist, it runs the applicable cases on the baseline and records the outcome required for the change type (section 7). Missing bindings, fixture failures, and unavailable environments are execution blockers. If the approved interface is itself part of the build, record the specific dependency and the agreed binding contract. CI still requires successful execution on the implementation revision.
 
 **`coder`** implements the approved behaviour and writes relevant unit tests. It completes explicitly deferred interface-dependent bindings against their approved contracts.
 
-**`testing`** runs `scripts/test.sh` in a throwaway worktree of the PR head with the configured scope and level. It reports the tested revision, case ID, runner, outcome, and failure reason. It returns assertion failures for rework and reports infrastructure errors as blocked. For bug issues it also runs revert-the-fix (§7).
+**`testing`** runs `scripts/test.sh` in a throwaway worktree of the PR head with the configured scope and level. It reports the tested revision, case ID, runner, outcome, and failure reason. It returns assertion failures for rework and reports infrastructure errors as blocked. It records the baseline and candidate evidence required for the change type (§7).
 
 ### 5.5 End-to-end regression test
 
@@ -206,11 +206,22 @@ Every repository exposes one command, `scripts/test.sh`, with two parameters and
 - CI and the pipeline both call it, so they cannot disagree about what passes. This repository's CI calls `scripts/test.sh`.
 - Test type is selected by marker, not by a third parameter.
 
-The step defaults to `lite` because it exists for quick feedback and the gate is separate. The command defaults to `full` so a plain call runs everything. The `testing` step and `ci-gate` both exist: `ci-gate` reads the full suite's CI result, and `testing` runs the scoped, lite run and the revert-the-fix run that CI does not.
+The step defaults to `lite` because it exists for quick feedback and the gate is separate. The command defaults to `full` so a plain call runs everything. The `testing` step and `ci-gate` both exist: `ci-gate` reads the full suite's CI result, and `testing` runs the scoped, lite run and the baseline comparison required for the change.
 
 ---
 
 ## 7. Revert-the-fix
+
+The test-writer prepares the executable cases on the build branch. Compare the baseline and candidate using the evidence appropriate to the change.
+
+| Change | Before implementation | After implementation |
+| --- | --- | --- |
+| Enhancement | The approved acceptance test shows the capability gap through the expected assertion failure. If the entry point depends on an interface still to be built, record that dependency at test-design validation. | The acceptance test passes and existing regression coverage remains green. |
+| Bug | The regression test reproduces the reported defect through the affected entry point. | The same test passes against the fix. |
+| Security flaw | The functional test pack for the affected function passes on the baseline. | The same functional pack passes after remediation, showing that supported behaviour still works. Assess remediation against the applicable security requirements separately. |
+
+A fixture or runner failure is an execution blocker. The before-and-after functional pack for a security fix establishes preservation of behaviour.
+
 
 For an issue classified `bug`, the `testing` step runs the PR's new or changed tests twice: against the PR head, where they pass, and against the base source with the fix removed, where at least one fails.
 
