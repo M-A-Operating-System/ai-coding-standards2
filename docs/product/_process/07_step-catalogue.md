@@ -65,6 +65,68 @@ Approved specifications follow Product → Capability → Feature. The PDLC uses
 
 The runner paths are illustrative. Repositories can retain their existing layout and use one or several runners. An API or Azure Function can be tested through its supported interface using either Python or TypeScript. The derived Pickle inventory and runner results are build artefacts associated with a revision and concrete case ID.
 
+## 4. Worked example of a Scenario Outline
+
+This example adapts [DataDesign's soft-delete enhancement](https://github.com/M-A-Operating-System/datadesign/pull/1220) to illustrate the Python workflow. The fixture names, registration format, and colon separator in concrete case IDs are illustrative.
+
+### Docs branch
+
+The approved design adds the following to `docs/features/soft-delete/read-deleted-concept.feature`. The docs PR publishes the specification to `main` so other work can use it.
+
+```gherkin
+Feature: Reading soft-deleted concepts
+
+  @case-read-deleted-concept
+  Scenario Outline: Read a deleted concept using the requested visibility
+    Given a deleted concept exists
+    When I read the concept in "<visibility>" mode
+    Then the response status is <status>
+    And the response contains "<record>" for the seeded concept
+
+    Examples:
+      | case    | visibility      | status | record |
+      | default | default         | 404    | none   |
+      | opt-in  | include deleted | 200    | deleted |
+```
+
+Cucumber compiles two cases. The default row protects the existing visibility rule. The opt-in row specifies the enhancement.
+
+### Build branch
+
+The `test-writer` commits both case registrations and the executable support. The registration points to the immutable approved docs-merge revision.
+
+```yaml
+feature: docs/features/soft-delete/read-deleted-concept.feature
+spec_revision: "<approved-docs-merge-sha>"
+cases:
+  - read-deleted-concept:default
+  - read-deleted-concept:opt-in
+```
+
+The runner adapter resolves the registered feature from that revision, collects the selected rows, and maps each result to its scenario ID and `case` key. One parameterised binding drives both requests. The fixture supplies an authenticated client and the URL of the seeded concept.
+
+```python
+from pytest_bdd import parsers, when
+
+@when(parsers.parse('I read the concept in "{visibility}" mode'),
+      target_fixture="read_response")
+def read_concept(entity_crud_client, concept, visibility):
+    query_by_mode = {
+        "default": {},
+        "include deleted": {"filter[concept_status]": "DELETED"},
+    }
+    return entity_crud_client.get(concept.read_path, params=query_by_mode[visibility])
+```
+
+The response bindings assert the status and verify that the default response contains no concept record. For opt-in, they verify that the returned ID equals the seeded ID and that the status is `DELETED`.
+
+| Check | Default case | Opt-in case |
+| --- | --- | --- |
+| Before coding | Passes with `404` and no concept record | Fails at the status assertion, with `404` observed and `200` expected |
+| Candidate integrated with current `main` | Passes with `404` | Passes with `200` and the same deleted concept |
+
+CI checks that both cases are registered against the approved revision and that both pass on the integrated candidate. If registration omits the opt-in row, CI flags the missing case even if all discovered tests pass. The implementation and executable registration merge together. The release record links the tested revision and results to the released artefact.
+
 ## References
 
 - [Testing Strategy](06_testing-strategy.md)
