@@ -118,7 +118,7 @@ Each bug issue records where it was found (client repository, development, revie
 
 ### 4.3 Mechanical checks
 
-CI compiles the full feature library and rejects invalid Gherkin and duplicate case identities. CI separately reconciles runner results against the cases registered at the tested revision. Cases published by the docs PR enter the executable suite when the build PR merges their registration. A registered case with a missing result, skipped result, missing or ambiguous binding, assertion failure, or execution error fails the required check. Product results must map to registered cases. Conformance and baseline checks continue to apply.
+CI compiles the full feature library and rejects invalid Gherkin and duplicate case identities. CI separately reconciles runner results against the cases registered at the tested revision. Cases published by the docs PR enter the executable suite when the build PR merges their registration. A registered case with a missing result, skipped result, missing or ambiguous binding, assertion failure, or execution error fails the required check. Product results must map to registered cases. On a build PR, compare the issue's approved concrete case inventory with the build registration. Every applicable case the change delivers or revises must be registered at its approved specification revision and pass on the candidate. An omitted registration fails the gate even if the existing regression suite passes. Cases introduced by unrelated pending designs become required with their own build. Conformance and baseline checks continue to apply.
 
 ## 5. The process in the shipped pipeline
 
@@ -138,7 +138,7 @@ PDD approval (including the Gherkin)
     -> pr-reviewer
 ```
 
-A change to an approved scenario or its expected result returns to the PDD approval gate. A merge-conflict resolution that changes the tested revision requires fresh merge-gate evidence.
+A change to an approved scenario or its expected result returns to the PDD approval gate. Required CI evidence must cover the candidate integrated with current `main`. A change to the candidate or its merge base requires fresh evidence before merge, including when another component merges first. Record the integrated revision and required check results. Link that evidence to the exact release artefact or workflow version and record deployment validation where required.
 
 ### 5.2 The merge gate
 
@@ -174,7 +174,7 @@ A test drives the orchestrator end to end against a fixture repository, so the s
 
 ### 5.6 The process and the orchestrator
 
-The process relies only on generic orchestrator capabilities: script steps with triggers, dependencies, commits, a review loop and a skip label, and a step-level `parameters` map that the orchestrator passes to the script as environment variables and gives no meaning. The `testing` step uses the map for `test_scope`, `test_level`, the test command and the test-file glob. Everything specific to testing is in the scripts: the bug-only behaviour reads the issue's classification, and the scope default reads the issue's `component:` labels.
+The process relies only on generic orchestrator capabilities: script steps with triggers, dependencies, commits, a review loop and a skip label, and a step-level `parameters` map that the orchestrator passes to the script as environment variables and gives no meaning. The `testing` step uses the map for `test_scope`, `test_level`, the test command and the baseline test selection. Everything specific to testing is in the scripts: baseline selection and expected results follow the issue's classification, and the scope default reads the issue's `component:` labels.
 
 ---
 
@@ -188,6 +188,9 @@ The PDLC's own product features use the same Gherkin and evidence model. For **P
 | An approved case has an unresolved binding | Test design validation blocks and the coder does not start. |
 | The bindings resolve and test design validation succeeds | The workflow permits the coder to start and records the validation evidence. |
 | Full CI omits a required case or reports results from an older revision | The merge gate stays closed and identifies the missing or stale evidence. |
+| A docs PR revises a registered case | The new specification is live on `main`. CI continues executing the last registered version. |
+| The build omits registration of that revised case | The merge gate reports the omitted registration even when the existing suite passes. |
+| The build registers the revised case and it passes | The build can satisfy the case gate. After merge the replacement is part of the regression suite. |
 | All required cases pass on the revision being merged | The case-evidence check passes for that revision. |
 
 These are proposed acceptance cases for the PDLC feature. Engine regression tests can reuse the fixture to exercise sequencing and modes. Agent behaviour tests cover how an agent responds to a given input. Record the candidate revision, the process version governing the change, and the case results.
@@ -225,14 +228,9 @@ The test-writer prepares the executable cases on the build branch. Compare the b
 A fixture or runner failure is an execution blocker. The before-and-after functional pack for a security fix establishes preservation of behaviour.
 
 
-For an issue classified `bug`, the `testing` step runs the PR's new or changed tests twice: against the PR head, where they pass, and against the base source with the fix removed, where at least one fails.
+Select enhancement and bug product cases by approved case ID, internal bug unit tests by explicit test identifier, and security functional coverage by test pack. Record the selection, the case or pack version, and the baseline and candidate implementation revisions. Run the same test definition, bindings, and fixtures against both revisions. For the baseline run, use an isolated worktree or environment with the baseline implementation and the selected test support pulled from the build branch.
 
-- It builds a second worktree with the base version of every non-test file, using the test-file glob (by default `tests/` and `test_*`, overridable in a repository's own `pipeline.json`), and passes the changed test files as test paths.
-- A failure at the base counts only if it reproduces on a second run at the base, so a flaky test cannot satisfy it.
-- If no changed test fails at the base, the outcome is `review` with the reason "tests pass without the fix", which loops back to the coder, and `:skipped` releases it.
-- The step records the failing output. It does not judge whether the test failed for the right reason (a test can fail on base only because it imports a symbol that did not exist); the pr-reviewer reads the artefact and reports a `tests` finding where the failure is not evidence of the bug.
-
-Both product and unit tests can provide regression proof. For product tests, carry the approved scenario, bindings, and test fixtures into the base run. The reviewer verifies that the failure comes from the original defect.
+For a bug, confirm that the expected failure reproduces on a second baseline run. If the case fails to reproduce the defect, send the test back for review. The reviewer checks that it fails for the reported reason and that it exercises the affected entry point. A skipped or blocked run provides no baseline evidence.
 
 The call-site rule applies to every fix: a test that only inspects source, or only exercises a helper, is not evidence. It is a rule in `standards/testing.json`, and the pr-reviewer applies it to bug-fix PRs.
 
