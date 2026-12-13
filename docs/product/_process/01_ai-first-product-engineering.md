@@ -111,13 +111,13 @@ validate-test-design checks case discovery and binding readiness
     ↓
 Coder implements the approved behaviour
     ↓
-CI verifies the build revision against its registered cases
+CI verifies the approved case registration and the candidate integrated with current main
     ↓
 Human reviews evidence and approves merge as required
     ↓
 Implementation and case registration merge together
     ↓
-Release approval and deployment validation under the repository's release process
+Release links verification to the released artefact and records deployment validation where required
     ↓
 Roadmap status and operational feedback inform the next product decision
 ```
