@@ -99,21 +99,23 @@ pdd-writer drafts the detailed design and Gherkin acceptance criteria
     ↓
 Human approves the capability scope and Gherkin together
     ↓
-Approved design and native .feature files merge to main
+Approved design and native .feature files merge to main and become live
     ↓
 Build branch starts from the approved design
     ↓
 feature-to-tests compiles the concrete case inventory with Cucumber
     ↓
-test-writer prepares runner registration, bindings, fixtures, and assertions
+test-writer commits case registration and executable test support to the build branch
     ↓
 validate-test-design checks case discovery and binding readiness
     ↓
 Coder implements the approved behaviour
     ↓
-CI verifies the revision and reconciles required case results
+CI verifies the build revision against its registered cases
     ↓
 Human reviews evidence and approves merge as required
+    ↓
+Implementation and case registration merge together
     ↓
 Release approval and deployment validation under the repository's release process
     ↓
