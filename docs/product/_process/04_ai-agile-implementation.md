@@ -122,7 +122,7 @@ Evidence may include:
 
 Evidence should be structured and machine-readable where possible.
 
-Each result records the approved case and tested revision. For changes to the PDLC, evidence also identifies the active process version and the candidate revision exercised in the fixture. Release and adoption evidence identify the process version in use. Roadmap progress follows the milestone required by the outcome.
+Each result records the case or pack, its approved specification or test version, and the tested revision. The merge gate requires evidence for the candidate integrated with current `main`. The release record links that evidence to the exact artefact or workflow version. For changes to the PDLC, evidence also identifies the active process version and the candidate revision exercised in the fixture. Release and adoption evidence identify the process version in use. Roadmap progress follows the milestone required by the outcome.
 
 ---
 
