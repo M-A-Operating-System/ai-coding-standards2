@@ -65,3 +65,20 @@ The capability reports coverage of product definitions and critical journeys, ma
 
 ## Design Principles for Subsequent Versions
 Agent execution, memory, scenario selection, coverage measurement, test data management and evidence integration remain design topics to elaborate. This v0.1 fixes the agreed intent and boundaries, not a completed implementation architecture.
+
+## Implementation Design Guidance — Working Direction
+The following guidance records current implementation preferences, not additional foundational assumptions or a finalized agent architecture.
+
+### Persistent QA knowledge and independence
+Accumulated QA knowledge should be version-controlled and traceable to the product definition and implementation version. Co-location in the product's GitHub repository, under a dedicated QA knowledge directory, is the preferred initial approach rather than a mandatory architectural constraint. The design must preserve logical independence, distinguish authoritative product requirements from observed behavior, and prevent agents from autonomously changing approved product definitions. Repository-level access controls may require physical separation if stronger independence is needed. Persist journeys, coverage, strategies, verified observations and issue references in Git; retain detailed execution evidence and transient orchestration state in an operational store.
+
+### Test data and journey contracts
+Use persistent synthetic personas with controlled roles and data ownership, together with isolated, resettable or persistent test datasets as appropriate. Prefer dual access to QA application data: the browser-facing product interface for human-experience testing and authorized deterministic APIs for preparation, independent outcome validation and cleanup. APIs must not replace browser execution of the journey being assessed. Each independently executable journey defines entry-state requirements, UI-based actions, expected outcomes and exit-state assertions. API-managed state enables independently runnable segments, parallelism and composition; retain complete end-to-end journeys to detect transition and cross-journey defects. Apply appropriate safeguards for production, external communications, payments and other consequential effects.
+
+### Agent definition and execution
+Begin with one general-purpose autonomous browser agent definition instantiated with different objectives, synthetic personas and bounded permissions, rather than many narrowly specialized agents. The orchestrator selects assurance objectives, allocates test data and resource/token budgets, and coordinates coverage and findings; the agent autonomously selects navigation actions within its boundaries. Provide browser interaction and visual/accessibility observation, product and QA knowledge retrieval, authorized application API access, diagnostic observation, and evidence/finding capture. The agent follows an observe–reason–act–evaluate–adapt loop, using user-visible controls for the experience under test.
+
+Use two complementary execution modes with the same core agent definition: **journey verification** for established functional outcomes and **open exploration** for unfamiliar paths, interruptions, unexpected states and usability observations. Both produce reproducible evidence and potential issues for the same independent evaluation and existing SDLC issue process. These modes are design guidance, not an approved final decomposition of agent roles.
+
+### Scheduled execution and consumption measurement
+Execute assurance work through scheduled batches, event triggers or on-demand runs. Maintain persistent knowledge outside transient agent context. Record per-run and per-model-call input/output/cached tokens, model, duration, estimated cost, browser actions and infrastructure use. Measure cost per completed journey, cost per validated new defect and coverage achieved per unit cost. Apply execution budgets without introducing SDLC release gates.
