@@ -98,7 +98,9 @@ docs/features/
 
 The approved PDD supplies native Gherkin under the Product → Capability → Feature hierarchy. The Cucumber Gherkin compiler expands each scenario or Scenario Outline example row into a concrete case called a Pickle. The pipeline derives a case inventory from those Pickles. The inventory is a build artefact. Use a repository-unique `@case-<id>` tag on each scenario or outline. Each outline has a `case` column whose values are unique across that outline's Examples blocks. The concrete ID is the scenario ID for a plain scenario and the scenario ID plus the row key for an outline. Compiler-generated identifiers and file locations are runtime references. They are not the persistent case identity.
 
-The `test-writer` registers the approved feature with the runner where needed and reuses or writes its step bindings. The runner executes the original feature file. Test wrappers and registration follow the runner's conventions. There is no requirement to generate runner-specific source.
+The docs PR publishes the approved PDD and Gherkin to `main`. That specification is live immediately and can inform parallel work on other components. The pipeline permits one enhancement per identified component at a time.
+
+The `test-writer` commits the executable step bindings, fixtures, and case registration to the build branch. Registration identifies the case ID and approved specification revision. The runner executes that version of the Gherkin. When an approved edit revises a registered case, CI keeps executing its last registered version until the build merges the replacement registration. Runner discovery applies the registration even when existing bindings already match a newly published case.
 
 A product case belongs to a feature even when it exercises several technical components. The implementation hierarchy of Product → Component → File → Function supports change impact and diagnosis. The case ID remains stable when a component, file, or function moves.
 
@@ -116,7 +118,7 @@ Each bug issue records where it was found (client repository, development, revie
 
 ### 4.3 Mechanical checks
 
-CI compiles the full feature library and rejects missing or duplicate case identities. The required product test check compares the inventory for the tested revision with runner results. It fails when an approved case is missing, skipped, unresolved, fails an assertion, or encounters an execution error. It also rejects product results that cannot be mapped to an approved case. Conformance references and the revert-the-fix check continue to apply.
+CI compiles the full feature library and rejects invalid Gherkin and duplicate case identities. CI separately reconciles runner results against the cases registered at the tested revision. Cases published by the docs PR enter the executable suite when the build PR merges their registration. A registered case with a missing result, skipped result, missing or ambiguous binding, assertion failure, or execution error fails the required check. Product results must map to registered cases. Conformance and baseline checks continue to apply.
 
 ## 5. The process in the shipped pipeline
 
@@ -140,7 +142,7 @@ A change to an approved scenario or its expected result returns to the PDD appro
 
 ### 5.2 The merge gate
 
-Pull-request CI and every push to `main` run the whole suite: scope `all`, level `full`. A scoped or lite result is feedback and is never the sole evidence for merging, because defects arise at the seams between components and between modes, and a scoped run misses those.
+Pull-request CI and every push to `main` run the whole registered suite: scope `all`, level `full`. A scoped or lite result is feedback and is never the sole evidence for merging, because defects arise at the seams between components and between modes, and a scoped run misses those.
 
 ### 5.3 Where it does not apply
 
@@ -152,7 +154,7 @@ Pull-request CI and every push to `main` run the whole suite: scope `all`, level
 
 **`feature-to-tests`** compiles the approved feature files for the change and publishes the concrete case inventory. It reports the source paths, scenario and example keys, and approved specification revision. It blocks on invalid Gherkin or case identity errors. CI also derives the full inventory from the tested revision.
 
-**`test-writer`** uses the repository's runner, such as pytest-bdd for Python or Cucumber.js for TypeScript. It registers the cases where needed, reuses bindings, and implements missing bindings, fixtures, and assertions. It records any dependency on a product interface still to be implemented. A missing or ambiguous product decision returns to the PDD gate.
+**`test-writer`** uses the repository's runner, such as pytest-bdd for Python or Cucumber.js for TypeScript. It commits the registration, reused or new bindings, fixtures, and assertions to the build branch before coding starts. It records any dependency on a product interface still to be implemented. A missing or ambiguous product decision returns to the PDD gate.
 
 **`validate-test-design`** verifies that each expected case is discovered and that every concrete step resolves to exactly one binding under the selected runner. Collection alone is insufficient. Where a working test environment and entry point exist, it runs the applicable cases on the baseline and records the outcome required for the change type (section 7). Missing bindings, fixture failures, and unavailable environments are execution blockers. If the approved interface is itself part of the build, record the specific dependency and the agreed binding contract. CI still requires successful execution on the implementation revision.
 
