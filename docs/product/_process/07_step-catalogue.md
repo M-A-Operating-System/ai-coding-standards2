@@ -92,7 +92,7 @@ A scenario is also rejected when the file does not parse as Gherkin, when the sc
 
 The validator runs in three places:
 
-- `pdd-writer` runs it on the acceptance criteria it writes and does not request approval while it fails.
+- `prd-writer` runs it on the acceptance criteria it writes and does not request approval while it fails.
 - `prd-docs-updater` runs it again before the feature file is committed.
 - CI runs it over every feature file, so a catalogue change that breaks an approved scenario fails there.
 
@@ -128,7 +128,7 @@ Some behaviour cannot be expressed in the catalogue's kinds and oracles. A step 
 - A code-backed observation still declares its oracle, so a reader and a reviewer see what it must prove.
 - Code-backed entries are listed by the validator and counted (section 10). A change that adds one is shown to the approver with its reason.
 - A code-backed function is a unit under test, with a test that shows it fails when its expectation does not hold.
-- A change that contains a code-backed observation is also reviewed by an independent test-review step before the coder starts. A change with only catalogue steps needs no such step, because the approved catalogue already states what each step checks.
+- A change that contains a code-backed observation is also reviewed by the independent `test-reviewer` step before the coder starts (`06_testing-strategy.md`, section 5.4). A change with only catalogue steps needs no such step, because the approved catalogue already states what each step checks.
 
 ## 6. Test library structure
 
@@ -175,14 +175,14 @@ After approval, the `test-writer` supplies what the generators cannot: fixtures 
 
 `validate-test-design` is a script. It checks that every case in the inventory is discovered and that every concrete step resolves to exactly one entry, and it runs the cases on the baseline. Section 7 of the Testing Strategy states the outcome each change type requires. An undefined step, an ambiguous match, a fixture failure, or a case that does not fail on baseline with an assertion failure is a test-design failure that returns to the `test-writer`.
 
-A design that cannot be tested is not accepted. When the validator finds an unknown phrase, an ambiguous match, or a kind with no executor, `pdd-writer` blocks with a named reason and does not request approval. A person decides how to resolve it: change the design, or make it depend on the issue that adds the executor.
+A design that cannot be tested is not accepted. When the validator finds an unknown phrase, an ambiguous match, or a kind with no executor, `prd-writer` blocks with a named reason and does not request approval. A person decides how to resolve it: change the design, or make it depend on the issue that adds the executor.
 
 ## 8. Adding to the vocabulary
 
 | Need | What happens |
 | --- | --- |
 | The phrase exists | Nothing to add. The scenario matches and the step definition already exists. |
-| A new phrase of an existing kind | `pdd-writer` writes the catalogue entry in the same block as the scenario, after searching the catalogue for a phrase that means the same thing. The approver sees the entry and its oracle with the scenario. The generator then writes its step definition. No hand-written code is needed. |
+| A new phrase of an existing kind | `prd-writer` writes the catalogue entry in the same block as the scenario, after searching the catalogue for a phrase that means the same thing. The approver sees the entry and its oracle with the scenario. The generator then writes its step definition. No hand-written code is needed. |
 | A new kind of observable | The kind is added to the catalogue and to the executor library of each target, in an issue the design depends on. The design is blocked until the executor exists. |
 | A behaviour the catalogue cannot express | A code-backed entry (section 5), with a reason. |
 
@@ -230,7 +230,7 @@ def _(world, status):
     http.check(world, observable="response.status", oracle="equals", expected=status)
 ```
 
-`validate-test-design` runs both cases by case ID on the baseline, overriding the `@pending` exclusion. It records the outcome and then removes `@pending` from the delivered cases.
+`validate-test-design` runs both cases by case ID on the baseline, overriding the `@pending` exclusion. It records the outcome, and `activate-cases` then removes `@pending` from the delivered cases.
 
 | Check | `default` case | `opt-in` case |
 | --- | --- | --- |

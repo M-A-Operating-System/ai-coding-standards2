@@ -20,19 +20,29 @@ Feature: Test design before build
       | outline-first | fixture-capability/fixture-feature/outline-scenario/first |
       | outline-second| fixture-capability/fixture-feature/outline-scenario/second|
 
-  @id:untestable-design-blocks-approval
+  @id:unknown-phrase-blocks-approval
   @pending
-  Scenario Outline: A design that cannot be tested is blocked before approval
-    Given an approved case whose <defect>
+  Scenario: A design with a step that matches no catalogue entry is blocked before approval
+    Given an approved case with a step that matches no catalogue entry
     When the workflow validates the design
-    Then the workflow blocks with the reason "<reason>"
+    Then the workflow blocks with the reason "step matches no catalogue entry"
     And the design is not requested for approval
 
-    Examples:
-      | row            | defect                                  | reason                          |
-      | unknown-phrase | step matches no catalogue entry         | step matches no catalogue entry |
-      | ambiguous      | step matches two catalogue entries      | step matches several entries    |
-      | no-executor    | step needs a kind with no executor      | no executor for kind            |
+  @id:ambiguous-phrase-blocks-approval
+  @pending
+  Scenario: A design with a step that matches two catalogue entries is blocked before approval
+    Given an approved case with a step that matches two catalogue entries
+    When the workflow validates the design
+    Then the workflow blocks with the reason "step matches several entries"
+    And the design is not requested for approval
+
+  @id:missing-executor-blocks-approval
+  @pending
+  Scenario: A design that needs a kind of observable with no executor is blocked before approval
+    Given an approved case that needs a kind of observable with no executor
+    When the workflow validates the design
+    Then the workflow blocks with the reason "no executor for kind"
+    And the design is not requested for approval
 
   @id:unresolved-binding-blocks-coder
   @pending
@@ -65,20 +75,32 @@ Feature: Test design before build
     Then the pending case is not run
     And the CI result is green
 
-  @id:undelivered-case-closes-gate
+  @id:pending-case-closes-gate
   @pending
-  Scenario Outline: The merge gate stays closed when delivered cases lack evidence
+  Scenario: The merge gate stays closed when a delivered case is still pending
     Given a build that delivers an approved case
-    And <condition>
+    And the delivered case is still tagged pending
     When the merge gate runs
     Then the gate is closed
-    And the gate names the case "<case>"
+    And the gate names the delivered case
 
-    Examples:
-      | row            | condition                              | case                                                |
-      | still-pending  | the case is still tagged pending       | fixture-capability/fixture-feature/plain-scenario    |
-      | missing-result | the case has no result                 | fixture-capability/fixture-feature/plain-scenario    |
-      | stale-result   | the case result is from an older revision | fixture-capability/fixture-feature/plain-scenario |
+  @id:missing-result-closes-gate
+  @pending
+  Scenario: The merge gate stays closed when a delivered case has no result
+    Given a build that delivers an approved case
+    And the delivered case has no result
+    When the merge gate runs
+    Then the gate is closed
+    And the gate names the delivered case
+
+  @id:stale-result-closes-gate
+  @pending
+  Scenario: The merge gate stays closed when a delivered case result is from an older revision
+    Given a build that delivers an approved case
+    And the delivered case has a result from an older revision
+    When the merge gate runs
+    Then the gate is closed
+    And the gate names the delivered case
 
   @id:delivered-cases-open-gate
   @pending
@@ -87,6 +109,14 @@ Feature: Test design before build
     And every delivered case passed on the revision being merged
     When the merge gate runs
     Then the gate is open
+
+  @id:code-backed-step-is-reviewed-before-coder
+  @pending
+  Scenario: A change with a code-backed step is reviewed before the coder starts
+    Given an approved design that adds a code-backed step
+    When the workflow validates the test design
+    Then the test-reviewer step runs before the coder step
+    And the coder step has not started
 
   @id:coder-cannot-change-protected-tests
   @pending

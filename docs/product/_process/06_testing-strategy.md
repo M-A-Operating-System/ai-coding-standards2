@@ -37,7 +37,7 @@ Unit and product tests describe what is verified. Workflow regression describes 
 | Kind | Tests | Derived from | Written by | Baseline expectation | Runs |
 | --- | --- | --- | --- | --- | --- |
 | **Unit test** | a unit of code (function, class, module) in isolation, with external boundaries faked | the code and the issue's requirements | the coder, by hand | not required | every cycle |
-| **Product test** | observable product behaviour through the real entry point | exactly one feature scenario (or one Outline row) | authored in Gherkin by `pdd-writer`; its steps are generated from the step catalogue (`07_step-catalogue.md`) | depends on the change type (section 7) | every cycle |
+| **Product test** | observable product behaviour through the real entry point | exactly one feature scenario (or one Outline row) | authored in Gherkin by `prd-writer`; its steps are generated from the step catalogue (`07_step-catalogue.md`) | depends on the change type (section 7) | every cycle |
 | **Workflow regression test** | the orchestrator end to end on a fixture repository, in each execution mode | the flows in `pipeline.json` | the coder, by hand | not required | every cycle |
 | **Conformance check** | that an artefact satisfies a declared schema, standard, or structural rule | the rule | the coder, by hand | not required | every cycle |
 
@@ -84,9 +84,9 @@ docs/features/
 
 ### 3.3 Authoring
 
-- `pdd-writer` writes the acceptance criteria under the `### Acceptance criteria (Gherkin)` heading of the PDD as one fenced block whose info string is `gherkin`, holding a valid Gherkin document with a `Feature:` line. The PDD reviewer approves the feature specification with the detailed design. Every Then-clause is falsifiable and states the outcome, not the change, and the set of scenarios is the smallest that covers the requirements.
-- `pdd-writer` writes the catalogue entries that the scenarios need in the same change, after searching the catalogue for an existing phrase, and runs the validator in `07_step-catalogue.md` on the block. The approver sees the scenarios, the new catalogue entries with their oracles, and any code-backed entries with their reasons, in the one design approval.
-- The requirement a scenario covers is a Gherkin tag on the line above it (`@R24`). Scenarios derived from requirements are added inside the same block, after the last scenario, under the comment `# Derived by pdd-writer from requirements above.`
+- `prd-writer` writes the acceptance criteria under the `### Acceptance criteria (Gherkin)` heading of the PDD as one fenced block whose info string is `gherkin`, holding a valid Gherkin document with a `Feature:` line. The PDD reviewer approves the feature specification with the detailed design. Every Then-clause is falsifiable and states the outcome, not the change, and the set of scenarios is the smallest that covers the requirements.
+- `prd-writer` writes the catalogue entries that the scenarios need in the same change, after searching the catalogue for an existing phrase, and runs the validator in `07_step-catalogue.md` on the block. The approver sees the scenarios, the new catalogue entries with their oracles, and any code-backed entries with their reasons, in the one design approval.
+- The requirement a scenario covers is a Gherkin tag on the line above it (`@R24`). Scenarios derived from requirements are added inside the same block, after the last scenario, under the comment `# Derived by prd-writer from requirements above.`
 - Changes to an approved PDD are submitted for fresh approval.
 - `prd-docs-updater` extracts the block verbatim into the capability folder as a `.feature` file. The capability is taken from the issue's `capability:` label, and the step blocks with a named reason when it is absent. The file name is taken from the issue's `feature:` label, or from the module segment of its title.
 - The PDD measurement script counts scenarios and steps in the block. It parses a fenced block whose info string is `gherkin` as Gherkin, ignores every other fenced block, does not end the section at a `#` comment inside a fence, recognises `Scenario`, `Scenario Outline` and the `Given`, `When`, `Then`, `And` and `But` steps, and ignores tags, `Feature:`, `Examples:` rows and comments.
@@ -117,7 +117,7 @@ A validator enforces these rules:
 The approved design is published to `main` before the build. A scenario that the design adds or changes is tagged `@pending`, by a script when the design merges, and the runner excludes `@pending` from every run through a tag expression. `main` and every other branch stay green while the code is still to be built.
 
 - The baseline run in `validate-test-design` selects the cases by ID, which overrides the exclusion.
-- When `validate-test-design` succeeds, it removes `@pending` from the cases the issue delivers. The cases then run on the build branch and are red until the coder is done. No other step edits a feature file.
+- When `validate-test-design` has succeeded, and `test-reviewer` has when the change needs it, `activate-cases` removes `@pending` from the cases the issue delivers. The cases then run on the build branch and are red until the coder is done. No other step edits a feature file.
 - At the merge gate, no case that the issue's design added or changed is still `@pending`.
 - A revised scenario has no regression coverage between the design merge and the build merge, because its previous version no longer runs. That is accepted.
 
@@ -131,7 +131,7 @@ The approved PDD supplies native Gherkin under the Product -> Capability -> Feat
 
 The docs PR publishes the approved PDD, Gherkin, and catalogue entries to `main`, with `@pending` on the scenarios it adds or changes (section 3.5). That specification is live immediately and can inform parallel work on other components. The pipeline permits one enhancement per identified component at a time.
 
-On the build branch, the `test-writer` runs the target's generator, which writes the step definitions from the catalogue (`07_step-catalogue.md`), and adds fixtures, executors for a new kind of observable, and any code-backed steps. `validate-test-design` runs the cases on the baseline by case ID and, when it succeeds, removes `@pending` from the delivered cases. From then on the runner executes them on every run.
+On the build branch, the `test-writer` runs the target's generator, which writes the step definitions from the catalogue (`07_step-catalogue.md`), and adds fixtures, executors for a new kind of observable, and any code-backed steps. `validate-test-design` runs the cases on the baseline by case ID. When it has succeeded, `activate-cases` removes `@pending` from the delivered cases, and from then on the runner executes them on every run.
 
 A product case belongs to a feature even when it exercises several technical components. The implementation hierarchy of Product -> Component -> File -> Function supports change impact and diagnosis. The case ID remains stable when a component, file, or function moves.
 
@@ -163,7 +163,9 @@ PDD approval (Gherkin and catalogue entries, validated)
     -> create-pr
     -> feature-to-tests (compile case inventory)
     -> test-writer (generate step definitions, add fixtures, executors and code-backed steps)
-    -> validate-test-design (resolve every step, run cases on the baseline, activate cases)
+    -> validate-test-design (resolve every step, run cases on the baseline)
+    -> test-reviewer (only when the change adds or changes a code-backed step)
+    -> activate-cases (remove @pending from the delivered cases)
     -> coder
     -> ci-gate
     -> testing
@@ -185,13 +187,17 @@ Pull-request CI and every push to `main` run the whole registered suite: scope `
 
 ### 5.4 Step contracts
 
-**`pdd-writer`** writes the scenarios and the catalogue entries they need, and runs the validator. When the design cannot be tested (an unknown phrase, an ambiguous match, a kind with no executor) it blocks with a named reason and does not request approval.
+**`prd-writer`** writes the scenarios and the catalogue entries they need, and runs the validator. When the design cannot be tested (an unknown phrase, an ambiguous match, a kind with no executor) it blocks with a named reason and does not request approval.
 
 **`feature-to-tests`** compiles the approved feature files for the change and publishes the concrete case inventory. It reports the source paths, case IDs, and the approved revision. It blocks on invalid Gherkin or case identity errors. CI also derives the full inventory from the tested revision.
 
 **`test-writer`** runs the generator for the repository's target, such as Python with pytest-bdd or TypeScript with Cucumber.js, and commits the generated step definitions. It adds fixtures, an executor for any new kind of observable, and code-backed functions, to the build branch before coding starts. A missing or ambiguous product decision returns to the PDD gate.
 
-**`validate-test-design`** is a script. It verifies that each expected case is discovered and that every concrete step resolves to exactly one catalogue entry and step definition. Collection alone is insufficient. It runs the applicable cases on the baseline, selected by case ID, and records the outcome and failure type that section 7 requires for the change type. A setup failure, an unreadable response, a fixture failure, an unavailable environment, or a new-behaviour case that does not fail with an assertion failure blocks and returns to the `test-writer`. On success it removes `@pending` from the delivered cases. CI still requires successful execution on the implementation revision.
+**`validate-test-design`** is a script. It verifies that each expected case is discovered and that every concrete step resolves to exactly one catalogue entry and step definition. Collection alone is insufficient. It runs the applicable cases on the baseline, selected by case ID, and records the outcome and failure type that section 7 requires for the change type. A setup failure, an unreadable response, a fixture failure, an unavailable environment, or a new-behaviour case that does not fail with an assertion failure blocks and returns to the `test-writer`. On success it records the evidence, and the delivered cases are then activated by removing `@pending` (section 3.5). CI still requires successful execution on the implementation revision.
+
+**`test-reviewer`** runs only when the change adds or changes a code-backed step. It is an independent agent that reads the approved scenario, the catalogue entry, and the function. For each `Then` it checks which observable the function reads, that the expected value comes from the scenario and not from a constant, that the comparison is the declared oracle, and that the baseline failure is for the stated reason. It returns structured findings and sends blocking ones back to the `test-writer` through the review loop, with the cap of the loop. It reviews test code before the coder starts, whereas the `qa-test-agent` of section 9.1 evaluates an agent's output at run time. A change with only catalogue steps needs no `test-reviewer`, because the approved catalogue already states what each step checks.
+
+**`activate-cases`** is a script that runs after `validate-test-design`, and after `test-reviewer` when that step ran. It removes `@pending` from exactly the cases that the issue's design added or changed, and does nothing else. It blocks with a named reason if a delivered case is missing from the feature files.
 
 **`coder`** implements the approved behaviour and writes relevant unit tests. It has no write access to the protected test paths (section 5.7). A coder that believes an approved test is wrong finishes with the outcome "test disputed" and its reason, and the work returns to the `test-writer`.
 
@@ -230,7 +236,8 @@ Agents own their commits. The orchestrator owns branches, pushes, pull requests,
 | Step | May change | May not change |
 | --- | --- | --- |
 | `test-writer` | the product test paths: generated and code-backed step definitions, fixtures, and executor support | product code |
-| `validate-test-design` | the `@pending` tag on the cases the issue delivers, in the feature files | everything else in the feature files |
+| `activate-cases` | the `@pending` tag on the cases the issue delivers, in the feature files | everything else in the feature files |
+| `test-reviewer` | nothing | everything; it returns findings only |
 | `coder` | product code and unit tests | the product test paths and the feature files |
 
 A commit of the coder outside its paths returns the work to the coder, which reverts the protected paths with a new commit, and the supervision checks the net change against the previous step's head. After the cap of the review loop with the violation still present, the step blocks with a named reason for a person. A coder that believes an approved test is wrong does not change it: it finishes with the outcome "test disputed", and the work returns to the `test-writer` with the reason and a cap of its own.

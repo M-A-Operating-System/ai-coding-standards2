@@ -95,7 +95,7 @@ approved design published to `main` before any code is written:
 ```text
 Human defines product intent and priorities
     ↓
-pdd-writer drafts the detailed design and Gherkin acceptance criteria
+prd-writer drafts the detailed design and Gherkin acceptance criteria
     ↓
 Human approves the capability scope and Gherkin together
     ↓
@@ -107,7 +107,7 @@ feature-to-tests compiles the concrete case inventory with Cucumber
     ↓
 test-writer generates step definitions from the step catalogue and commits fixtures and executors to the build branch
     ↓
-validate-test-design resolves every step, runs the cases on the baseline, and activates the delivered cases
+validate-test-design resolves every step and runs the cases on the baseline, and activate-cases then activates the delivered cases
     ↓
 Coder implements the approved behaviour
     ↓
