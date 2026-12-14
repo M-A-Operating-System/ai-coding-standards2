@@ -68,7 +68,7 @@ BDD should remain understandable by product, engineering, QA, and AI systems.
 
 ## Test Case Preparation
 
-The approved Gherkin feature file defines the test cases. Cucumber compiles the scenarios and example rows into a concrete case inventory. The `test-writer` registers the cases where required and prepares or reuses runner bindings and fixtures. Test design validation precedes coding. An ambiguity in approved behaviour returns to PDD review.
+The approved Gherkin feature file defines the test cases. Cucumber compiles the scenarios and example rows into a concrete case inventory. The `test-writer` generates step definitions from the step catalogue and prepares fixtures and executors. Test design validation precedes coding. An ambiguity in approved behaviour returns to PDD review.
 
 Each result is traceable to the approved case ID, feature, capability, and tested revision. See the [Testing Strategy](06_testing-strategy.md) for the pipeline and evidence contract.
 

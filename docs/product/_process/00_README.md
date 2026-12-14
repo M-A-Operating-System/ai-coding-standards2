@@ -16,7 +16,7 @@ Product owners set direction and approve behaviour. AI drafts designs, prepares 
 
 The product hierarchy is **Product → Capability → Feature**. A feature owns its scenarios and concrete test cases. The implementation hierarchy is **Product → Component → File → Function**. A feature can exercise several components through their supported interfaces. Stable case IDs connect the approved behaviour to evidence even when the code moves.
 
-For this product, **PDLC → Product Verification → Test Design Before Build** is a feature. Its implementation spans the shipped pipeline, case compiler, test-writing instructions, and evidence validation. A fixture repository can verify the feature by driving an approved change through the workflow and checking the gate decisions. See the [worked example](06_testing-strategy.md#57-verifying-the-pdlc-itself).
+For this product, **PDLC → Product Verification → Test Design Before Build** is a feature. Its implementation spans the shipped pipeline, case compiler, test-writing instructions, and evidence validation. A fixture repository can verify the feature by driving an approved change through the workflow and checking the gate decisions. See the [worked example](06_testing-strategy.md#58-verifying-the-pdlc-itself).
 
 ## How to follow a change
 
@@ -32,7 +32,7 @@ Start with the capability and feature. Follow the approved Gherkin to the concre
 | `04_ai-agile-implementation.md` | Defines the AI-first implementation loop |
 | `05_product-architecture-and-technical-architecture.md` | Defines how product architecture and technical architecture operate in parallel |
 | `06_testing-strategy.md` | Defines the flow from approved Gherkin through case compilation, test design, execution, and evidence |
-| `07_step-catalogue.md` | Defines the test library structure and the contract for reusable step bindings across runners |
+| `07_step-catalogue.md` | Defines the design-owned step catalogue, the generators that write step definitions for each target, and the test library structure |
 
 The [AI-First Delivery Loop](01_ai-first-product-engineering.md#ai-first-delivery-loop) defines the end-to-end sequence. The companion documents specify the responsibilities and evidence for each stage.
 

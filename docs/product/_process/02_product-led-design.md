@@ -151,7 +151,7 @@ Scenario: Search returns matching public trees by keyword
 
 Copied on approval to Feature File (docs/features/search-public-trees/keyword-search.feature):
 Feature: Search Public Trees
-  @case-public-tree-keyword-search
+  @id:keyword-search
   Scenario: Search returns matching public trees by keyword
 ```
 

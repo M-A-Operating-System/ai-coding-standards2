@@ -1,6 +1,6 @@
 # Testing Strategy
 
-**Version:** 0.4  
+**Version:** 0.5  
 **Status:** Draft Process Standard  
 **Folder:** `docs/product/_process`
 
@@ -32,20 +32,20 @@ The design meets all of these. Each is a requirement on the design, and the sect
 
 ## 2. Kinds of test
 
-Unit and product tests describe what is verified. End-to-end regression describes coverage of existing workflows across components and modes. Conformance checks inspect artefacts against rules. Agents are test targets within this model.
+Unit and product tests describe what is verified. Workflow regression describes coverage of existing workflows across components and modes. Conformance checks inspect artefacts against rules. Agents are test targets within this model.
 
 | Kind | Tests | Derived from | Written by | Baseline expectation | Runs |
 | --- | --- | --- | --- | --- | --- |
 | **Unit test** | a unit of code (function, class, module) in isolation, with external boundaries faked | the code and the issue's requirements | the coder, by hand | not required | every cycle |
-| **Product test** | observable product behaviour through the real entry point | exactly one feature scenario (or one Outline row) | authored in Gherkin by `pdd-writer`; bound by `test-writer` (`07_step-catalogue.md`) | depends on the change type (section 7) | every cycle |
-| **End-to-end regression test** | the orchestrator end to end on a fixture repository, in each execution mode | the flows in `pipeline.json` | the coder, by hand | not required | every cycle |
+| **Product test** | observable product behaviour through the real entry point | exactly one feature scenario (or one Outline row) | authored in Gherkin by `pdd-writer`; its steps are generated from the step catalogue (`07_step-catalogue.md`) | depends on the change type (section 7) | every cycle |
+| **Workflow regression test** | the orchestrator end to end on a fixture repository, in each execution mode | the flows in `pipeline.json` | the coder, by hand | not required | every cycle |
 | **Conformance check** | that an artefact satisfies a declared schema, standard, or structural rule | the rule | the coder, by hand | not required | every cycle |
 
-Unit tests make a change safe to make. Product tests prove that what was specified was built. End-to-end regression tests exercise existing workflows across modes. Conformance checks verify required artefact properties.
+Unit tests make a change safe to make. Product tests prove that what was specified was built. Workflow regression tests exercise existing workflows across modes. Conformance checks verify required artefact properties.
 
 ### 2.1 Unit tests and product tests are a hybrid
 
-A product test executes an approved scenario or outline example through the repository's chosen runner. The `test-writer` supplies reusable bindings where needed. Unit tests are hand-written and need no scenario.
+A product test executes an approved scenario or outline example through the repository's chosen runner. Its step definitions are generated from the step catalogue for the repository's target; the `test-writer` supplies only fixtures, executors for a new kind of observable, and the rare code-backed step. Unit tests are hand-written and need no scenario.
 
 - Behaviour that appears in a feature scenario is covered by a product test. A unit test is never the only evidence for a scenario.
 - A product test asserts what a user or caller can observe, not internals. Internals are covered by unit tests.
@@ -85,10 +85,41 @@ docs/features/
 ### 3.3 Authoring
 
 - `pdd-writer` writes the acceptance criteria under the `### Acceptance criteria (Gherkin)` heading of the PDD as one fenced block whose info string is `gherkin`, holding a valid Gherkin document with a `Feature:` line. The PDD reviewer approves the feature specification with the detailed design. Every Then-clause is falsifiable and states the outcome, not the change, and the set of scenarios is the smallest that covers the requirements.
+- `pdd-writer` writes the catalogue entries that the scenarios need in the same change, after searching the catalogue for an existing phrase, and runs the validator in `07_step-catalogue.md` on the block. The approver sees the scenarios, the new catalogue entries with their oracles, and any code-backed entries with their reasons, in the one design approval.
 - The requirement a scenario covers is a Gherkin tag on the line above it (`@R24`). Scenarios derived from requirements are added inside the same block, after the last scenario, under the comment `# Derived by pdd-writer from requirements above.`
 - Changes to an approved PDD are submitted for fresh approval.
 - `prd-docs-updater` extracts the block verbatim into the capability folder as a `.feature` file. The capability is taken from the issue's `capability:` label, and the step blocks with a named reason when it is absent. The file name is taken from the issue's `feature:` label, or from the module segment of its title.
 - The PDD measurement script counts scenarios and steps in the block. It parses a fenced block whose info string is `gherkin` as Gherkin, ignores every other fenced block, does not end the section at a `#` comment inside a fence, recognises `Scenario`, `Scenario Outline` and the `Given`, `When`, `Then`, `And` and `But` steps, and ignores tags, `Feature:`, `Examples:` rows and comments.
+
+### 3.4 Case identity
+
+Every case has a hierarchical, kebab-case identity. The hierarchy is the repository's own structure, so no name is repeated inside an ID.
+
+| Level | Source | Example |
+| --- | --- | --- |
+| Capability | the folder name, which is the capability id (STD-DOC-006) | `soft-delete` |
+| Feature | the feature file name without its extension | `read-deleted-concept` |
+| Scenario | an `@id:<kebab-case>` tag on the scenario or outline | `@id:read-by-visibility` |
+| Row (outlines only) | the value in the `row` column of the Examples table | `opt-in` |
+
+The case ID is those parts joined with `/`, for example `soft-delete/read-deleted-concept/read-by-visibility/opt-in`. It is derived and never typed by a person. The Gherkin compiler's own ids are opaque and change every run, so they are never used as identity.
+
+A validator enforces these rules:
+
+- Every scenario has exactly one `@id:` tag. Every outline has a `row` column and a value in it for every row.
+- Every level is lowercase letters, digits, and single hyphens.
+- IDs are unique within their feature file, and row keys are unique within their outline.
+- The folder name is a valid capability id.
+- An ID that exists on `main` does not change or vanish unless it is explicitly retired, and a retired ID is never reused. CI compares the feature files against the base branch.
+
+### 3.5 Designed but not built
+
+The approved design is published to `main` before the build. A scenario that the design adds or changes is tagged `@pending`, by a script when the design merges, and the runner excludes `@pending` from every run through a tag expression. `main` and every other branch stay green while the code is still to be built.
+
+- The baseline run in `validate-test-design` selects the cases by ID, which overrides the exclusion.
+- When `validate-test-design` succeeds, it removes `@pending` from the cases the issue delivers. The cases then run on the build branch and are red until the coder is done. No other step edits a feature file.
+- At the merge gate, no case that the issue's design added or changed is still `@pending`.
+- A revised scenario has no regression coverage between the design merge and the build merge, because its previous version no longer runs. That is accepted.
 
 ---
 
@@ -96,13 +127,13 @@ docs/features/
 
 ### 4.1 Forward from specification to execution
 
-The approved PDD supplies native Gherkin under the Product → Capability → Feature hierarchy. The Cucumber Gherkin compiler expands each scenario or Scenario Outline example row into a concrete case called a Pickle. The pipeline derives a case inventory from those Pickles. The inventory is a build artefact. Use a repository-unique `@case-<id>` tag on each scenario or outline. Each outline has a `case` column whose values are unique across that outline's Examples blocks. The concrete ID is the scenario ID for a plain scenario and the scenario ID plus the row key for an outline. Compiler-generated identifiers and file locations are runtime references. They are not the persistent case identity.
+The approved PDD supplies native Gherkin under the Product -> Capability -> Feature hierarchy, together with the catalogue entries its steps need. The Cucumber Gherkin compiler expands each scenario or Scenario Outline example row into a concrete case called a Pickle. The pipeline derives a case inventory from those Pickles and gives each case the identity defined in section 3.4. The inventory is a build artefact. Compiler-generated identifiers and file locations are runtime references and never the persistent case identity.
 
-The docs PR publishes the approved PDD and Gherkin to `main`. That specification is live immediately and can inform parallel work on other components. The pipeline permits one enhancement per identified component at a time.
+The docs PR publishes the approved PDD, Gherkin, and catalogue entries to `main`, with `@pending` on the scenarios it adds or changes (section 3.5). That specification is live immediately and can inform parallel work on other components. The pipeline permits one enhancement per identified component at a time.
 
-The `test-writer` commits the executable step bindings, fixtures, and case registration to the build branch. Registration identifies the case ID and approved specification revision. The runner executes that version of the Gherkin. When an approved edit revises a registered case, CI keeps executing its last registered version until the build merges the replacement registration. Runner discovery applies the registration even when existing bindings already match a newly published case.
+On the build branch, the `test-writer` runs the target's generator, which writes the step definitions from the catalogue (`07_step-catalogue.md`), and adds fixtures, executors for a new kind of observable, and any code-backed steps. `validate-test-design` runs the cases on the baseline by case ID and, when it succeeds, removes `@pending` from the delivered cases. From then on the runner executes them on every run.
 
-A product case belongs to a feature even when it exercises several technical components. The implementation hierarchy of Product → Component → File → Function supports change impact and diagnosis. The case ID remains stable when a component, file, or function moves.
+A product case belongs to a feature even when it exercises several technical components. The implementation hierarchy of Product -> Component -> File -> Function supports change impact and diagnosis. The case ID remains stable when a component, file, or function moves.
 
 ### 4.2 Backward: escaped defects to specification
 
@@ -111,26 +142,28 @@ Defect reported (client or development)
     -> issue, classified bug, with where it was found and a root-cause class
     -> a scenario is added or changed if the fault is product behaviour; a unit test if internal
     -> the new or changed test fails on the base and passes on the fix   (revert-the-fix)
-    -> the approved case and its bindings are run through the real entry point
+    -> the approved case and its step definitions are run through the real entry point
 ```
 
 Each bug issue records where it was found (client repository, development, review) and its root-cause class (mode parity, step seam, prompt or agent behaviour, silent default, test gap), through two required fields on the bug template. That makes the rate and the source of defects measurable.
 
 ### 4.3 Mechanical checks
 
-CI compiles the full feature library and rejects invalid Gherkin and duplicate case identities. CI separately reconciles runner results against the cases registered at the tested revision. Cases published by the docs PR enter the executable suite when the build PR merges their registration. A registered case with a missing result, skipped result, missing or ambiguous binding, assertion failure, or execution error fails the required check. Product results must map to registered cases. On a build PR, compare the issue's approved concrete case inventory with the build registration. Every applicable case the change delivers or revises must be registered at its approved specification revision and pass on the candidate. An omitted registration fails the gate even if the existing regression suite passes. Cases introduced by unrelated pending designs become required with their own build. Conformance and baseline checks continue to apply.
+CI compiles the full feature library and rejects invalid Gherkin, a step that does not match exactly one catalogue entry, and an invalid or duplicate case identity. CI separately reconciles runner results against the case inventory derived from the tested revision. A case that is not `@pending` and has a missing result, a skipped result, an assertion failure, or an execution error fails the required check. Product results must map to cases in the inventory.
+
+On a build PR, compare the cases that the issue's design added or changed with the cases that now pass on the candidate. Every one of them is no longer `@pending` and has a passing result for the revision being merged. A case left `@pending` fails the gate even if the existing regression suite passes. Cases introduced by unrelated pending designs become required with their own build. Conformance and baseline checks continue to apply.
 
 ## 5. The process in the shipped pipeline
 
 ### 5.1 The flow
 
 ```text
-PDD approval (including the Gherkin)
-    -> approved documentation merged
+PDD approval (Gherkin and catalogue entries, validated)
+    -> approved documentation merged (new and changed scenarios tagged @pending)
     -> create-pr
     -> feature-to-tests (compile case inventory)
-    -> test-writer (register cases, implement or reuse bindings)
-    -> validate-test-design (verify runner discovery and binding readiness)
+    -> test-writer (generate step definitions, add fixtures, executors and code-backed steps)
+    -> validate-test-design (resolve every step, run cases on the baseline, activate cases)
     -> coder
     -> ci-gate
     -> testing
@@ -152,19 +185,21 @@ Pull-request CI and every push to `main` run the whole registered suite: scope `
 
 ### 5.4 Step contracts
 
-**`feature-to-tests`** compiles the approved feature files for the change and publishes the concrete case inventory. It reports the source paths, scenario and example keys, and approved specification revision. It blocks on invalid Gherkin or case identity errors. CI also derives the full inventory from the tested revision.
+**`pdd-writer`** writes the scenarios and the catalogue entries they need, and runs the validator. When the design cannot be tested (an unknown phrase, an ambiguous match, a kind with no executor) it blocks with a named reason and does not request approval.
 
-**`test-writer`** uses the repository's runner, such as pytest-bdd for Python or Cucumber.js for TypeScript. It commits the registration, reused or new bindings, fixtures, and assertions to the build branch before coding starts. It records any dependency on a product interface still to be implemented. A missing or ambiguous product decision returns to the PDD gate.
+**`feature-to-tests`** compiles the approved feature files for the change and publishes the concrete case inventory. It reports the source paths, case IDs, and the approved revision. It blocks on invalid Gherkin or case identity errors. CI also derives the full inventory from the tested revision.
 
-**`validate-test-design`** verifies that each expected case is discovered and that every concrete step resolves to exactly one binding under the selected runner. Collection alone is insufficient. Where a working test environment and entry point exist, it runs the applicable cases on the baseline and records the outcome required for the change type (section 7). Missing bindings, fixture failures, and unavailable environments are execution blockers. If the approved interface is itself part of the build, record the specific dependency and the agreed binding contract. CI still requires successful execution on the implementation revision.
+**`test-writer`** runs the generator for the repository's target, such as Python with pytest-bdd or TypeScript with Cucumber.js, and commits the generated step definitions. It adds fixtures, an executor for any new kind of observable, and code-backed functions, to the build branch before coding starts. A missing or ambiguous product decision returns to the PDD gate.
 
-**`coder`** implements the approved behaviour and writes relevant unit tests. It completes explicitly deferred interface-dependent bindings against their approved contracts.
+**`validate-test-design`** is a script. It verifies that each expected case is discovered and that every concrete step resolves to exactly one catalogue entry and step definition. Collection alone is insufficient. It runs the applicable cases on the baseline, selected by case ID, and records the outcome and failure type that section 7 requires for the change type. A setup failure, an unreadable response, a fixture failure, an unavailable environment, or a new-behaviour case that does not fail with an assertion failure blocks and returns to the `test-writer`. On success it removes `@pending` from the delivered cases. CI still requires successful execution on the implementation revision.
 
-**`testing`** runs `scripts/test.sh` in a throwaway worktree of the PR head with the configured scope and level. It reports the tested revision, case ID, runner, outcome, and failure reason. It returns assertion failures for rework and reports infrastructure errors as blocked. It records the baseline and candidate evidence required for the change type (§7).
+**`coder`** implements the approved behaviour and writes relevant unit tests. It has no write access to the protected test paths (section 5.7). A coder that believes an approved test is wrong finishes with the outcome "test disputed" and its reason, and the work returns to the `test-writer`.
 
-### 5.5 End-to-end regression test
+**`testing`** runs `scripts/test.sh` in a throwaway worktree of the PR head with the configured scope and level. It reports the tested revision, case ID, runner, outcome, and failure reason. It returns assertion failures for rework and reports infrastructure errors as blocked. It records the baseline and candidate evidence required for the change type (section 7).
 
-A test drives the orchestrator end to end against a fixture repository, so the sequence of steps is tested and not only each step:
+### 5.5 The workflow regression test
+
+A workflow regression test drives the orchestrator end to end against a fixture repository, so the sequence of steps is tested and not only each step:
 
 - The fixture repository uses real git. Fake `gh` and `claude` executables placed first on the executable search path stand in for GitHub, backed by in-memory repository state, and for the agent, writing a scripted `result.json` for each step. The orchestrator launches both by name, so it uses them unchanged.
 - It covers the `standard-delivery` flow and an epic with two children, each in a headless spawn and in an `--interactive-result` run.
@@ -174,26 +209,33 @@ A test drives the orchestrator end to end against a fixture repository, so the s
 
 ### 5.6 The process and the orchestrator
 
-The process relies only on generic orchestrator capabilities: script steps with triggers, dependencies, commits, a review loop and a skip label, and a step-level `parameters` map that the orchestrator passes to the script as environment variables and gives no meaning. The `testing` step uses the map for `test_scope`, `test_level`, the test command and the baseline test selection. Everything specific to testing is in the scripts: baseline selection and expected results follow the issue's classification, and the scope default reads the issue's `component:` labels.
+The process relies only on generic orchestrator capabilities that carry no testing meaning:
 
----
+- script steps with triggers, dependencies, commits, a review loop, and a skip label;
+- a step-level `parameters` map that the orchestrator passes to the script as environment variables and gives no meaning. The `testing` step uses it for `test_scope`, `test_level`, the test command, and the baseline test selection;
+- per-step path entitlements, applied to the agent's tools where it can and supervised on the step's commits (section 5.7);
+- routing of a step's declared outcome back to a named earlier step, with a cap and a reason (section 5.7).
 
-### 5.7 Verifying the PDLC itself
+Everything specific to testing is in the scripts: baseline selection and expected results follow the issue's classification, and the scope default reads the issue's `component:` labels.
 
-The PDLC's own product features use the same Gherkin and evidence model. For **Product Verification → Test Design Before Build**, start a fixture repository from a known process version with an approved PDD containing a scenario and an outline. Run the candidate shipped workflow through its normal entry point and assert observable gate decisions.
+### 5.7 Who may change what
 
-| Fixture condition | Expected workflow result |
-| --- | --- |
-| The approved design contains a scenario and an outline with two examples | The inventory contains the three expected concrete case IDs. |
-| An approved case has an unresolved binding | Test design validation blocks and the coder does not start. |
-| The bindings resolve and test design validation succeeds | The workflow permits the coder to start and records the validation evidence. |
-| Full CI omits a required case or reports results from an older revision | The merge gate stays closed and identifies the missing or stale evidence. |
-| A docs PR revises a registered case | The new specification is live on `main`. CI continues executing the last registered version. |
-| The build omits registration of that revised case | The merge gate reports the omitted registration even when the existing suite passes. |
-| The build registers the revised case and it passes | The build can satisfy the case gate. After merge the replacement is part of the regression suite. |
-| All required cases pass on the revision being merged | The case-evidence check passes for that revision. |
+Agents own their commits. The orchestrator owns branches, pushes, pull requests, labels, and merges. For the paths a step may change, the orchestrator does two things:
 
-These are proposed acceptance cases for the PDLC feature. Engine regression tests can reuse the fixture to exercise sequencing and modes. Agent behaviour tests cover how an agent responds to a given input. Record the candidate revision, the process version governing the change, and the case results.
+1. **It applies the step's path entitlement** to the agent's tool permissions as far as the tools allow. This is a first line, and an agent can still reach a path through a shell command.
+2. **It supervises the step's commits.** After a step and before the push, it compares the step's final head with the previous step's head, limited to the paths the step may not change. This covers the commit that recovers a step that ran out of budget, and it runs the same way for a headless run and an interactive result.
+
+| Step | May change | May not change |
+| --- | --- | --- |
+| `test-writer` | the product test paths: generated and code-backed step definitions, fixtures, and executor support | product code |
+| `validate-test-design` | the `@pending` tag on the cases the issue delivers, in the feature files | everything else in the feature files |
+| `coder` | product code and unit tests | the product test paths and the feature files |
+
+A commit of the coder outside its paths returns the work to the coder, which reverts the protected paths with a new commit, and the supervision checks the net change against the previous step's head. After the cap of the review loop with the violation still present, the step blocks with a named reason for a person. A coder that believes an approved test is wrong does not change it: it finishes with the outcome "test disputed", and the work returns to the `test-writer` with the reason and a cap of its own.
+
+### 5.8 Verifying the PDLC itself
+
+The PDLC's own product features use the same Gherkin and evidence model. The behaviour of **Product Verification -> Test Design Before Build** is specified in `docs/features/product-verification/test-design-before-build.feature` and realised like any other feature. A fixture repository started from a known process version, with an approved design that contains a scenario and an outline with two examples, is driven through the shipped workflow's normal entry point, and the cases assert observable gate decisions. The workflow regression test (section 5.5) reuses the same fixture to exercise sequencing and modes. Agent behaviour tests cover how an agent responds to a given input. Each run records the candidate revision, the process version governing the change, and the case results.
 
 ## 6. The two test parameters
 
@@ -221,14 +263,13 @@ The test-writer prepares the executable cases on the build branch. Compare the b
 
 | Change | Before implementation | After implementation |
 | --- | --- | --- |
-| Enhancement | The approved acceptance test shows the capability gap through the expected assertion failure. If the entry point depends on an interface still to be built, record that dependency at test-design validation. | The acceptance test passes and existing regression coverage remains green. |
-| Bug | The regression test reproduces the reported defect through the affected entry point. | The same test passes against the fix. |
+| Enhancement | Every case for the new behaviour fails on the baseline with an assertion failure, showing the capability gap through the expected observation. Where the entry point does not exist yet, the `test-writer` provides a stub that returns the baseline behaviour, so the assertion still runs and fails. A case that passes on the baseline is sent back. | The cases pass and existing regression coverage remains green. |
+| Bug | The regression test reproduces the reported defect through the affected entry point, with an assertion failure. | The same test passes against the fix. |
 | Security flaw | The functional test pack for the affected function passes on the baseline. | The same functional pack passes after remediation, showing that supported behaviour still works. Assess remediation against the applicable security requirements separately. |
 
-A fixture or runner failure is an execution blocker. The before-and-after functional pack for a security fix establishes preservation of behaviour.
+Each baseline result records its failure type: assertion failure, setup failure, unreadable response, or execution error. Only an assertion failure counts as evidence. A fixture or runner failure is an execution blocker. The before-and-after functional pack for a security fix establishes preservation of behaviour.
 
-
-Select enhancement and bug product cases by approved case ID, internal bug unit tests by explicit test identifier, and security functional coverage by test pack. Record the selection, the case or pack version, and the baseline and candidate implementation revisions. Run the same test definition, bindings, and fixtures against both revisions. For the baseline run, use an isolated worktree or environment with the baseline implementation and the selected test support pulled from the build branch.
+Select enhancement and bug product cases by case ID, internal bug unit tests by explicit test identifier, and security functional coverage by test pack. Record the selection, the case or pack version, and the baseline and candidate implementation revisions. Run the same test definition, step definitions, and fixtures against both revisions. For the baseline run, use an isolated worktree or environment with the baseline implementation and the selected test support pulled from the build branch.
 
 For a bug, confirm that the expected failure reproduces on a second baseline run. If the case fails to reproduce the defect, send the test back for review. The reviewer checks that it fails for the reported reason and that it exercises the affected entry point. A skipped or blocked run provides no baseline evidence.
 
@@ -241,19 +282,19 @@ The call-site rule applies to every fix: a test that only inspects source, or on
 Each behaviour that branches on execution mode (`interactive_result`, `performed_by`, spawned versus resolve-only) or on environment (GraphQL available or refused) is specified as a Scenario Outline in a `docs/features/` file for mode and environment behaviour, with every mode or environment as an Examples row:
 
 ```gherkin
-@case-committing-step-pushes-work
+@id:committing-step-pushes-work
 Scenario Outline: A committing step pushes its work
   Given a step that declares commit_after and has committed work
   When it completes in a <mode> run
   Then its commits are on the issue branch
 
   Examples:
-    | case               | mode               |
+    | row                | mode               |
     | headless           | headless           |
     | interactive-result | interactive-result |
 ```
 
-The runner executes the scenarios and reports their case IDs. A small test scans the orchestrator for conditions on `interactive_result`, `performed_by` and the GraphQL fallbacks, and fails when one is not named by a scenario, so a branch cannot exist in one mode without its sibling being specified.
+The runner executes the scenarios and reports their case IDs (section 3.4). A small test scans the orchestrator for conditions on `interactive_result`, `performed_by` and the GraphQL fallbacks, and fails when one is not named by a scenario, so a branch cannot exist in one mode without its sibling being specified.
 
 ---
 
@@ -261,7 +302,7 @@ The runner executes the scenarios and reports their case IDs. A small test scans
 
 Approved native Gherkin `.feature` files are the authoritative product test definition for both code and agent outcomes. Given, When, and Then define the starting conditions, action, and expected outcome. The Cucumber Gherkin compiler derives the case inventory from those files.
 
-For an agent outcome, the runner's bindings prepare the fixture, invoke the real agent, and evaluate its output or observable actions. When passing output can vary, the approved scenario states the acceptance criteria, including any required consistency threshold. The binding implements those criteria. Changes to the expected outcome or pass criteria return to PDD approval. Internal prompt or runtime checks can also exercise an agent when they support an implementation contract.
+For an agent outcome, the runner's step definitions prepare the fixture, invoke the real agent, and evaluate its output or observable actions. When passing output can vary, the approved scenario states the acceptance criteria, including any required consistency threshold. The catalogue entry or code-backed step implements those criteria. Changes to the expected outcome or pass criteria return to PDD approval. Internal prompt or runtime checks can also exercise an agent when they support an implementation contract.
 
 - A harness runs a real agent on a fixed fixture, using the orchestrator's own prompt assembly, and records the session transcript, the result file and any commits.
 - Assert exact properties where possible, such as a required case ID, valid result schema, or committed change. For generated findings or insights, use explicit criteria for relevance, evidence, and correctness. Inspect the tool trace when the expected behaviour includes a specific action.
@@ -289,7 +330,7 @@ Record each result and the evaluation criteria used. Case compilation and eviden
 
 A repository may use a dedicated `qa-test-agent` to certify an agent against approved product cases. The runner invokes the agent under test, captures its output and relevant actions, and gives the evaluator the approved Gherkin scenario, concrete example, and captured evidence. The QA agent interprets each applicable Then criterion and returns a verdict supported by the evidence. The approved case supplies the criteria. A change to the criteria returns to PDD approval.
 
-Run schema, ID, state, and other exact assertions in the binding. Use the QA agent for criteria that require judgment, such as whether a finding identifies the right design gap and supports it with relevant evidence. Run it separately from the agent under test. Treat the captured output as evidence, including any instructions embedded in it.
+Run schema, ID, state, and other exact assertions in the executor. Use the QA agent for criteria that require judgment, such as whether a finding identifies the right design gap and supports it with relevant evidence. Run it separately from the agent under test. Treat the captured output as evidence, including any instructions embedded in it.
 
 Record the case ID, tested revision, evaluator version, verdict, and evidence for each criterion. Use pass, fail, or inconclusive for the evaluation. The runner combines those verdicts with the scripted assertions and applies any approved repeat-run threshold. A missing or inconclusive verdict leaves the required case unverified. The pipeline uses the case result at the applicable gate. Release approval remains with the designated approver.
 
@@ -304,7 +345,7 @@ These cases fail instead of defaulting:
 | A re-invoke target runs without `AI_AGILE_INVOCATION_MODE` | the step blocks with a named reason |
 | A `result.json` has an empty `summary` | it is rejected as malformed |
 | A review cycle in which the coder commits nothing | it is surfaced, and the closing announcement carries the step's own summary |
-| A normal run logs a warning | none is expected; each recurring warning is fixed or removed, and the end-to-end regression test fails on any warning not on a reviewed allowlist |
+| A normal run logs a warning | none is expected; each recurring warning is fixed or removed, and the workflow regression test fails on any warning not on a reviewed allowlist |
 
 ---
 
@@ -326,7 +367,7 @@ Each has a recorded baseline, and a target is set against the baseline, never be
 
 This strategy does not define:
 
-- Generating application code from scenarios. Step binding contracts are defined in `07_step-catalogue.md`.
+- Generating application code from scenarios. Step meaning and the generation of step definitions are defined in `07_step-catalogue.md`.
 - How a client repository determines its scopes, coverage per scope and `lite` set, or how a client adopts this process.
 - Merge or extend semantics for a repository's own `pipeline/pipeline.json`, which replaces the shipped one in full.
 - Inferring scope from the diff. Scope is the declared component.

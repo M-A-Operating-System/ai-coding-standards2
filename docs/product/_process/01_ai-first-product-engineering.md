@@ -105,17 +105,17 @@ Build branch starts from the approved design
     ↓
 feature-to-tests compiles the concrete case inventory with Cucumber
     ↓
-test-writer commits case registration and executable test support to the build branch
+test-writer generates step definitions from the step catalogue and commits fixtures and executors to the build branch
     ↓
-validate-test-design checks case discovery and binding readiness
+validate-test-design resolves every step, runs the cases on the baseline, and activates the delivered cases
     ↓
 Coder implements the approved behaviour
     ↓
-CI verifies the approved case registration and the candidate integrated with current main
+CI verifies that every delivered case is active and passes on the candidate integrated with current main
     ↓
 Human reviews evidence and approves merge as required
     ↓
-Implementation and case registration merge together
+Implementation and activated cases merge together
     ↓
 Release links verification to the released artefact and records deployment validation where required
     ↓
