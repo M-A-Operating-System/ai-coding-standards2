@@ -127,6 +127,22 @@ Feature: Test design before build
     Then the test-reviewer step runs before the coder step
     And the coder step has not started
 
+  @id:hotfix-with-approved-scenario-runs-test-writer
+  @pending
+  Scenario: A hotfix for behaviour with an approved scenario runs the test-writer first
+    Given a hotfix for a defect in behaviour that an approved scenario covers
+    When the hotfix route starts
+    Then the test-writer step runs before the coder step
+    And the realising test fails on the baseline for the reported reason
+
+  @id:hotfix-without-scenario-uses-unit-test
+  @pending
+  Scenario: A hotfix for behaviour with no approved scenario is proven by a unit test
+    Given a hotfix for a defect in behaviour that no approved scenario covers
+    When the hotfix route starts
+    Then the fix is proven by a unit test that fails on the baseline
+    And a design issue is required for the missing scenario
+
   @id:coder-cannot-change-protected-tests
   @pending
   Scenario: A coder commit that changes protected test files goes back to the coder

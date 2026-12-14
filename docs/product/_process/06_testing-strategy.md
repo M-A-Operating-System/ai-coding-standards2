@@ -188,7 +188,7 @@ Pull-request CI and every push to `main` run every case that is not `@pending`: 
 
 ### 5.3 Where it does not apply
 
-- A hotfix without a docs PR carries no new approved cases into the design step. It still runs `testing` and full-suite CI against the product inventory, and it proves its fix with revert-the-fix like any bug (section 7), by a unit test or by an existing approved scenario. A new or changed scenario goes through the design gate.
+- A hotfix without a docs PR carries no new approved cases into the design step. It still runs `testing` and full-suite CI against the product inventory, and it proves its fix with revert-the-fix like any bug (section 7). When an approved scenario already covers the faulty behaviour, the `test-writer` runs before the coder on the hotfix route and writes or repairs the realising test, because the coder cannot write the product test paths. When no approved scenario covers it, the fix is proven by a unit test and the missing scenario goes through the design gate as its own change. A hotfix never changes an approved scenario.
 - Epic and `blocked` issues and the `spike` classification are excluded, as `ci-gate` excludes them.
 - A client repository that has its own `pipeline/pipeline.json` runs the process that file defines, because the file replaces the shipped one in full. It may adopt these steps by copying them, change them, or use different ones; the orchestrator requires none of them. How a client repository determines its own scopes, coverage per scope and `lite` set is its own decision.
 
