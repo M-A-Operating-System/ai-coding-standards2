@@ -35,6 +35,21 @@ Feature: Step catalogue
     When the workflow validates the design
     Then the workflow blocks with the reason "step role does not match"
 
+  @id:phrase-defined-twice-is-rejected
+  @pending
+  Scenario: A phrase defined in two places is rejected
+    Given a phrase defined in the catalogues of two capabilities
+    When the workflow validates the catalogue
+    Then the workflow blocks with the reason "phrase is defined in two places"
+
+  @id:shared-phrase-is-available-to-every-capability
+  @pending
+  Scenario: A phrase in the shared library matches in every capability
+    Given a phrase defined in the shared library
+    And a scenario in a capability that uses the phrase
+    When the workflow validates the design
+    Then the validation passes
+
   @id:generator-is-deterministic
   @pending
   Scenario: The generator gives the same step definitions every time

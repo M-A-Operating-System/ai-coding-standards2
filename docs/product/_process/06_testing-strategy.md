@@ -84,7 +84,7 @@ docs/features/
 
 - A capability is the canonical unit of product, roadmap and delivery (STD-PROC-013), and its folder holds the behaviour that capability specifies.
 - One `Feature:` per file. The capability folder identifies the owning capability. In a multi-product repository, each capability ID must identify its product unambiguously. Text written under the `Feature:` line is its description.
-- The folders `_steps` (the step catalogue) and files named `_retired-ids.yaml` are reserved and are not capabilities or features.
+- The folders `_steps` (the step catalogue: the shared library at the top of `docs/features/` and each capability's own entries) and files named `_retired-ids.yaml` are reserved and are not capabilities or features.
 - Tags carry what a repository selects by, such as a component or `lite`. What a tag means is the repository's own decision.
 
 ### 3.3 Authoring
@@ -93,7 +93,7 @@ docs/features/
 - `prd-writer` writes the catalogue entries that the scenarios need in the same change, after searching the catalogue for an existing phrase, as a second fenced block whose info string is `yaml`, under a `### Step catalogue entries` heading. It writes the `@id:` tag of every scenario and the `row` column of every outline. It runs the validator in `07_step-catalogue.md` on both blocks. The approver sees the scenarios, the new or changed catalogue entries with their oracles, and any code-backed entries with their reasons, in the one design approval.
 - The requirement a scenario covers is a Gherkin tag on the line above it (`@R24`). Scenarios derived from requirements are added inside the same block, after the last scenario, under the comment `# Derived by prd-writer from requirements above.`
 - Changes to an approved PDD are submitted for fresh approval.
-- `prd-docs-updater` extracts the Gherkin block verbatim into the capability folder as a `.feature` file, adds `@pending` to every scenario the change adds or changes (section 3.5), and merges the catalogue entries by phrase into `docs/features/_steps/<kind>.yaml`. It runs the validator again before it commits. The capability is taken from the issue's `capability:` label, and the step blocks with a named reason when it is absent. The file name is taken from the issue's `feature:` label, or from the module segment of its title.
+- `prd-docs-updater` extracts the Gherkin block verbatim into the capability folder as a `.feature` file, adds `@pending` to every scenario the change adds or changes (section 3.5), and merges the catalogue entries by phrase into the capability's `_steps/<kind>.yaml`, or into the shared library `docs/features/_steps/<kind>.yaml` for a common phrase. It runs the validator again before it commits. The capability is taken from the issue's `capability:` label, and the step blocks with a named reason when it is absent. The file name is taken from the issue's `feature:` label, or from the module segment of its title.
 - The PDD measurement script counts scenarios and steps in the block. It parses a fenced block whose info string is `gherkin` as Gherkin, ignores every other fenced block, does not end the section at a `#` comment inside a fence, recognises `Scenario`, `Scenario Outline` and the `Given`, `When`, `Then`, `And` and `But` steps, and ignores tags, `Feature:`, `Examples:` rows and comments.
 
 ### 3.4 Case identity

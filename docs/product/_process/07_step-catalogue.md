@@ -31,7 +31,7 @@ The design meets all of these. Each is a requirement on the design, and the sect
 
 ### 2.1 What it is
 
-The catalogue is the product's step vocabulary: a set of entries, each defining one phrase. It is data, held in files under `docs/features/_steps/`, one file per kind of observable, shared by every capability. The `_steps` folder is reserved and is not a capability. The catalogue is read by scripts and by people, and it is reviewed as product documentation. It names no language and no runner.
+The catalogue is the product's step vocabulary: a set of entries, each defining one phrase. It is data. Each capability holds its own phrases in `docs/features/<capability>/_steps/<kind>.yaml`, one file per kind of observable, and the common phrases that several capabilities use live in a shared library in `docs/features/_steps/<kind>.yaml`. A phrase is defined in exactly one place in the repository. When a second capability needs a phrase, it moves to the shared library in the same change. The `_steps` folders are reserved and are not features. The catalogue is read by scripts and by people, and it is reviewed as product documentation. It names no language and no runner.
 
 ### 2.2 An entry
 
@@ -84,7 +84,7 @@ A validator script matches each step of each feature file to the catalogue.
 
 - The step's keyword selects the role. The rest of the line is matched against the phrases of that role. `And` and `But` take the role of the step before them.
 - Parameters are typed, so a value that does not fit its type is a non-match.
-- A step matches **exactly one** entry. Zero matches is an unknown phrase. More than one is an ambiguous catalogue. Either rejects the scenario and names the file, the line, and the phrases involved. The script never picks one.
+- A step is matched against the entries of its own capability and the shared library, and it matches **exactly one** entry. A phrase that is defined in two places is rejected, so no runner sees two definitions of one sentence. Zero matches is an unknown phrase. More than one is an ambiguous catalogue. Either rejects the scenario and names the file, the line, and the phrases involved. The script never picks one.
 - In a `Scenario Outline`, matching is checked on the step as written and again on each `Examples` row after substitution. A row whose value does not fit its parameter type is reported against that row.
 - The script returns its own exit status, zero only when every step of every scenario matches exactly one entry. It does not rely on a runner's dry-run exit status.
 
@@ -143,6 +143,8 @@ Approved specifications follow Product -> Capability -> Feature. Executable supp
 |       |   `-- <kind>.yaml
 |       |-- _retired-ids.yaml
 |       `-- <capability>/
+|           |-- _steps/
+|           |   `-- <kind>.yaml
 |           `-- <feature>.feature
 |-- tests/
 |   |-- product/
@@ -161,7 +163,8 @@ Approved specifications follow Product -> Capability -> Feature. Executable supp
 
 | Location | Contents |
 | --- | --- |
-| `docs/features/_steps/<kind>.yaml` | The catalogue entries for one kind, approved at the design gate. |
+| `docs/features/<capability>/_steps/<kind>.yaml` | The capability's own catalogue entries for one kind, approved at the design gate. |
+| `docs/features/_steps/<kind>.yaml` | The shared library: phrases that several capabilities use. |
 | `docs/features/<capability>/<feature>.feature` | Approved Gherkin. |
 | `docs/features/_retired-ids.yaml` | Retired case IDs and the reason for each. |
 | `tests/product/<target>/steps/generated/` | Step definitions written by the target's generator. |
@@ -185,9 +188,9 @@ A design that cannot be tested is not accepted. When the validator finds an unkn
 | Need | What happens |
 | --- | --- |
 | The phrase exists | Nothing to add. The scenario matches and the step definition already exists. |
-| A new phrase of an existing kind | `prd-writer` writes the catalogue entry in the same block as the scenario, after searching the catalogue for a phrase that means the same thing. The approver sees the entry and its oracle with the scenario. The generator then writes its step definition. No hand-written code is needed. |
+| A new phrase of an existing kind | `prd-writer` writes the catalogue entry in the same block as the scenario, after searching its capability's catalogue and the shared library for a phrase that means the same thing. The entry goes in the capability's catalogue, or in the shared library when it is a common phrase. The approver sees the entry and its oracle with the scenario. The generator then writes its step definition. No hand-written code is needed. |
 | A new kind of observable | The kind is added to the catalogue and to the executor library of each target, in an issue the design depends on. The design is blocked until the executor exists. |
-| A change to what an existing phrase does or checks | A design change. The validator lists every scenario that uses the phrase, and those scenarios are treated as changed (`06_testing-strategy.md`, section 3.5). |
+| A change to what an existing phrase does or checks | A design change. A change to a shared phrase lists the scenarios of every capability that uses it. The validator lists every scenario that uses the phrase, and those scenarios are treated as changed (`06_testing-strategy.md`, section 3.5). |
 | A behaviour the catalogue cannot express | A code-backed entry (section 5), with a reason. |
 
 ## 9. Worked example of a Scenario Outline
@@ -220,7 +223,7 @@ The catalogue entries for the three observations and two other steps are approve
 | --- | --- | --- | --- |
 | `a deleted concept exists` | precondition | `records` | none (arranges state) |
 | `the concept is read with visibility {visibility}` | action | `http` | none (records the response) |
-| `the response status is {status}` | observation | `http` | `equals` on `response.status` |
+| `the response status is {status}` | observation | `http` | `equals` on `response.status` (a common phrase, held in the shared library) |
 | `the response {presence:includes\|omits} the seeded concept` | observation | `http` | `exists` / `absent` on the seeded identity in the response body |
 
 ### Build
