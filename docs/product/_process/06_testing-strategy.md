@@ -230,7 +230,7 @@ The process relies only on generic orchestrator capabilities that carry no testi
 
 - script steps with triggers, dependencies, commits, a review loop, and a skip label;
 - a step-level `parameters` map that the orchestrator passes to the script as environment variables and gives no meaning. The `testing` step uses it for `test_scope`, `test_level`, the test command, and the baseline test selection, and `test-writer` uses it for the target and generator;
-- per-step path entitlements, applied to the agent's tools where they can and supervised on the step's commits (section 5.7);
+- per-step path entitlements that give a step `write`, `read` or `none` access to repository folders, applied to the agent's tools where they can and supervised on the step's commits (section 5.7);
 - supervision of a step's commits against its path entitlement, with the violation returned to the step that made it (section 5.7);
 - routing of a step's declared outcome back to a named earlier step, with a cap and a reason (section 5.7).
 
@@ -238,7 +238,7 @@ Everything specific to testing is in the scripts: baseline selection and expecte
 
 ### 5.7 Who may change what
 
-Agents own their commits. The orchestrator owns branches, pushes, pull requests, labels, and merges. For the paths a step may change, the orchestrator does two things:
+Agents own their commits. The orchestrator owns branches, pushes, pull requests, labels, and merges. A step has `write`, `read`, or `none` access to each repository folder it is given a rule for. Only the `test-writer` has `write` access to the product test paths, and the coder has `read` access to them. For the paths a step may not change, the orchestrator does two things:
 
 1. **It applies the step's path entitlement** to the agent's tool permissions as far as the tools allow. This is a first line, and an agent can still reach a path through a shell command.
 2. **It supervises the step's commits.** After a step and before the push, it compares the step's final head with the previous step's head, limited to the paths the step may not change. This covers the commit that recovers a step that ran out of budget, and it runs the same way for a headless run and an interactive result.
@@ -248,9 +248,9 @@ Agents own their commits. The orchestrator owns branches, pushes, pull requests,
 | `test-writer` | the product test paths: generated and code-backed step definitions, fixtures, and executor support | product code |
 | `activate-cases` | the `@pending` tag on the cases the issue delivers, in the feature files | everything else in the feature files |
 | `test-reviewer` | nothing | everything; it returns findings only |
-| `coder` | product code and unit tests | the product test paths and the feature files |
+| `coder` | product code and unit tests | the product test paths and the feature files, which it may read |
 
-A commit of the coder outside its paths returns the work to the coder, which reverts the protected paths with a new commit, and the supervision checks the net change against the previous step's head. After the cap of the review loop with the violation still present, the step blocks with a named reason for a person. A coder that believes an approved test is wrong does not change it: it finishes with the outcome "test disputed", and the work returns to the `test-writer` with the reason and a cap of its own.
+Unit tests are not protected: the coder writes them. A commit of the coder outside its paths returns the work to the coder, which reverts the protected paths with a new commit, and the supervision checks the net change against the previous step's head. After the cap of the review loop with the violation still present, the step blocks with a named reason for a person. A coder that believes an approved test is wrong does not change it: it finishes with the outcome "test disputed", and the work returns to the `test-writer` with the reason and a cap of its own.
 
 ### 5.8 Verifying the PDLC itself
 

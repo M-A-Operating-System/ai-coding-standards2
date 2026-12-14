@@ -340,7 +340,7 @@
         "STD-PROC-035"
       ],
       "title": "The agent that implements behaviour does not change the tests that prove it",
-      "description": "The coder has no write access to the protected test paths: the product test step definitions, fixtures and executor support, and the feature files. The test-writer writes them before coding starts. A coder that believes an approved test is wrong finishes with the outcome test disputed and its reason, and the work returns to the test-writer. A coder commit that changes a protected path returns to the coder, which reverts it with a new commit.",
+      "description": "The coder has read access, and no write access, to the protected test paths: the product test step definitions, fixtures and executor support, and the feature files. The test-writer writes them before coding starts. A coder that believes an approved test is wrong finishes with the outcome test disputed and its reason, and the work returns to the test-writer. A coder commit that changes a protected path returns to the coder, which reverts it with a new commit.",
       "rationale": "The party with a reason to make the tests pass must not be able to weaken them. Source: docs/product/_process/06_testing-strategy.md, section 5.7.",
       "acceptance_criteria": [
         "The coder's commits in the diff leave the protected test paths unchanged from the test-writer's head.",
