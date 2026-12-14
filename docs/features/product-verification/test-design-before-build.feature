@@ -67,6 +67,15 @@ Feature: Test design before build
     When the workflow validates the test design
     Then the workflow blocks with the reason "case does not fail on baseline"
 
+  @id:design-merge-tags-changed-scenarios-pending
+  @pending
+  Scenario: A design merge tags the scenarios it adds or changes as pending
+    Given a design that adds one scenario and changes another and leaves a third unchanged
+    When the approved design is merged to main
+    Then the added scenario is tagged pending
+    And the changed scenario is tagged pending
+    And the unchanged scenario is not tagged pending
+
   @id:pending-case-not-run-on-main
   @pending
   Scenario: A designed but unbuilt case does not run on main

@@ -76,7 +76,7 @@ The mode is stated in the phrase's wording, so a reader of the scenario sees it.
 
 ### 2.4 Kinds of observable
 
-A kind names a category of product state that an executor can set up or read. The catalogue declares the kinds a product uses. The executor libraries (section 4.2) ship a standard set that any product can use (`http`, `file`, `process`), and a product adds its own kinds. This repository's workflow behaviour uses `records`, `exit`, `repository`, `content`, `labels`, and `comments`.
+A kind names a category of product state that an executor can set up or read. The catalogue declares the kinds a product uses. The executor libraries (section 4.2) ship a standard set that any product can use (`http`, `file`, `process`), and a product adds its own kinds. This repository's workflow behaviour uses `records`, `exit`, `repository`, `content`, `labels`, `comments`, `agent` (an agent's response, actions and result file) and `workflow` (step outcomes, blocks, the case inventory, and gate decisions).
 
 ## 3. Matching and validation
 
@@ -107,6 +107,7 @@ A target is a language and runner pair, for example Python with pytest-bdd or Ty
 - The generator writes step definitions and not tests. The runner reads the approved feature files and executes them, so the case inventory, case identity, and tag selection in `06_testing-strategy.md` are the runner's own.
 - The same catalogue gives the same output. Generation needs no model.
 - Generated files sit under one directory, carry a generated-file marker on the first line, and are never edited by hand. Regeneration overwrites them and removes the definitions of phrases that no longer exist.
+- The repository declares its targets and generator in the `parameters` of the `test-writer` step in its own `pipeline.json`.
 - Adding a target means writing its generator and its executor library once. Every product test then comes from the catalogue.
 
 ### 4.2 An executor library per target
@@ -140,6 +141,7 @@ Approved specifications follow Product -> Capability -> Feature. Executable supp
 |   `-- features/
 |       |-- _steps/
 |       |   `-- <kind>.yaml
+|       |-- _retired-ids.yaml
 |       `-- <capability>/
 |           `-- <feature>.feature
 |-- tests/
@@ -161,6 +163,7 @@ Approved specifications follow Product -> Capability -> Feature. Executable supp
 | --- | --- |
 | `docs/features/_steps/<kind>.yaml` | The catalogue entries for one kind, approved at the design gate. |
 | `docs/features/<capability>/<feature>.feature` | Approved Gherkin. |
+| `docs/features/_retired-ids.yaml` | Retired case IDs and the reason for each. |
 | `tests/product/<target>/steps/generated/` | Step definitions written by the target's generator. |
 | `tests/product/<target>/steps/code_backed/` | Hand-written functions for code-backed entries. |
 | `tests/product/<target>/fixtures/` or `support/` | The test world, API clients, environment adapters, and the target's executor library or its configuration. |
@@ -184,6 +187,7 @@ A design that cannot be tested is not accepted. When the validator finds an unkn
 | The phrase exists | Nothing to add. The scenario matches and the step definition already exists. |
 | A new phrase of an existing kind | `prd-writer` writes the catalogue entry in the same block as the scenario, after searching the catalogue for a phrase that means the same thing. The approver sees the entry and its oracle with the scenario. The generator then writes its step definition. No hand-written code is needed. |
 | A new kind of observable | The kind is added to the catalogue and to the executor library of each target, in an issue the design depends on. The design is blocked until the executor exists. |
+| A change to what an existing phrase does or checks | A design change. The validator lists every scenario that uses the phrase, and those scenarios are treated as changed (`06_testing-strategy.md`, section 3.5). |
 | A behaviour the catalogue cannot express | A code-backed entry (section 5), with a reason. |
 
 ## 9. Worked example of a Scenario Outline
