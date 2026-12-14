@@ -238,7 +238,7 @@ Everything specific to testing is in the scripts: baseline selection and expecte
 
 ### 5.7 Who may change what
 
-Agents own their commits. The orchestrator owns branches, pushes, pull requests, labels, and merges. A step has `write`, `read`, or `none` access to each repository folder it is given a rule for. Only the `test-writer` has `write` access to the product test paths, and the coder has `read` access to them. For the paths a step may not change, the orchestrator does two things:
+Agents own their commits. The orchestrator owns branches, pushes, pull requests, labels, and merges. A step has `write`, `read`, or `none` access to each repository folder it is given a rule for. The shipped pipeline gives every step `read` access to the product test paths by default, and only the `test-writer` is given `write` access to them. That holds for every agent, including one a repository adds later: an agent has no write access to those paths unless its own entry declares it. For the paths a step may not change, the orchestrator does two things:
 
 1. **It applies the step's path entitlement** to the agent's tool permissions as far as the tools allow. This is a first line, and an agent can still reach a path through a shell command.
 2. **It supervises the step's commits.** After a step and before the push, it compares the step's final head with the previous step's head, limited to the paths the step may not change. This covers the commit that recovers a step that ran out of budget, and it runs the same way for a headless run and an interactive result.
