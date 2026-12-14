@@ -135,7 +135,7 @@
       "acceptance_criteria": [
         "Behaviour/E2E tests in the diff realise scenarios from the issue's approved Gherkin acceptance criteria.",
         "No behaviour/E2E test in the diff automates behaviour that has no corresponding approved scenario.",
-        "Each approved scenario touched by the diff has a realising test."
+        "Each approved scenario touched by the diff has a realising test, or is tagged @pending until the build that delivers it (STD-PROC-035)."
       ],
       "anti_patterns": [
         "Writing a behaviour/E2E test with no corresponding approved Gherkin scenario, or leaving an approved scenario with no test."
@@ -173,15 +173,15 @@
         "STD-PROC-008",
         "STD-PROC-013"
       ],
-      "title": "Test artefacts live in their canonical locations; docs/features/{feature}.md is the testable spec",
-      "description": "Test artefacts have a single canonical home. Behaviour specifications are Gherkin scenarios in docs/features/{feature}.md, and their automated realisations live in the project's designated test directories (web and API/service suites in their conventional locations). docs/features/{feature}.md is the testable specification -- tests realise it, they do not replace it.",
+      "title": "Test artefacts live in their canonical locations; feature files are the testable spec",
+      "description": "Test artefacts have a single canonical home. Behaviour specifications are Gherkin scenarios in docs/features/{capability}/{feature}.feature, and their automated realisations live in the project's designated test directories (web and API/service suites in their conventional locations). docs/features/{capability}/{feature}.feature is the testable specification -- tests realise it, they do not replace it.",
       "rationale": "One canonical location per artefact type keeps the suite discoverable and keeps the Gherkin spec, not ad-hoc test code, as the source of intended behaviour.",
       "acceptance_criteria": [
-        "Behaviour specs added in the diff are Gherkin scenarios in docs/features/{feature}.md.",
+        "Behaviour specs added in the diff are Gherkin scenarios in docs/features/{capability}/{feature}.feature.",
         "Automated tests in the diff live in the project's conventional test directories for their tier (web vs API/service)."
       ],
       "anti_patterns": [
-        "Placing a behaviour spec or test outside the project's designated locations, or treating ad-hoc test code as the specification instead of docs/features/{feature}.md."
+        "Placing a behaviour spec or test outside the project's designated locations, or treating ad-hoc test code as the specification instead of docs/features/{capability}/{feature}.feature."
       ],
       "adr_overridable": true,
       "applies_to": [
@@ -297,6 +297,108 @@
         "A new 'create X' endpoint with a test for successful creation but no test for the duplicate-key rejection path.",
         "A new 'get X by id' function with a happy-path test but no test asserting the not-found behaviour.",
         "A try/except in the implementation with no test ever triggering the except branch."
+      ],
+      "adr_overridable": true,
+      "applies_to": [
+        "coder",
+        "pr-reviewer"
+      ]
+    },
+    {
+      "id": "STD-TEST-016",
+      "related": [
+        "STD-TEST-002",
+        "STD-TEST-007",
+        "STD-PROC-032",
+        "STD-PROC-034"
+      ],
+      "title": "Step meaning is a design-owned catalogue; every Then declares its oracle",
+      "description": "Where a repository uses the step catalogue, each phrase of a scenario's steps is defined by exactly one catalogue entry with a role, a kind of observable, typed parameters and, for a Then, a declared oracle from the closed set equals, contains, matches, absent, count and exists with a non-empty expected value. A step that matches no entry or several entries rejects the scenario at authoring time. Step definitions are generated from the catalogue by a deterministic script. A step the catalogue cannot express is a code-backed entry with a stated reason, approved with the design and counted.",
+      "rationale": "Hand-written assertions by the agent that also builds the code can assert nothing and pass. Moving step meaning into design-approved data makes the oracle visible at the approval gate and the generated code reproducible. Source: docs/product/_process/07_step-catalogue.md.",
+      "acceptance_criteria": [
+        "Every step of a scenario in the diff matches exactly one catalogue entry.",
+        "Every observation entry in the diff declares an oracle from the closed set with a non-empty expected value.",
+        "A code-backed entry in the diff states its reason and has a unit test that fails when its expectation does not hold.",
+        "Generated step definitions in the diff are produced by the generator and carry its generated-file marker."
+      ],
+      "anti_patterns": [
+        "A Then step whose binding asserts nothing, or only that nothing failed.",
+        "A magic value whose meaning exists only in step code, such as a response containing the text none.",
+        "Hand-editing a generated step definition."
+      ],
+      "adr_overridable": true,
+      "applies_to": [
+        "coder",
+        "pr-reviewer"
+      ]
+    },
+    {
+      "id": "STD-TEST-017",
+      "related": [
+        "STD-TEST-007",
+        "STD-TEST-016",
+        "STD-PROC-035"
+      ],
+      "title": "The agent that implements behaviour does not change the tests that prove it",
+      "description": "The coder has no write access to the protected test paths: the product test step definitions, fixtures and executor support, and the feature files. The test-writer writes them before coding starts. A coder that believes an approved test is wrong finishes with the outcome test disputed and its reason, and the work returns to the test-writer. A coder commit that changes a protected path returns to the coder, which reverts it with a new commit.",
+      "rationale": "The party with a reason to make the tests pass must not be able to weaken them. Source: docs/product/_process/06_testing-strategy.md, section 5.7.",
+      "acceptance_criteria": [
+        "The coder's commits in the diff leave the protected test paths unchanged from the test-writer's head.",
+        "A disputed test is returned to the test-writer with a reason and is not edited by the coder."
+      ],
+      "anti_patterns": [
+        "Loosening an assertion, an expected value or a fixture in a build PR so that a failing case passes.",
+        "Removing @pending or editing a feature file from the coder's step."
+      ],
+      "adr_overridable": true,
+      "applies_to": [
+        "coder",
+        "pr-reviewer"
+      ]
+    },
+    {
+      "id": "STD-TEST-018",
+      "related": [
+        "STD-TEST-003",
+        "STD-PROC-032"
+      ],
+      "title": "Every repository exposes scripts/test.sh with test_scope and test_level",
+      "description": "Every repository exposes one command, scripts/test.sh, with the parameters test_scope (a component name or all, default all) and test_level (lite or full, default full) and optional test paths or case IDs. With no arguments it runs every case that is not @pending and exits non-zero on any failure. An invalid level is an error, and an unknown scope runs all and says so. CI and the pipeline both call it, and test type is selected by marker, not by a third parameter.",
+      "rationale": "One interface lets the pipeline and CI agree on what passes while a repository chooses the runner behind it. Source: docs/product/_process/06_testing-strategy.md, section 6.",
+      "acceptance_criteria": [
+        "The repository has a scripts/test.sh that runs everything by default and exits non-zero on any failure.",
+        "CI calls scripts/test.sh and does not define a second list of what to run.",
+        "An invalid test_level is an error and an unknown test_scope runs all with a message."
+      ],
+      "anti_patterns": [
+        "A CI workflow that runs a different set of tests from the pipeline's scripts/test.sh.",
+        "An unknown scope that silently runs nothing."
+      ],
+      "adr_overridable": true,
+      "applies_to": [
+        "coder",
+        "pr-reviewer"
+      ]
+    },
+    {
+      "id": "STD-TEST-019",
+      "related": [
+        "STD-TEST-007",
+        "STD-TEST-016",
+        "STD-PROC-035"
+      ],
+      "title": "A fix is proven: the test fails without it and executes its call site",
+      "description": "A test is evidence for a change only if it fails without the change and executes the call site that wires the change in. A case for new behaviour fails on the baseline with an assertion failure, not a setup failure, an unreadable response or an error, and a case that passes on the baseline is sent back. A bug regression test reproduces the defect through the affected entry point and reproduces it on a second baseline run. A test that only inspects source, or only exercises a helper, is not evidence.",
+      "rationale": "Tests that pass on the unfixed code prove nothing and let defects return. Source: docs/product/_process/06_testing-strategy.md, section 7.",
+      "acceptance_criteria": [
+        "Each new-behaviour case in the diff fails on the baseline with a recorded assertion failure.",
+        "A bug-fix PR in the diff has a test that fails on the baseline for the reported reason and passes on the fix.",
+        "The test in a bug-fix PR exercises the call site that wires the fix in."
+      ],
+      "anti_patterns": [
+        "A regression test that passes on the unfixed code.",
+        "A test that inspects source text or calls only a helper function and is offered as evidence for a fix.",
+        "Accepting a skipped or blocked baseline run as evidence."
       ],
       "adr_overridable": true,
       "applies_to": [

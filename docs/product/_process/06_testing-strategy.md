@@ -258,7 +258,7 @@ The PDLC's own product features use the same Gherkin and evidence model. The beh
 
 ## 6. The two test parameters
 
-Every repository exposes one command, `scripts/test.sh`, with two parameters and optional test paths. It is a rule in `standards/testing.json`.
+Every repository exposes one command, `scripts/test.sh`, with two parameters and optional test paths. It is a rule in `standards/testing.json` (STD-TEST-018).
 
 | Parameter | Meaning | Values | Default for the command | Default for the `testing` step |
 | --- | --- | --- | --- | --- |
@@ -293,7 +293,7 @@ Select enhancement and bug product cases by case ID, internal bug unit tests by 
 
 For a bug, confirm that the expected failure reproduces on a second baseline run. If the case fails to reproduce the defect, send the test back for review. The reviewer checks that it fails for the reported reason and that it exercises the affected entry point. A skipped or blocked run provides no baseline evidence.
 
-The call-site rule applies to every fix: a test that only inspects source, or only exercises a helper, is not evidence. It is a rule in `standards/testing.json`, and the pr-reviewer applies it to bug-fix PRs.
+The call-site rule applies to every fix: a test that only inspects source, or only exercises a helper, is not evidence. It is a rule in `standards/testing.json` (STD-TEST-019), and the pr-reviewer applies it to bug-fix PRs.
 
 ---
 
@@ -398,5 +398,5 @@ This strategy does not define:
 
 ## References
 
-- Standards: STD-PROC-005, STD-PROC-008, STD-PROC-012, STD-PROC-013, STD-PROC-032 (`standards/process.json`); STD-TEST-001, STD-TEST-007, STD-TEST-011, STD-TEST-012 (`standards/testing.json`).
+- Standards: STD-PROC-005, STD-PROC-008, STD-PROC-012, STD-PROC-013, STD-PROC-032, STD-PROC-034, STD-PROC-035 (`standards/process.json`); STD-TEST-001, STD-TEST-007, STD-TEST-011, STD-TEST-012, STD-TEST-016, STD-TEST-017, STD-TEST-018, STD-TEST-019 (`standards/testing.json`).
 - Process documents: `01_ai-first-product-engineering.md`, `04_ai-agile-implementation.md`, `07_step-catalogue.md`.

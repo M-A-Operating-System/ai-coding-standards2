@@ -269,4 +269,4 @@ This document does not define:
 - [Gherkin Reference](https://cucumber.io/docs/gherkin/reference/)
 - [Cucumber Gherkin compiler](https://github.com/cucumber/gherkin)
 - [Cucumber Expressions](https://cucumber.io/docs/cucumber/cucumber-expressions/)
-- Standards: STD-PROC-005, STD-PROC-008, STD-PROC-012, STD-PROC-013, STD-PROC-032 (`standards/process.json`); STD-TEST-007, STD-TEST-011, STD-TEST-012 (`standards/testing.json`).
+- Standards: STD-PROC-005, STD-PROC-008, STD-PROC-012, STD-PROC-013, STD-PROC-032, STD-PROC-034, STD-PROC-035 (`standards/process.json`); STD-TEST-007, STD-TEST-011, STD-TEST-012, STD-TEST-016, STD-TEST-017 (`standards/testing.json`).
