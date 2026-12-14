@@ -202,6 +202,8 @@ Pull-request CI and every push to `main` run the whole registered suite: scope `
 A workflow regression test drives the orchestrator end to end against a fixture repository, so the sequence of steps is tested and not only each step:
 
 - The fixture repository uses real git. Fake `gh` and `claude` executables placed first on the executable search path stand in for GitHub, backed by in-memory repository state, and for the agent, writing a scripted `result.json` for each step. The orchestrator launches both by name, so it uses them unchanged.
+- The fake `gh` supports only the commands and options the orchestrator uses, and the list is kept beside the fake. Any other command, any option it does not list, and any GraphQL call fails with a named reason, as it does in a restricted environment. A fake that accepts a call the real service refuses cannot hide a failure.
+- The fake `claude` writes only a `result.json` that validates against the schema the orchestrator checks.
 - It covers the `standard-delivery` flow and an epic with two children, each in a headless spawn and in an `--interactive-result` run.
 - It asserts the final labels, the branches, the commits pushed and the closing announcements. It does not assert mock calls.
 - It fails on any `WARNING` that is not in a reviewed allowlist.
