@@ -57,6 +57,14 @@ Feature: Step catalogue
     When the generator runs twice
     Then the two sets of step definitions are identical
 
+  @id:stale-committed-definition-fails-ci
+  @pending
+  Scenario: A committed step definition that differs from the generator output fails CI
+    Given committed step definitions that differ from the generator output
+    When CI regenerates the step definitions
+    Then the CI result is red
+    And the CI result names the file that differs
+
   @id:generator-removes-stale-definitions
   @pending
   Scenario: The generator removes step definitions for phrases that no longer exist

@@ -319,7 +319,7 @@
         "Every step of a scenario in the diff matches exactly one catalogue entry.",
         "Every observation entry in the diff declares an oracle from the closed set with a non-empty expected value.",
         "A code-backed entry in the diff states its reason and has a unit test that fails when its expectation does not hold.",
-        "Generated step definitions in the diff are produced by the generator and carry its generated-file marker."
+        "Generated step definitions in the diff are produced by the generator, carry its generated-file marker, and match the generator's output for the catalogue in the diff."
       ],
       "anti_patterns": [
         "A Then step whose binding asserts nothing, or only that nothing failed.",

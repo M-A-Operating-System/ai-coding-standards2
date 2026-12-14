@@ -106,6 +106,7 @@ A target is a language and runner pair, for example Python with pytest-bdd or Ty
 
 - The generator writes step definitions and not tests. The runner reads the approved feature files and executes them, so the case inventory, case identity, and tag selection in `06_testing-strategy.md` are the runner's own.
 - The same catalogue gives the same output. Generation needs no model.
+- Generated files are committed to the build branch by the `test-writer`, so the coder can read exactly what will run and the baseline and candidate runs use the same files. CI regenerates them and fails when a committed file differs from the generator's output.
 - Generated files sit under one directory, carry a generated-file marker on the first line, and are never edited by hand. Regeneration overwrites them and removes the definitions of phrases that no longer exist.
 - The repository declares its targets and generator in the `parameters` of the `test-writer` step in its own `pipeline.json`.
 - Adding a target means writing its generator and its executor library once. Every product test then comes from the catalogue.

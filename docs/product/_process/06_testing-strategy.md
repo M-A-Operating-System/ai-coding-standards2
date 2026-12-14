@@ -156,7 +156,7 @@ Each bug issue records where it was found (client repository, development, revie
 
 ### 4.3 Mechanical checks
 
-CI compiles the full feature library and rejects invalid Gherkin, a step that does not match exactly one catalogue entry, and an invalid or duplicate case identity. CI separately reconciles runner results against the case inventory derived from the tested revision. A case that is not `@pending` and has a missing result, a skipped result, an assertion failure, or an execution error fails the required check. Product results must map to cases in the inventory.
+CI compiles the full feature library and rejects invalid Gherkin, a step that does not match exactly one catalogue entry, and an invalid or duplicate case identity. CI also regenerates the step definitions and fails when a committed generated file differs from the generator's output. CI separately reconciles runner results against the case inventory derived from the tested revision. A case that is not `@pending` and has a missing result, a skipped result, an assertion failure, or an execution error fails the required check. Product results must map to cases in the inventory.
 
 On a build PR, compare the cases that the issue's design added or changed with the cases that now pass on the candidate. Every one of them is no longer `@pending` and has a passing result for the revision being merged. A case left `@pending` fails the gate even if the existing regression suite passes. Cases introduced by unrelated pending designs become required with their own build. Conformance and baseline checks continue to apply.
 
