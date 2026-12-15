@@ -2,43 +2,13 @@
 
 **Version:** 1.0  
 **Status:** Draft Process Standard  
-**Folder:** `docs/_process`
+**Folder:** `docs/product/_process`
 
 ---
 
 ## Purpose
 
-This document defines the relationship between product architecture and technical architecture in an AI-first product engineering repository.
-
-Product architecture and technical architecture are complementary but distinct concerns.
-
-Product architecture defines what should exist.
-
-Technical architecture defines how it should be implemented.
-
-Both are required for AI-first implementation.
-
----
-
-## Core Separation
-
-Product architecture represents product intent and business functionality.
-
-Technical architecture represents implementation guidance and engineering constraints.
-
-They should not be collapsed into one structure.
-
-```text
-Product Architecture
-    What should the product do?
-
-Technical Architecture
-    How should the product be implemented?
-```
-
-The intersection point is the capability.
-
----
+Product architecture describes the behaviour a product provides. Technical architecture defines the components, engineering patterns, and constraints used to implement it.
 
 ## Product Architecture
 
@@ -47,11 +17,9 @@ Product architecture uses the product-led design hierarchy.
 ```text
 Product
     ↓
-Module
-    ↓
-Component
-    ↓
 Capability
+    ↓
+Feature
 ```
 
 This hierarchy describes the desired product state.
@@ -62,9 +30,8 @@ Example:
 
 ```text
 Product: Decision Tree Repository
-Module: Public Repository
-Component: Tree Viewer
 Capability: View Public Tree
+Feature: Open a public tree by URL
 ```
 
 This says what the product should enable.
@@ -73,9 +40,11 @@ It does not say which framework, service, database, or deployment model should b
 
 ---
 
+Each shipped product has its own capability and feature hierarchy. The Orchestration Harness owns generic execution behaviour such as enforcing configured dependencies. The PDLC owns the delivery policy, such as requiring test design validation before implementation for its standard delivery flow. The PDLC's dependence on the harness is an integration between products. A feature remains under the product that defines its behaviour.
+
 ## Technical Architecture
 
-Technical architecture defines the engineering approach used to implement capabilities.
+Technical architecture defines the engineering approach used to implement capabilities. The implementation hierarchy is **Product → Component → File → Function**. A feature can span several components. Map the feature to the relevant interfaces or components and use file and function references for change impact and diagnosis.
 
 It may include:
 
@@ -108,11 +77,9 @@ Product Value Stream
 
 Product Documentation
     ↓
-Module
-    ↓
-Component
-    ↓
 Capability
+    ↓
+Feature
     ↓
 BDD Specification
 ```
@@ -140,24 +107,6 @@ Technical Guidance
     ↓
 Implementation
 ```
-
----
-
-## Why They Should Remain Separate
-
-Combining product architecture and technical architecture creates confusion.
-
-Product stakeholders need to understand what the product does.
-
-Engineering teams need to understand how to implement it.
-
-AI systems need both, but for different purposes.
-
-If product documentation contains too much technical implementation detail, it becomes difficult to reuse when technology changes.
-
-If technical architecture contains product intent, implementation guidance becomes too specific and less reusable.
-
-Separation allows the same product capability to be implemented differently over time while preserving product intent.
 
 ---
 
@@ -203,10 +152,12 @@ Example:
 ```yaml
 id: search-public-trees
 name: Search Public Trees
-module: public-repository
-component: search
+features:
+  - keyword-search
+implementation_components:
+  - search
 bdd:
-  - bdd/public-repository/search-public-trees.feature
+  - docs/features/search-public-trees/keyword-search.feature
 technical_guidance:
   architecture_patterns:
     - public-search-service
@@ -244,7 +195,7 @@ docs/
 The process standards live in:
 
 ```text
-docs/_process/
+docs/product/_process/
 ```
 
 Product documentation lives in:
@@ -270,7 +221,7 @@ Example AI implementation context:
 ```text
 Product Context:
 Capability: Search Public Trees
-BDD: bdd/public-repository/search-public-trees.feature
+BDD: docs/features/search-public-trees/keyword-search.feature
 
 Technical Context:
 Use the public search service pattern.
@@ -306,8 +257,8 @@ This is technical debt.
 Technical debt should be linked to:
 
 - Capability
-- Component
-- Module
+- Feature
+- Affected implementation component
 - Technical standard
 - Evidence
 - Remediation recommendation
@@ -352,34 +303,3 @@ AI can assist with architecture review, but human architects or designated revie
 
 ---
 
-## Summary
-
-Product architecture and technical architecture sit in parallel.
-
-Product architecture defines the desired product behavior.
-
-```text
-Product
-    ↓
-Module
-    ↓
-Component
-    ↓
-Capability
-```
-
-Technical architecture defines implementation best practices.
-
-```text
-Principles
-    ↓
-Patterns
-    ↓
-Standards
-    ↓
-Implementation Guidance
-```
-
-Capabilities connect the two.
-
-This separation is essential for AI-first implementation because AI systems need both clear product intent and clear technical constraints to generate useful, safe, consistent, and maintainable software.

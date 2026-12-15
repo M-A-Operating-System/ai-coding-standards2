@@ -2,94 +2,13 @@
 
 **Version:** 1.0  
 **Status:** Draft Process Standard  
-**Folder:** `docs/_process`
+**Folder:** `docs/product/_process`
 
 ---
 
 ## Purpose
 
-This document defines how roadmaps are represented, measured, and generated in an AI-first product engineering repository.
-
-The roadmap is not treated as a manually maintained planning artifact.
-
-The roadmap is a calculated representation of the gap between the desired product state and the current verified state.
-
-```text
-Roadmap
-=
-Desired Product State
--
-Current Verified State
-```
-
-Roadmap progress is derived from capability evidence.
-
----
-
-## Relationship to AI-First Product Engineering
-
-AI-first implementation requires the roadmap to be machine-readable, traceable, and generated from product and evidence artifacts.
-
-AI systems need to know:
-
-- What capabilities exist in the desired state
-- Which outcomes those capabilities support
-- Which phase those outcomes belong to
-- Which capabilities are verified
-- Which capabilities are missing, blocked, or incomplete
-- Which technical debt items affect delivered capabilities
-
-A codified roadmap allows AI systems to generate status and recommendations without relying on manual updates.
-
----
-
-## Relationship to Product-Led Design
-
-Product-led design defines the desired state.
-
-The roadmap measures progress toward that desired state.
-
-Product-led design uses:
-
-```text
-Product
-    ↓
-Module
-    ↓
-Component
-    ↓
-Capability
-```
-
-The roadmap uses:
-
-```text
-Phase
-    ↓
-Outcome
-    ↓
-Capability
-```
-
-Capabilities connect both structures.
-
----
-
-## Core Roadmap Principle
-
-The roadmap should be capability-driven.
-
-Capabilities are the unit of roadmap progress because they are:
-
-- Derived from product documentation
-- Linked to modules and components
-- Linked to outcomes
-- Linked to BDD specifications
-- Verified by tests and evidence
-
-A roadmap item is complete only when the required capabilities are verified.
-
----
+A roadmap records the outcomes a product is pursuing and the capabilities each outcome requires. Progress is calculated from evidence at the milestone the outcome requires. The roadmap gap is the required capability work still missing that evidence.
 
 ## Business Roadmap Model
 
@@ -292,6 +211,12 @@ A capability should only be considered verified when all required evidence passe
 
 ---
 
+## Release and adoption evidence
+
+Verification describes the candidate revision that satisfies its required checks. Release evidence records the published process version and source revision. Adoption evidence records the process version actually in use in the target repository or environment and the validation performed there. A repository with a custom pipeline can record adoption for the capabilities it explicitly integrates.
+
+Each roadmap outcome identifies the milestone it requires. Use verification for engineering completion, release evidence for availability, and adoption evidence when the outcome depends on teams using the capability. Derive progress from the evidence for that milestone. Feedback and defects inform human-led prioritisation.
+
 ## Outcome Status
 
 Outcome progress is calculated from required capability status.
@@ -299,7 +224,7 @@ Outcome progress is calculated from required capability status.
 ```text
 Outcome Progress
 =
-Verified Required Capabilities
+Required Capabilities With Evidence for the Outcome Milestone
 /
 Total Required Capabilities
 ```
@@ -440,26 +365,3 @@ These answers should be generated from repository artifacts, not manual status c
 
 ---
 
-## Summary
-
-The roadmap is a generated view of product progress.
-
-It is not a manually maintained list of projects.
-
-The roadmap model is:
-
-```text
-Phase
-    ↓
-Outcome
-    ↓
-Capability
-```
-
-Capabilities connect roadmap planning to product design and implementation evidence.
-
-Status is derived from verification evidence.
-
-The roadmap gap is the difference between the desired product state and the current verified state.
-
-This model makes roadmap reporting machine-readable, human-readable, traceable, and suitable for AI-first implementation.

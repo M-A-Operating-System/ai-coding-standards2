@@ -2,132 +2,17 @@
 
 **Version:** 1.0  
 **Status:** Draft Process Standard  
-**Folder:** `docs/_process`
+**Folder:** `docs/product/_process`
 
 ---
 
 ## Purpose
 
-This document defines the implementation approach used to convert product intent into verified software in an AI-first product engineering repository.
-
-The approach combines:
-
-- Product-led design
-- Capability-driven roadmaps
-- Behavior Driven Development
-- AI-assisted implementation
-- Evidence-based verification
-
-This is not traditional Agile with AI assistance. It is an AI-first implementation process where humans provide direction and oversight while AI systems perform much of the delivery work.
-
----
-
-## Core Philosophy
-
-The purpose of delivery is not to complete tickets.
-
-The purpose of delivery is to realize product intent.
-
-The product intent is codified in product documentation, modules, components, capabilities, outcomes, and BDD specifications.
-
-AI systems operate against that codified intent to generate implementation plans, tests, code, documentation, and evidence.
-
-Humans remain responsible for review, governance, and approval.
-
----
-
-## Implementation Chain
-
-The implementation process follows a linear chain.
-
-```text
-Product Documentation
-    ↓
-Capability
-    ↓
-BDD Specification
-    ↓
-Test Specification
-    ↓
-Implementation Plan
-    ↓
-Code
-    ↓
-Evidence
-```
-
-Each artifact should be generated from or traceable to the prior artifact.
-
-This linear chain allows AI systems to perform work without losing product context.
-
----
-
-## Human Role
-
-Humans provide direction and oversight.
-
-Human responsibilities include:
-
-- Define product intent
-- Approve product design
-- Approve capability definitions
-- Approve BDD specifications
-- Approve architecture patterns
-- Review AI-generated plans
-- Review AI-generated code where required
-- Review test evidence
-- Approve releases
-- Make trade-off decisions
-- Accept or reject technical debt
-
-Humans do not need to manually perform every translation step.
-
----
-
-## AI Role
-
-AI systems perform execution work.
-
-AI responsibilities may include:
-
-- Analyze product documentation
-- Generate capability definitions
-- Identify missing capabilities
-- Generate BDD scenarios
-- Generate test specifications
-- Generate implementation plans
-- Generate code
-- Modify existing code
-- Generate documentation
-- Run tests
-- Interpret failures
-- Propose fixes
-- Generate progress reports
-- Generate traceability reports
-- Identify technical debt
-
-AI works best when each step has a clear upstream input and a clear downstream output.
-
----
+This guide covers build and review for changes with an approved design. The product owner approves behaviour and accepts risk where required. Agents prepare the work and evidence. The pipeline checks the revision and required results.
 
 ## AI-First Delivery Loop
 
-The recommended loop is:
-
-```text
-1. Human defines or updates product intent.
-2. AI derives or updates capabilities.
-3. Human reviews and approves capabilities.
-4. AI generates BDD specifications.
-5. Human reviews and approves BDD.
-6. AI generates tests and implementation plans.
-7. AI implements code changes.
-8. AI executes verification.
-9. Human reviews evidence.
-10. Roadmap and traceability reports are generated.
-```
-
-This loop preserves human control while allowing AI to do the work.
+The [AI-First Delivery Loop](01_ai-first-product-engineering.md#ai-first-delivery-loop) defines the sequence and approval points. Implementation starts after approved design publication, case compilation, and test design validation.
 
 ---
 
@@ -139,8 +24,8 @@ A capability entering implementation should have:
 
 - Stable identifier
 - Product source
-- Module
-- Component
+- Feature in scope
+- Affected implementation components where known
 - Business description
 - Linked outcome
 - Acceptance expectations
@@ -181,20 +66,11 @@ BDD should remain understandable by product, engineering, QA, and AI systems.
 
 ---
 
-## Test Specification Generation
+## Test Case Preparation
 
-Test specifications should be generated from BDD scenarios.
+The approved Gherkin feature file defines the test cases. Cucumber compiles the scenarios and example rows into a concrete case inventory. The `test-writer` generates step definitions from the step catalogue and prepares fixtures and executors. Test design validation precedes coding. An ambiguity in approved behaviour returns to PDD review.
 
-Each test should be traceable to:
-
-- BDD feature
-- BDD scenario
-- Capability
-- Component
-- Module
-- Outcome where applicable
-
-Tests should produce structured evidence that can be consumed by reports and AI systems.
+Each result is traceable to the approved case ID, feature, capability, and tested revision. See the [Testing Strategy](06_testing-strategy.md) for the pipeline and evidence contract.
 
 ---
 
@@ -246,7 +122,7 @@ Evidence may include:
 
 Evidence should be structured and machine-readable where possible.
 
-Evidence updates roadmap progress.
+Each result records the case or pack, its approved specification or test version, and the tested revision. The merge gate requires evidence for the candidate integrated with current `main`. The release record links that evidence to the exact artefact or workflow version. For changes to the PDLC, evidence also identifies the active process version and the candidate revision exercised in the fixture. Release and adoption evidence identify the process version in use. Roadmap progress follows the milestone required by the outcome.
 
 ---
 
@@ -283,8 +159,7 @@ AI systems should identify technical debt during implementation and verification
 Technical debt should be linked to:
 
 - Capability
-- Component
-- Module
+- Feature and affected implementation components
 - Technical standard
 - Evidence or finding
 - Recommended remediation
@@ -328,18 +203,3 @@ Human approval remains required for important changes, release decisions, and ri
 
 ---
 
-## Summary
-
-The AI-Agile Implementation Approach is a delivery model where:
-
-```text
-Humans define intent and approve outcomes.
-AI generates and implements work.
-Evidence proves delivery.
-```
-
-The process is linear, codified, and traceable.
-
-It turns product documentation into capabilities, capabilities into BDD, BDD into tests, tests into implementation, and implementation into evidence.
-
-This creates an implementation process suitable for AI-first product engineering while preserving human governance and accountability.
