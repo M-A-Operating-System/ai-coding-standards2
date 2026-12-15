@@ -181,7 +181,7 @@ The runner paths are repository choices. A repository can use one runner or seve
 
 After approval, the `test-writer` supplies what the generators cannot: fixtures for the test world, an executor for a new kind of observable, and code-backed functions. It writes only to the paths its entitlement allows (`06_testing-strategy.md`, section 5.7). It runs the target's generator, commits the result, and does not hand-edit generated files.
 
-`validate-test-design` is a script. It checks that every case in the inventory is discovered and that every concrete step resolves to exactly one entry, and it runs the cases on the baseline. Section 7 of the Testing Strategy states the outcome each change type requires. An undefined step, an ambiguous match, a fixture failure, or a case that does not fail on baseline with an assertion failure is a test-design failure that returns to the `test-writer`.
+`test-reviewer` reviews code-backed steps and executors before the baseline run. `validate-test-design` is a script. It checks that every case in the inventory is discovered and that every concrete step resolves to exactly one entry, and it runs the cases on the baseline. Section 7 of the Testing Strategy states the outcome each change type requires. An undefined step, an ambiguous match, a fixture failure, or a case that does not fail on baseline with an assertion failure is a test-design failure that returns to the `test-writer`.
 
 A design that cannot be tested is not accepted. When the validator finds an unknown phrase, an ambiguous match, or a kind with no executor, `prd-writer` blocks with a named reason and does not request approval. A person decides how to resolve it: change the design, or make it depend on the issue that adds the executor.
 
@@ -239,7 +239,7 @@ def _(world, status):
     http.check(world, observable="response.status", oracle="equals", expected=status)
 ```
 
-`validate-test-design` runs both cases by case ID on the baseline, overriding the `@pending` exclusion. It records the outcome, and `activate-cases` then removes `@pending` from the delivered cases.
+`validate-test-design` runs both cases by case ID on the baseline, overriding the `@pending` exclusion. It records the outcome, and on success removes `@pending` from the delivered cases.
 
 | Check | `default` case | `opt-in` case |
 | --- | --- | --- |

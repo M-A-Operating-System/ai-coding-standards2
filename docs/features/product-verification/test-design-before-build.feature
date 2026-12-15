@@ -58,6 +58,7 @@ Feature: Test design before build
     Given every approved case fails on the baseline with an assertion failure
     When the workflow validates the test design
     Then the validation evidence is recorded
+    And the delivered cases are no longer tagged pending
     And the coder step may start
 
   @id:passing-baseline-case-is-rejected

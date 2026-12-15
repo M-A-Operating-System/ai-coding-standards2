@@ -572,13 +572,13 @@
         "STD-TEST-007"
       ],
       "title": "A designed but unbuilt scenario is tagged @pending, and none is pending at merge",
-      "description": "The approved design is published to main before the build. A scenario that the design adds or changes is tagged @pending by prd-docs-updater, and every test run excludes @pending cases through a tag expression, so main stays green while the code is still to be built. The baseline run selects cases by ID and overrides the exclusion. A script removes @pending from exactly the cases the issue delivers once test design has been validated. At the merge gate no case that the issue's design added or changed is still @pending, and no step other than that script edits a feature file's @pending tags.",
+      "description": "The approved design is published to main before the build. A scenario that the design adds or changes is tagged @pending by prd-docs-updater, and every test run excludes @pending cases through a tag expression, so main stays green while the code is still to be built. The baseline run selects cases by ID and overrides the exclusion. The validate-test-design script removes @pending from exactly the cases the issue delivers once test design has been validated. At the merge gate no case that the issue's design added or changed is still @pending, and no step other than that script edits a feature file's @pending tags.",
       "rationale": "Excluding a documented tag by expression is the standard way to keep CI green while specification leads code. A gate that fails on a case left pending prevents the silently skipped backlog that practitioners report. Source: docs/product/_process/06_testing-strategy.md, section 3.5.",
       "acceptance_criteria": [
         "A scenario that a design change adds or changes is tagged @pending when the design merges.",
         "A delivered case in a build PR is no longer tagged @pending and has a passing result for the revision being merged.",
         "A test run in the diff excludes @pending cases by tag expression, and runs named cases by ID without the exclusion.",
-        "No change in the diff other than the activation step edits an @pending tag."
+        "No change in the diff other than validate-test-design edits an @pending tag."
       ],
       "anti_patterns": [
         "Merging a build while a case it delivers is still tagged @pending.",
