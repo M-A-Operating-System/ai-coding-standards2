@@ -127,6 +127,38 @@ Feature: Test design before build
     Then the test-reviewer step runs before the coder step
     And the coder step has not started
 
+  @id:no-case-issue-completes-test-steps-with-a-note
+  @pending
+  Scenario: An issue that delivers no cases completes the test steps with a note
+    Given an issue whose design adds or changes no scenario
+    When the workflow runs the test steps
+    Then each test step completes with a note
+    And no test file is changed
+    And the testing step still runs
+
+  @id:generated-file-conflict-is-regenerated
+  @pending
+  Scenario: A conflict in generated step definitions is resolved by the generator
+    Given a build branch that conflicts with its base in a generated step definition
+    When the workflow resolves the conflict
+    Then the generated step definitions are rebuilt from the merged catalogue
+    And no agent edits the generated file
+
+  @id:test-path-conflict-returns-to-test-writer
+  @pending
+  Scenario: A conflict in a fixture or executor returns to the test-writer
+    Given a build branch that conflicts with its base in a fixture
+    When the workflow resolves the conflict
+    Then the work returns to the test-writer
+    And the merge-conflict step does not change the fixture
+
+  @id:executor-change-is-reviewed-before-coder
+  @pending
+  Scenario: A new or changed executor is reviewed before the coder starts
+    Given a change that adds a new executor
+    When the workflow validates the test design
+    Then the test-reviewer step runs before the coder step
+
   @id:hotfix-with-approved-scenario-runs-test-writer
   @pending
   Scenario: A hotfix for behaviour with an approved scenario runs the test-writer first

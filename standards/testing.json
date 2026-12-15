@@ -319,12 +319,14 @@
         "Every step of a scenario in the diff matches exactly one catalogue entry.",
         "Every observation entry in the diff declares an oracle from the closed set with a non-empty expected value.",
         "A code-backed entry in the diff states its reason and has a unit test that fails when its expectation does not hold.",
-        "Generated step definitions in the diff are produced by the generator, carry its generated-file marker, and match the generator's output for the catalogue in the diff."
+        "Generated step definitions in the diff are produced by the generator, carry its generated-file marker, and match the generator's output for the catalogue in the diff.",
+        "An executor in the diff treats step parameter values as data and does not build a shell command, query or code from them, and a new or changed executor has a unit test per supported oracle that shows it fails when the expectation does not hold."
       ],
       "anti_patterns": [
         "A Then step whose binding asserts nothing, or only that nothing failed.",
         "A magic value whose meaning exists only in step code, such as a response containing the text none.",
-        "Hand-editing a generated step definition."
+        "Hand-editing a generated step definition.",
+        "An executor that passes a parameter value from a scenario into a shell command."
       ],
       "adr_overridable": true,
       "applies_to": [

@@ -171,7 +171,7 @@ PDD approval (Gherkin and catalogue entries, validated)
     -> feature-to-tests (compile case inventory)
     -> test-writer (generate step definitions, add fixtures, executors and code-backed steps)
     -> validate-test-design (resolve every step, run cases on the baseline)
-    -> test-reviewer (only when the change adds or changes a code-backed step)
+    -> test-reviewer (only when the change adds or changes a code-backed step or an executor)
     -> activate-cases (remove @pending from the delivered cases)
     -> coder
     -> ci-gate
@@ -190,6 +190,7 @@ Pull-request CI and every push to `main` run every case that is not `@pending`: 
 
 - A hotfix without a docs PR carries no new approved cases into the design step. It still runs `testing` and full-suite CI against the product inventory, and it proves its fix with revert-the-fix like any bug (section 7). When an approved scenario already covers the faulty behaviour, the `test-writer` runs before the coder on the hotfix route and writes or repairs the realising test, because the coder cannot write the product test paths. When no approved scenario covers it, the fix is proven by a unit test and the missing scenario goes through the design gate as its own change. A hotfix never changes an approved scenario.
 - Epic and `blocked` issues and the `spike` classification are excluded, as `ci-gate` excludes them.
+- An issue whose design adds or changes no scenario, such as tech-debt or a security fix with no behaviour change, delivers no cases. `feature-to-tests`, `test-writer`, `validate-test-design`, `test-reviewer` and `activate-cases` each complete with a note and change nothing, and the issue still runs `testing` and full-suite CI.
 - A client repository that has its own `pipeline/pipeline.json` runs the process that file defines, because the file replaces the shipped one in full. It may adopt these steps by copying them, change them, or use different ones; the orchestrator requires none of them. How a client repository determines its own scopes, coverage per scope and `lite` set is its own decision.
 
 ### 5.4 Step contracts
@@ -202,13 +203,17 @@ Pull-request CI and every push to `main` run every case that is not `@pending`: 
 
 **`validate-test-design`** is a script. It verifies that each expected case is discovered and that every concrete step resolves to exactly one catalogue entry and step definition. Collection alone is insufficient. It runs the applicable cases on the baseline, selected by case ID, and records the outcome and failure type that section 7 requires for the change type. A setup failure, an unreadable response, a fixture failure, an unavailable environment, or a new-behaviour case that does not fail with an assertion failure blocks and returns to the `test-writer`. On success it records the evidence, and the delivered cases are then activated by removing `@pending` (section 3.5). CI still requires successful execution on the implementation revision.
 
-**`test-reviewer`** runs only when the change adds or changes a code-backed step. It is an independent agent that reads the approved scenario, the catalogue entry, and the function. For each `Then` it checks which observable the function reads, that the expected value comes from the scenario and not from a constant, that the comparison is the declared oracle, and that the baseline failure is for the stated reason. It returns structured findings and sends blocking ones back to the `test-writer` through the review loop, with the cap of the loop. It reviews test code before the coder starts, whereas the `qa-test-agent` of section 9.1 evaluates an agent's output at run time. A change with only catalogue steps needs no `test-reviewer`, because the approved catalogue already states what each step checks.
+**`test-reviewer`** runs only when the change adds or changes a code-backed step or an executor. It is an independent agent that reads the approved scenario, the catalogue entry, and the function or executor. For each `Then` it checks which observable the function reads, that the expected value comes from the scenario and not from a constant, that the comparison is the declared oracle, and that the baseline failure is for the stated reason. It returns structured findings and sends blocking ones back to the `test-writer` through the review loop, with the cap of the loop. It reviews test code before the coder starts, whereas the `qa-test-agent` of section 9.1 evaluates an agent's output at run time. A change with only catalogue steps and no new or changed executor needs no `test-reviewer`, because the approved catalogue already states what each step checks and the executors it uses were reviewed when they were added. For an executor it also checks that every oracle it supports passes when the expectation holds and fails when it does not, and that parameter values are treated as data.
 
 **`activate-cases`** is a script that runs after `validate-test-design`, and after `test-reviewer` when that step ran. It removes `@pending` from exactly the cases that the issue's design added or changed, and does nothing else. It blocks with a named reason if a delivered case is missing from the feature files.
 
 **`coder`** implements the approved behaviour and writes relevant unit tests. It has no write access to the protected test paths (section 5.7). A coder that believes an approved test is wrong finishes with the outcome "test disputed" and its reason, and the work returns to the `test-writer`.
 
 **`pr-reviewer`** treats each of these as a blocking `tests` finding: a delivered case still tagged `@pending`, a change to a protected test path by the coder, a failing or undefined step, a step that matches no catalogue entry, a `Then` with no comparison, and a unit test offered as the only evidence for a scenario. It applies the call-site rule of section 7 to bug-fix PRs.
+
+**`regenerate-steps`** is a script that runs when the branch conflicts with its base in generated step definitions. It rebuilds them from the merged catalogue with the generator and commits them, and it writes only the generated step definitions. A generated file is never merged by hand.
+
+**`merge-conflict`** resolves conflicts in product code and has `read` access to the protected test paths and the feature files. A conflict in a fixture, an executor or a code-backed step returns the work to the `test-writer`, and a conflict in a feature file returns it to the design gate, because both change the approved tests or the approved design.
 
 **`testing`** runs `scripts/test.sh` in a throwaway worktree of the PR head with the configured scope and level. It reports the tested revision, case ID, runner, outcome, and failure reason. It returns assertion failures for rework and reports infrastructure errors as blocked. It records the baseline and candidate evidence required for the change type (section 7).
 
@@ -238,7 +243,7 @@ Everything specific to testing is in the scripts: baseline selection and expecte
 
 ### 5.7 Who may change what
 
-Agents own their commits. The orchestrator owns branches, pushes, pull requests, labels, and merges. A step has `write`, `read`, or `none` access to each repository folder it is given a rule for. The shipped pipeline gives every step `read` access to the product test paths by default, and only the `test-writer` is given `write` access to them. That holds for every agent, including one a repository adds later: an agent has no write access to those paths unless its own entry declares it. For the paths a step may not change, the orchestrator does two things:
+Agents own their commits. The orchestrator owns branches, pushes, pull requests, labels, and merges. A step has `write`, `read`, or `none` access to each repository folder it is given a rule for. The shipped pipeline gives every step `read` access to the product test paths by default, and only the `test-writer` is given `write` access to them. The one exception is the generator script, which writes the generated step definitions and nothing else. That holds for every agent, including one a repository adds later: an agent has no write access to those paths unless its own entry declares it. For the paths a step may not change, the orchestrator does two things:
 
 1. **It applies the step's path entitlement** to the agent's tool permissions as far as the tools allow. This is a first line, and an agent can still reach a path through a shell command.
 2. **It supervises the step's commits.** After a step and before the push, it compares the step's final head with the previous step's head, limited to the paths the step may not change. This covers the commit that recovers a step that ran out of budget, and it runs the same way for a headless run and an interactive result.
@@ -247,7 +252,9 @@ Agents own their commits. The orchestrator owns branches, pushes, pull requests,
 | --- | --- | --- |
 | `test-writer` | the product test paths: generated and code-backed step definitions, fixtures, and executor support | product code |
 | `activate-cases` | the `@pending` tag on the cases the issue delivers, in the feature files | everything else in the feature files |
+| `regenerate-steps` (script) | the generated step definitions | everything else |
 | `test-reviewer` | nothing | everything; it returns findings only |
+| `merge-conflict` | product code | the product test paths and the feature files, which it may read |
 | `coder` | product code and unit tests | the product test paths and the feature files, which it may read |
 
 Unit tests are not protected: the coder writes them. A commit of the coder outside its paths returns the work to the coder, which reverts the protected paths with a new commit, and the supervision checks the net change against the previous step's head. After the cap of the review loop with the violation still present, the step blocks with a named reason for a person. A coder that believes an approved test is wrong does not change it: it finishes with the outcome "test disputed", and the work returns to the `test-writer` with the reason and a cap of its own.

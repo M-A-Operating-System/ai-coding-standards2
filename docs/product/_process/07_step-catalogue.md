@@ -119,7 +119,8 @@ An executor is the code behind one kind. It is a function or small class in a li
 - **Observe, never assume.** An observation executor reads real state through the same interface a user or caller uses. When it cannot read the state it fails with a named reason, and it never returns pass on a missing observation. It distinguishes an assertion failure from an unreadable response, a setup failure, or another execution error.
 - **The world is a fixture.** Preconditions and actions act on a test world, and observations read the same world. For this repository's workflow behaviour the world is a throwaway repository with a fake of the hosting service holding in-memory state and a stub standing in for the agent runtime, the same fixture as the workflow regression test.
 - **Each executor is tested against its oracles.** For every oracle an executor supports, a unit test shows it passes when the expectation holds and fails when it does not, including an empty or missing observation. A deliberate change to an executor's comparison is caught by those tests.
-- **Executors get the strongest review.** They are the only place an assertion can be written wrongly.
+- **Executors get the strongest review.** They are the only place an assertion can be written wrongly, so a new or changed executor is reviewed by the independent `test-reviewer` before the coder starts (`06_testing-strategy.md`, section 5.4).
+- **Parameters are data.** An executor treats a parameter value as data and never builds a shell command, a query or code from it, because the value comes from the text of an issue.
 
 ## 5. Code-backed steps
 
@@ -130,7 +131,7 @@ Some behaviour cannot be expressed in the catalogue's kinds and oracles. A step 
 - A code-backed observation still declares its oracle, so a reader and a reviewer see what it must prove.
 - Code-backed entries are listed by the validator and counted (section 10). A change that adds one is shown to the approver with its reason.
 - A code-backed function is a unit under test, with a test that shows it fails when its expectation does not hold.
-- A change that contains a code-backed observation is also reviewed by the independent `test-reviewer` step before the coder starts (`06_testing-strategy.md`, section 5.4). A change with only catalogue steps needs no such step, because the approved catalogue already states what each step checks.
+- A change that contains a code-backed observation, or a new or changed executor, is also reviewed by the independent `test-reviewer` step before the coder starts (`06_testing-strategy.md`, section 5.4). A change with only catalogue steps needs no such step, because the approved catalogue already states what each step checks.
 
 ## 6. Test library structure
 

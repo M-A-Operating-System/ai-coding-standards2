@@ -80,6 +80,14 @@ Feature: Step catalogue
     When the workflow validates the catalogue
     Then the workflow blocks with the reason "code-backed entry has no reason"
 
+  @id:parameter-value-is-data
+  @pending
+  Scenario: A step parameter that contains shell metacharacters is treated as data
+    Given a step whose parameter value contains shell metacharacters
+    When the executor runs the step
+    Then the value is compared as text
+    And no command is run from the value
+
   @id:changed-entry-marks-scenarios-changed
   @pending
   Scenario: A change to an existing catalogue entry marks the scenarios that use it as changed
