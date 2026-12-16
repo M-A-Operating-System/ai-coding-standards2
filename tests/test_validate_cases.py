@@ -58,9 +58,7 @@ from unittest.mock import patch
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).parent.parent / "pipeline"))
-
-from validate_cases import (  # noqa: E402
+from validate_cases import (
     _load_retired_ids,
     check_base_branch,
     check_file,
