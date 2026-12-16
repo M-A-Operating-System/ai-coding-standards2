@@ -1,4 +1,4 @@
-# Feature: Gherkin Feature File Loader Pipeline Feature Files Py
+# Feature: Gherkin feature-file loader (pipeline/feature_files.py)
 
 ## Scenario: Parse plain scenario and return kebab-case case ID
 **Given** a valid `.feature` file at path `capability/feature.feature` containing one plain scenario tagged `@id:do-the-thing`
