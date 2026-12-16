@@ -5,3 +5,4 @@ jsonschema==4.26.0
 matplotlib==3.10.0
 weasyprint==63.1
 markdown==3.7
+gherkin-official==43.1.1
