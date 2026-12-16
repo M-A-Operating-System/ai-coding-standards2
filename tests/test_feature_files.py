@@ -325,7 +325,7 @@ class TestErrors:
         path.write_text(content, encoding="utf-8")
 
         with pytest.raises(FeatureFileError) as exc_info:
-            parse_feature_file(str(path))
+            parse_feature_file(str(path), root=str(tmp_path))
 
         msg = str(exc_info.value)
         assert f"{path}:5:" in msg
