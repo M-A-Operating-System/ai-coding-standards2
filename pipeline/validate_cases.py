@@ -60,6 +60,12 @@ def check_file(path: str, root: Path) -> list[str]:
             f"{path}: folder name '{folder_name}' is not a valid kebab-case capability ID"
         )
 
+    file_stem = Path(path).stem
+    if not _is_kebab(file_stem):
+        errors.append(
+            f"{path}: file name '{file_stem}' is not a valid kebab-case feature ID"
+        )
+
     try:
         doc = _parse_gherkin(path)
     except (ParserError, OSError) as exc:

@@ -107,6 +107,41 @@ class TestFolderName:
         errors = check_file(path, tmp_path)
         assert not any("capability ID" in e for e in errors)
 
+    def test_invalid_file_stem_rejected(self, tmp_path):
+        """Feature level of case ID must be kebab-case (STD-PROC-034 'every level').
+
+        A file named MyFeature.feature has a non-kebab stem and must be rejected.
+        """
+        path = _write_feature(tmp_path, "cap/MyFeature.feature", """\
+            Feature: X
+              @id:some-scenario
+              Scenario: A
+                Given step
+        """)
+        errors = check_file(path, tmp_path)
+        assert any("not a valid kebab-case feature ID" in e for e in errors)
+        assert any("MyFeature" in e for e in errors)
+
+    def test_underscore_file_stem_rejected(self, tmp_path):
+        path = _write_feature(tmp_path, "cap/my_feature.feature", """\
+            Feature: X
+              @id:some-scenario
+              Scenario: A
+                Given step
+        """)
+        errors = check_file(path, tmp_path)
+        assert any("not a valid kebab-case feature ID" in e for e in errors)
+
+    def test_valid_file_stem_accepted(self, tmp_path):
+        path = _write_feature(tmp_path, "cap/valid-feature-123.feature", """\
+            Feature: X
+              @id:some-scenario
+              Scenario: A
+                Given step
+        """)
+        errors = check_file(path, tmp_path)
+        assert not any("feature ID" in e for e in errors)
+
 
 class TestIdTag:
     def test_no_id_tag_rejected(self, tmp_path):
