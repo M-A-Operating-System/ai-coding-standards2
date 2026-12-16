@@ -50,6 +50,29 @@
       "consequences": "pr-reviewer should not flag a script's own `bash \"$0\" ...\"` (or equivalent self-invocation via the script's own path) as an unaddressed STD-SEC-022 finding on its own; this ADR is the citable waiver for that exact shape. A script invoking a *different* script or program still needs either a named allowlist or its own ADR citing the specific need, per STD-SEC-022 and ADR-003.",
       "approved_by": "agbush2",
       "approved_at": "2026-11-02"
+    },
+    {
+      "id": "ADR-005",
+      "title": "Interim exception to new and updated testing standards while compliance mechanisms land",
+      "status": "accepted",
+      "authorises_exception_to": [
+        "STD-PROC-008",
+        "STD-PROC-032",
+        "STD-PROC-034",
+        "STD-PROC-035",
+        "STD-DOC-004",
+        "STD-TEST-010",
+        "STD-TEST-016",
+        "STD-TEST-017",
+        "STD-TEST-018",
+        "STD-TEST-019"
+      ],
+      "rationale": "The end-to-end testing design (issue #885, delivered by PR #877) introduces STD-PROC-034, STD-PROC-035, STD-TEST-016, STD-TEST-017, STD-TEST-018, and STD-TEST-019, and updates the testable paths of STD-PROC-008, STD-PROC-032, STD-DOC-004, and STD-TEST-010. The repository cannot immediately comply with all of these: the required feature-file infrastructure, step catalogues, and behaviour-test harness do not yet exist. This ADR authorises pr-reviewer to treat violations of these standards as informational rather than blocking until each compliance mechanism lands. Each standard is removed from this ADR when its mechanism lands (the last step of each rollout phase says which). The ADR is deleted entirely in step 5.3 of the testing rollout.",
+      "context": "Part of #885 (plan step 0.1). The new standards are enforced immediately on merge of PR #877 but the repository cannot yet comply: the feature-file directories, step catalogue, and behaviour-test harness required by STD-PROC-032, STD-PROC-034, STD-PROC-035, STD-TEST-016, STD-TEST-017, STD-TEST-018, and STD-TEST-019 do not yet exist; and the path changes in STD-PROC-008, STD-PROC-032, STD-DOC-004, and STD-TEST-010 point to Markdown-format feature files that will be introduced progressively. Without this ADR, every PR during the rollout period would be blocked by violations of standards the repository has intentionally not yet implemented.",
+      "decision": "While the testing rollout is in progress, violations of STD-PROC-034, STD-PROC-035, STD-TEST-016, STD-TEST-017, STD-TEST-018, STD-TEST-019, and of the changed paths in STD-PROC-008, STD-PROC-032, STD-DOC-004, and STD-TEST-010, are informational rather than blocking. Each standard is removed from this list when its mechanism lands; this ADR is removed entirely in step 5.3.",
+      "consequences": "pr-reviewer should treat violations of the listed standards as informational during the rollout period. Each standard is removed from authorises_exception_to as the rollout proceeds, restoring full blocking enforcement for that standard. The ADR is deleted entirely in step 5.3; from that point all standards listed here are enforced normally.",
+      "approved_by": "agbush2",
+      "approved_at": "2026-12-15"
     }
   ]
 }
