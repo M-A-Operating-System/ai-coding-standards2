@@ -287,6 +287,25 @@ class TestOutlineRows:
         errors = check_file(path)
         assert any("duplicate row key" in e and "alpha" in e for e in errors)
 
+    def test_duplicate_row_keys_across_examples_blocks_rejected(self, tmp_path):
+        """Row keys are unique within the whole outline, not only within one Examples block."""
+        path = _write_feature(tmp_path, "cap/feat.feature", """\
+            Feature: X
+              @id:outline-id
+              Scenario Outline: Outline
+                Given <value>
+
+                Examples: first block
+                  | row   | value |
+                  | first | a     |
+
+                Examples: second block
+                  | row   | value |
+                  | first | b     |
+        """)
+        errors = check_file(path)
+        assert any("duplicate row key" in e and "first" in e for e in errors)
+
     def test_non_kebab_row_value_rejected(self, tmp_path):
         path = _write_feature(tmp_path, "cap/feat.feature", """\
             Feature: X

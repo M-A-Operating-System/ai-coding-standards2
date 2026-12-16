@@ -113,6 +113,7 @@ def check_file(path: str) -> list[str]:
         else:
             ids_in_file.append(scenario_id)
 
+        row_keys: list[str] = []
         for block in scenario.get("examples", []):
             block_line = block.get("location", {}).get("line", line)
             header_cells = block.get("tableHeader", {}).get("cells", [])
@@ -126,7 +127,6 @@ def check_file(path: str) -> list[str]:
                 )
                 continue
 
-            row_keys: list[str] = []
             for row in block.get("tableBody", []):
                 cells = row.get("cells", [])
                 row_line = row.get("location", {}).get("line", block_line)
