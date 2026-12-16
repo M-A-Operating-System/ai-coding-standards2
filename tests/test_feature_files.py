@@ -39,6 +39,59 @@ def _write_feature(tmp_path, rel_path, content):
     return str(full.parent / full.name)
 
 
+class TestRoot:
+    def test_root_makes_absolute_path_ids_match_relative(self, tmp_path):
+        """With root given, an absolute path yields capability/feature/scenario."""
+        path = _write_feature(tmp_path, "docs/features/cap/feat.feature", """\
+            Feature: Rooted
+
+              @id:do-it
+              Scenario: Title
+                Given step
+        """)
+        cases = parse_feature_file(path, root=str(tmp_path / "docs" / "features"))
+        assert [c["id"] for c in cases] == ["cap/feat/do-it"]
+
+    def test_root_is_applied_to_outline_rows(self, tmp_path):
+        path = _write_feature(tmp_path, "docs/features/cap/feat.feature", """\
+            Feature: Rooted outline
+
+              @id:modes
+              Scenario Outline: Title
+                Given <mode>
+
+                Examples:
+                  | row   | mode  |
+                  | one   | a     |
+                  | two   | b     |
+        """)
+        cases = parse_feature_file(path, root=str(tmp_path / "docs" / "features"))
+        assert [c["id"] for c in cases] == ["cap/feat/modes/one", "cap/feat/modes/two"]
+
+    def test_file_directly_under_root_has_no_capability(self, tmp_path):
+        path = _write_feature(tmp_path, "docs/features/feat.feature", """\
+            Feature: Top level
+
+              @id:do-it
+              Scenario: Title
+                Given step
+        """)
+        cases = parse_feature_file(path, root=str(tmp_path / "docs" / "features"))
+        assert [c["id"] for c in cases] == ["feat/do-it"]
+
+    def test_file_outside_root_is_an_error_naming_the_file(self, tmp_path):
+        path = _write_feature(tmp_path, "elsewhere/feat.feature", """\
+            Feature: Outside
+
+              @id:do-it
+              Scenario: Title
+                Given step
+        """)
+        with pytest.raises(FeatureFileError) as exc_info:
+            parse_feature_file(path, root=str(tmp_path / "docs" / "features"))
+        assert path in str(exc_info.value)
+
+
 class TestPlainScenario:
     def test_plain_scenario_case_id(self, tmp_path):
         """Scenario: Parse plain scenario and return kebab-case case ID.

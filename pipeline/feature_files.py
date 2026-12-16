@@ -3,8 +3,10 @@ Parses native Gherkin .feature files, expands Scenario Outline rows into
 individual cases, and derives stable case IDs per design spec 06 s3.4.
 
 Case ID format: capability/feature/scenario[/row]
-  capability: directory portion of the path argument (the folder relative to
-              docs/features/ by convention)
+  capability: directory portion of the path argument; when a root is given,
+              the directory relative to that root (for example root
+              docs/features and path <abs>/docs/features/cap/feat.feature
+              give capability "cap")
   feature:    file name without extension
   scenario:   value of the @id: tag on the scenario or outline
   row:        value of the 'row' column in an Examples table (outlines only)
@@ -22,16 +24,19 @@ class FeatureFileError(ValueError):
     pass
 
 
-def parse_feature_file(path):
+def parse_feature_file(path, root=None):
     """
     Parse a .feature file and return a list of case dicts.
 
     Each dict has a single key 'id' with the full case ID string.
     The directory component of path (os.path.dirname) is used as the
     capability segment; the file name without extension is the feature segment.
+    When root is given, the capability is the directory relative to root, so an
+    absolute path yields the same case IDs as the equivalent relative one.
 
     Raises FeatureFileError naming the file and line on parse errors or
-    when a scenario carries no @id: tag.
+    when a scenario carries no @id: tag, and naming the file when root is
+    given but the file is not under it.
     """
     with open(path, encoding="utf-8") as f:
         text = f.read()
@@ -44,6 +49,12 @@ def parse_feature_file(path):
         raise FeatureFileError(f"{path}:{line}: {exc}") from exc
 
     capability = os.path.dirname(path)
+    if root is not None:
+        capability = os.path.relpath(capability, root).replace(os.sep, "/")
+        if capability == ".":
+            capability = ""
+        elif capability == ".." or capability.startswith("../"):
+            raise FeatureFileError(f"{path}: file is not under root {root}")
     feature = os.path.splitext(os.path.basename(path))[0]
     prefix = f"{capability}/{feature}" if capability else feature
 
