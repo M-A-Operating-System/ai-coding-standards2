@@ -51,7 +51,7 @@ class GitHubClient:
                 'Content-Type': 'application/json',
             },
         )
-        with urllib.request.urlopen(req) as resp:
+        with urllib.request.urlopen(req, timeout=30) as resp:
             return json.loads(resp.read())
 
     def get(self, path: str) -> dict:
