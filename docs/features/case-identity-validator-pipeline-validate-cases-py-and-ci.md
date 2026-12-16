@@ -48,6 +48,12 @@
 **When** validate_cases.py runs on that file
 **Then** the validator exits with a non-zero status and reports the invalid folder name
 
+## Scenario: Validator rejects a feature file whose file name is not kebab-case
+
+**Given** a feature file whose file name, without the extension, is not a valid kebab-case feature ID
+**When** validate_cases.py runs on that file
+**Then** the validator exits with a non-zero status and reports the invalid file name
+
 ## Scenario: Validator rejects modification of a base-branch scenario ID
 
 **Given** a scenario exists on the base branch with a specific `@id:` tag value

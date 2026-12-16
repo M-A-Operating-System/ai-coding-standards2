@@ -27,6 +27,10 @@ docs/features/case-identity-validator-pipeline-validate-cases-py-and-ci.md:
   Scenario: Validator rejects a feature file in a folder with an invalid capability ID
     -> TestFolderName.test_invalid_folder_name_rejected
 
+  Scenario: Validator rejects a feature file whose file name is not kebab-case
+    -> TestFolderName.test_invalid_file_stem_rejected
+       (TestFolderName.test_underscore_file_stem_rejected covers underscores)
+
   Scenario: Validator rejects modification of a base-branch scenario ID
     -> TestBaseBranch.test_changed_id_rejected
 

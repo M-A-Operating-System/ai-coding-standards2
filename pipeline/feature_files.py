@@ -24,6 +24,24 @@ class FeatureFileError(ValueError):
     pass
 
 
+def parse_gherkin(text):
+    """Parse Gherkin text with the official parser. ParserError propagates."""
+    return Parser().parse(TokenScanner(text))
+
+
+def id_tag_values(tags):
+    """Return the values of every @id: tag in a scenario's tag list, in order."""
+    return [t["name"][4:] for t in tags if t.get("name", "").startswith("@id:")]
+
+
+def row_column_index(header_cells):
+    """Return the index of the 'row' column in an Examples header, or None."""
+    for i, cell in enumerate(header_cells):
+        if cell.get("value") == "row":
+            return i
+    return None
+
+
 def parse_feature_file(path, root=None):
     """
     Parse a .feature file and return a list of case dicts.
@@ -41,9 +59,8 @@ def parse_feature_file(path, root=None):
     with open(path, encoding="utf-8") as f:
         text = f.read()
 
-    parser = Parser()
     try:
-        doc = parser.parse(TokenScanner(text))
+        doc = parse_gherkin(text)
     except ParserError as exc:
         line = _first_error_line(exc)
         raise FeatureFileError(f"{path}:{line}: {exc}") from exc
@@ -74,7 +91,7 @@ def parse_feature_file(path, root=None):
         else:
             for block in examples:
                 header_cells = block.get("tableHeader", {}).get("cells", [])
-                row_col = _row_column_index(header_cells)
+                row_col = row_column_index(header_cells)
                 block_line = block.get("location", {}).get("line", line)
                 if row_col is None:
                     raise FeatureFileError(
@@ -104,7 +121,7 @@ def _extract_id_tag(tags, file_path, line):
     raise FeatureFileError(f"{file_path}:{line}: scenario has no @id: tag")
 
 
-def _row_column_index(header_cells):
+def row_column_index(header_cells):
     for i, cell in enumerate(header_cells):
         if cell.get("value") == "row":
             return i

@@ -22,8 +22,8 @@ from pathlib import Path
 
 import yaml
 from gherkin.errors import ParserError
-from gherkin.parser import Parser
-from gherkin.token_scanner import TokenScanner
+
+from feature_files import id_tag_values, parse_gherkin, row_column_index
 
 
 HERE = Path(__file__).parent
@@ -34,20 +34,6 @@ _KEBAB_RE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 
 def _is_kebab(value: str) -> bool:
     return bool(_KEBAB_RE.match(value))
-
-
-def _parse_gherkin(path: str) -> dict:
-    with open(path, encoding="utf-8") as f:
-        text = f.read()
-    return Parser().parse(TokenScanner(text))
-
-
-def _parse_gherkin_text(text: str) -> dict:
-    return Parser().parse(TokenScanner(text))
-
-
-def _id_tag_values(tags: list[dict]) -> list[str]:
-    return [t["name"][4:] for t in tags if t.get("name", "").startswith("@id:")]
 
 
 def check_file(path: str) -> list[str]:
@@ -67,7 +53,8 @@ def check_file(path: str) -> list[str]:
         )
 
     try:
-        doc = _parse_gherkin(path)
+        with open(path, encoding="utf-8") as f:
+            doc = parse_gherkin(f.read())
     except (ParserError, OSError) as exc:
         errors.append(f"{path}: parse error: {exc}")
         return errors
@@ -82,7 +69,7 @@ def check_file(path: str) -> list[str]:
 
         tags = scenario.get("tags", [])
         line = scenario.get("location", {}).get("line", 0)
-        id_values = _id_tag_values(tags)
+        id_values = id_tag_values(tags)
 
         if len(id_values) == 0:
             errors.append(f"{path}:{line}: scenario has no @id: tag")
@@ -126,11 +113,7 @@ def check_file(path: str) -> list[str]:
             block_line = block.get("location", {}).get("line", line)
             header_cells = block.get("tableHeader", {}).get("cells", [])
 
-            row_col: int | None = None
-            for i, cell in enumerate(header_cells):
-                if cell.get("value") == "row":
-                    row_col = i
-                    break
+            row_col = row_column_index(header_cells)
 
             if row_col is None:
                 errors.append(
@@ -170,7 +153,7 @@ def check_file(path: str) -> list[str]:
 def _extract_ids(text: str) -> set[str]:
     """Extract all @id: tag values from Gherkin text; silently skip on parse error."""
     try:
-        doc = _parse_gherkin_text(text)
+        doc = parse_gherkin(text)
     except ParserError:
         return set()
     ids: set[str] = set()
@@ -179,7 +162,7 @@ def _extract_ids(text: str) -> set[str]:
         scenario = child.get("scenario")
         if scenario is None:
             continue
-        for val in _id_tag_values(scenario.get("tags", [])):
+        for val in id_tag_values(scenario.get("tags", [])):
             ids.add(val)
     return ids
 
