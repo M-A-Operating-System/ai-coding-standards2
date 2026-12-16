@@ -87,6 +87,19 @@ def check_file(path: str, root: Path) -> list[str]:
                 f"{path}:{line}: scenario has {len(id_values)} @id: tags"
                 f" (exactly one required): {id_values}"
             )
+            for id_val in id_values:
+                if not _is_kebab(id_val):
+                    errors.append(
+                        f"{path}:{line}: @id: value '{id_val}' is not kebab-case"
+                        f" (must match [a-z0-9]+(-[a-z0-9]+)*)"
+                    )
+                if id_val in ids_in_file:
+                    errors.append(
+                        f"{path}:{line}: duplicate @id: value '{id_val}' in this file"
+                    )
+                else:
+                    ids_in_file.append(id_val)
+            continue
 
         scenario_id = id_values[0]
 

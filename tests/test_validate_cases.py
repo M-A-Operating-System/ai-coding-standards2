@@ -39,8 +39,12 @@ docs/features/case-identity-validator-pipeline-validate-cases-py-and-ci.md:
   Scenario: Validator rejects reuse of a retired scenario ID
     -> TestRetiredIds.test_retired_id_reuse_rejected
 
+  Scenario: CI pipeline fails when validate_cases.py reports a violation
+    -> TestMainCli.test_main_exits_nonzero_on_violation
+
   Scenario: All compliant feature files pass validation with no violations reported
     -> TestCompliant.test_valid_file_passes
+    -> TestMainCli.test_main_exits_zero_on_valid_file
 """
 
 import subprocess
@@ -463,3 +467,43 @@ class TestCompliant:
         for path in feature_files:
             all_errors += check_file(str(path), root)
         assert all_errors == [], f"Pre-existing files have violations:\n" + "\n".join(all_errors)
+
+
+class TestMainCli:
+    """Scenario: CI pipeline fails when validate_cases.py reports a violation.
+
+    Tests that the main() entry point exits non-zero on violations and zero on
+    clean files, proving the CI job will fail when validate_cases.py finds a
+    violation.
+    """
+
+    _SCRIPT = str(Path(__file__).parent.parent / "pipeline" / "validate_cases.py")
+
+    def test_main_exits_nonzero_on_violation(self, tmp_path):
+        """Scenario: CI pipeline fails when validate_cases.py reports a violation."""
+        path = _write_feature(tmp_path, "cap/feat.feature", """\
+            Feature: X
+              Scenario: No id tag
+                Given step
+        """)
+        result = subprocess.run(
+            [sys.executable, self._SCRIPT, str(path), "--skip-base-check"],
+            capture_output=True,
+            text=True,
+        )
+        assert result.returncode != 0
+
+    def test_main_exits_zero_on_valid_file(self, tmp_path):
+        """Scenario: All compliant feature files pass validation with no violations reported."""
+        path = _write_feature(tmp_path, "cap/feat.feature", """\
+            Feature: X
+              @id:valid-id
+              Scenario: OK
+                Given step
+        """)
+        result = subprocess.run(
+            [sys.executable, self._SCRIPT, str(path), "--skip-base-check"],
+            capture_output=True,
+            text=True,
+        )
+        assert result.returncode == 0

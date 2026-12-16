@@ -1,4 +1,4 @@
-name: Validate case identities
+name: VALIDATE - Enforce STD-PROC-034 case-identity rules across feature files
 
 on:
   pull_request:
