@@ -60,18 +60,23 @@ class TestPlainScenario:
         assert len(cases) == 1
         assert cases[0]["id"] == os.path.join(capability_dir, "feature") + "/do-the-thing"
 
-    def test_plain_scenario_relative_path(self, tmp_path):
-        """Plain scenario ID uses the directory component of the given path."""
-        path = _write_feature(tmp_path, "capability/feature.feature", """\
+    def test_plain_scenario_relative_path(self, tmp_path, monkeypatch):
+        """PDD scenario: given path 'capability/feature.feature', ID is 'capability/feature/do-the-thing'.
+
+        Passes the relative path form documented in the module and specified
+        in the PDD acceptance scenario.
+        """
+        _write_feature(tmp_path, "capability/feature.feature", """\
             Feature: My feature
 
               @id:do-the-thing
               Scenario: Title
                 Given step
         """)
-        cases = parse_feature_file(path)
+        monkeypatch.chdir(tmp_path)
+        cases = parse_feature_file("capability/feature.feature")
         assert len(cases) == 1
-        assert cases[0]["id"].endswith("capability/feature/do-the-thing")
+        assert cases[0]["id"] == "capability/feature/do-the-thing"
 
     def test_title_not_in_case_id(self, tmp_path):
         """Scenario: Derive case ID from @id: tag with scenario title absent from ID.
@@ -168,6 +173,25 @@ class TestScenarioOutline:
         assert any(i.endswith("multi-block/gamma") for i in ids)
         assert any(i.endswith("multi-block/delta") for i in ids)
         assert any(i.endswith("multi-block/epsilon") for i in ids)
+
+    def test_outline_empty_row_value_raises_error(self, tmp_path):
+        """An empty value in the 'row' column raises FeatureFileError naming file and line."""
+        path = _write_feature(tmp_path, "cap/feat.feature", """\
+            Feature: Empty row
+
+              @id:empty-row
+              Scenario Outline: Outline
+                Given <value>
+
+                Examples:
+                  | row | value |
+                  |     | a     |
+        """)
+        with pytest.raises(FeatureFileError) as exc_info:
+            parse_feature_file(path)
+        msg = str(exc_info.value)
+        assert str(tmp_path / "cap" / "feat.feature") in msg
+        assert "row" in msg.lower()
 
     def test_outline_no_row_column_raises_error(self, tmp_path):
         """An outline without a 'row' column raises FeatureFileError naming file and line."""

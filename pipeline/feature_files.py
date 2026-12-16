@@ -71,7 +71,12 @@ def parse_feature_file(path):
                     )
                 for row in block.get("tableBody", []):
                     cells = row.get("cells", [])
+                    row_line = row.get("location", {}).get("line", block_line)
                     row_value = cells[row_col]["value"] if row_col < len(cells) else ""
+                    if not row_value:
+                        raise FeatureFileError(
+                            f"{path}:{row_line}: 'row' column value must not be empty"
+                        )
                     cases.append({"id": f"{prefix}/{scenario_id}/{row_value}"})
 
     return cases
