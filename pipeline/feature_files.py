@@ -121,13 +121,6 @@ def _extract_id_tag(tags, file_path, line):
     raise FeatureFileError(f"{file_path}:{line}: scenario has no @id: tag")
 
 
-def row_column_index(header_cells):
-    for i, cell in enumerate(header_cells):
-        if cell.get("value") == "row":
-            return i
-    return None
-
-
 def _first_error_line(exc):
     if hasattr(exc, "errors") and exc.errors:
         loc = getattr(exc.errors[0], "location", None)

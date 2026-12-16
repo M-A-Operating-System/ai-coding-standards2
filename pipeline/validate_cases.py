@@ -96,6 +96,10 @@ def check_file(path: str) -> list[str]:
 
         scenario_id = id_values[0]
 
+        if not scenario_id:
+            errors.append(f"{path}:{line}: @id: tag has an empty value")
+            continue
+
         if not _is_kebab(scenario_id):
             errors.append(
                 f"{path}:{line}: @id: value '{scenario_id}' is not kebab-case"

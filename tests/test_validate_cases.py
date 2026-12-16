@@ -493,6 +493,20 @@ class TestBaseBranch:
         assert any("file deleted" in e for e in errors)
 
 
+class TestEmptyIdTag:
+    def test_empty_id_value_reports_empty_value(self, tmp_path):
+        """A bare '@id:' tag is reported as an empty value, as the loader reports it."""
+        path = _write_feature(tmp_path, "cap/feat.feature", """\
+            Feature: X
+              @id:
+              Scenario: Empty id
+                Given step
+        """)
+        errors = check_file(path)
+        assert any("@id: tag has an empty value" in e for e in errors)
+        assert not any("not kebab-case" in e and "@id:" in e for e in errors)
+
+
 class TestRetiredIds:
     def test_retired_ids_file_must_be_a_list(self, tmp_path):
         """A _retired-ids.yaml that is not a YAML list fails loudly, not as an empty set."""
