@@ -493,6 +493,29 @@ class TestBaseBranch:
         assert any("deleted-id" in e for e in errors)
         assert any("file deleted" in e for e in errors)
 
+    def test_targeted_subset_does_not_report_other_files_as_deleted(self, tmp_path):
+        """A base-branch file that still exists on disk is not 'deleted' just because it was not passed."""
+        checked_rel = "cap/checked.feature"
+        other_rel = "cap/other.feature"
+        content = textwrap.dedent("""\
+            Feature: X
+              @id:stable-id
+              Scenario: Stable
+                Given step
+        """)
+        checked_path = _write_feature(tmp_path, checked_rel, content)
+        _write_feature(tmp_path, other_rel, content)
+        mock_run = self._make_git_mock(
+            show_responses={
+                f"origin/main:{checked_rel}": content,
+                f"origin/main:{other_rel}": content,
+            },
+            ls_tree_paths=[checked_rel, other_rel],
+        )
+        with patch("subprocess.run", side_effect=mock_run):
+            errors = check_base_branch([checked_path], "origin/main", set(), tmp_path)
+        assert errors == []
+
 
 class TestEmptyIdTag:
     def test_extract_ids_ignores_empty_id_value(self):

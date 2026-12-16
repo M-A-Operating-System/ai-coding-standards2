@@ -278,9 +278,11 @@ def check_base_branch(
                     f" and is not listed in _retired-ids.yaml"
                 )
 
-    # Check IDs in files deleted on this branch
+    # Check IDs in files deleted on this branch: a base-branch feature file is
+    # deleted only if it is gone from the working tree, not merely absent from
+    # a targeted subset of files passed on the command line.
     for rel in _git_ls_tree_feature_files(base_ref):
-        if rel in current_rel:
+        if rel in current_rel or (root / rel).exists():
             continue
         base_text = _git_show(base_ref, rel)
         if base_text is None:

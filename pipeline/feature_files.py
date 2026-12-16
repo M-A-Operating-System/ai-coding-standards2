@@ -53,8 +53,9 @@ def parse_feature_file(path, root=None):
     absolute path yields the same case IDs as the equivalent relative one.
 
     Raises FeatureFileError naming the file and line on parse errors or
-    when a scenario carries no @id: tag, and naming the file when root is
-    given but the file is not under it.
+    when a scenario carries no @id: tag, naming the file when root is given
+    but the file is not under it, and naming the file when an absolute path is
+    given without a root.
     """
     with open(path, encoding="utf-8") as f:
         text = f.read()
@@ -107,6 +108,10 @@ def parse_feature_file(path, root=None):
                         )
                     cases.append({"id": f"{prefix}/{scenario_id}/{row_value}"})
 
+    if root is None and os.path.isabs(path):
+        raise FeatureFileError(
+            f"{path}: an absolute path needs a root so case IDs are repo-relative"
+        )
     return cases
 
 

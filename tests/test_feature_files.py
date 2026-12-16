@@ -108,11 +108,22 @@ class TestPlainScenario:
                 When an action
                 Then a result
         """)
-        capability_dir = str(tmp_path / "capability")
-        feature_path = os.path.join(capability_dir, "feature.feature")
-        cases = parse_feature_file(feature_path)
-        assert len(cases) == 1
-        assert cases[0]["id"] == os.path.join(capability_dir, "feature") + "/do-the-thing"
+        cases = parse_feature_file(path, root=str(tmp_path))
+        assert [c["id"] for c in cases] == ["capability/feature/do-the-thing"]
+
+    def test_absolute_path_without_root_is_an_error(self, tmp_path):
+        """An absolute path without a root would put the filesystem prefix in the ID."""
+        path = _write_feature(tmp_path, "capability/feature.feature", """\
+            Feature: My feature
+
+              @id:do-the-thing
+              Scenario: Title
+                Given step
+        """)
+        with pytest.raises(FeatureFileError) as exc_info:
+            parse_feature_file(path)
+        assert path in str(exc_info.value)
+        assert "root" in str(exc_info.value)
 
     def test_plain_scenario_relative_path(self, tmp_path, monkeypatch):
         """PDD scenario: given path 'capability/feature.feature', ID is 'capability/feature/do-the-thing'.
@@ -144,7 +155,7 @@ class TestPlainScenario:
               Scenario: A human-readable scenario title
                 Given step
         """)
-        cases = parse_feature_file(path)
+        cases = parse_feature_file(path, root=str(tmp_path))
         assert len(cases) == 1
         case_id = cases[0]["id"]
         assert "machine-id" in case_id
@@ -163,7 +174,7 @@ class TestPlainScenario:
               Scenario: Second
                 Given step
         """)
-        cases = parse_feature_file(path)
+        cases = parse_feature_file(path, root=str(tmp_path))
         ids = [c["id"] for c in cases]
         assert any(i.endswith("cap/feat/first-case") for i in ids)
         assert any(i.endswith("cap/feat/second-case") for i in ids)
@@ -190,7 +201,7 @@ class TestScenarioOutline:
                   | first  | first-value |
                   | second | second-value |
         """)
-        cases = parse_feature_file(path)
+        cases = parse_feature_file(path, root=str(tmp_path))
         ids = [c["id"] for c in cases]
         assert len(cases) == 2
         assert any(i.endswith("outline-case/first") for i in ids)
@@ -219,7 +230,7 @@ class TestScenarioOutline:
                   | delta | d     |
                   | epsilon | e   |
         """)
-        cases = parse_feature_file(path)
+        cases = parse_feature_file(path, root=str(tmp_path))
         assert len(cases) == 5
         ids = [c["id"] for c in cases]
         assert any(i.endswith("multi-block/alpha") for i in ids)
