@@ -221,7 +221,7 @@ def main() -> None:
     parser.add_argument('--source-repo', required=True, help='Source repo (owner/name)')
     parser.add_argument(
         '--target-repo',
-        default=os.environ.get('MIRROR_TARGET_REPO', 'agbush/ai-coding-standards'),
+        default=os.environ.get('MIRROR_TARGET_REPO', 'agbush2/ai-coding-standards2'),
         help='Target repo (owner/name)',
     )
     parser.add_argument(
