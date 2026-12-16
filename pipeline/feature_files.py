@@ -64,13 +64,15 @@ def parse_feature_file(path):
             for block in examples:
                 header_cells = block.get("tableHeader", {}).get("cells", [])
                 row_col = _row_column_index(header_cells)
+                block_line = block.get("location", {}).get("line", line)
+                if row_col is None:
+                    raise FeatureFileError(
+                        f"{path}:{block_line}: Scenario Outline Examples table has no 'row' column"
+                    )
                 for row in block.get("tableBody", []):
                     cells = row.get("cells", [])
-                    if row_col is not None and row_col < len(cells):
-                        row_value = cells[row_col]["value"]
-                        cases.append({"id": f"{prefix}/{scenario_id}/{row_value}"})
-                    else:
-                        cases.append({"id": f"{prefix}/{scenario_id}"})
+                    row_value = cells[row_col]["value"] if row_col < len(cells) else ""
+                    cases.append({"id": f"{prefix}/{scenario_id}/{row_value}"})
 
     return cases
 
@@ -79,7 +81,10 @@ def _extract_id_tag(tags, file_path, line):
     for tag in tags:
         name = tag.get("name", "")
         if name.startswith("@id:"):
-            return name[4:]
+            value = name[4:]
+            if not value:
+                raise FeatureFileError(f"{file_path}:{line}: @id: tag has an empty value")
+            return value
     raise FeatureFileError(f"{file_path}:{line}: scenario has no @id: tag")
 
 

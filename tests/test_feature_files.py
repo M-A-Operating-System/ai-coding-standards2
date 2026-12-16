@@ -23,12 +23,9 @@ docs/features/gherkin-feature-file-loader-pipeline-feature-files-py.md:
 """
 
 import os
-import sys
 import textwrap
 
 import pytest
-
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "pipeline"))
 
 from feature_files import FeatureFileError, parse_feature_file
 
@@ -172,8 +169,8 @@ class TestScenarioOutline:
         assert any(i.endswith("multi-block/delta") for i in ids)
         assert any(i.endswith("multi-block/epsilon") for i in ids)
 
-    def test_outline_no_row_column_produces_cases_without_row_segment(self, tmp_path):
-        """An outline without a 'row' column produces cases without a row segment."""
+    def test_outline_no_row_column_raises_error(self, tmp_path):
+        """An outline without a 'row' column raises FeatureFileError naming file and line."""
         path = _write_feature(tmp_path, "cap/feat.feature", """\
             Feature: No row col
 
@@ -186,10 +183,11 @@ class TestScenarioOutline:
                   | a     |
                   | b     |
         """)
-        cases = parse_feature_file(path)
-        assert len(cases) == 2
-        for case in cases:
-            assert case["id"].endswith("no-row")
+        with pytest.raises(FeatureFileError) as exc_info:
+            parse_feature_file(path)
+        msg = str(exc_info.value)
+        assert str(tmp_path / "cap" / "feat.feature") in msg
+        assert "row" in msg
 
 
 class TestErrors:
@@ -255,6 +253,24 @@ class TestErrors:
             parse_feature_file(path)
         msg = str(exc_info.value)
         assert str(tmp_path / "cap" / "feat.feature") in msg
+
+    def test_empty_id_tag_value_raises_error(self, tmp_path):
+        """An @id: tag with nothing after the colon raises FeatureFileError."""
+        content = (
+            "Feature: Empty id\n"
+            "\n"
+            "  @id:\n"
+            "  Scenario: Empty tag value\n"
+            "    Given step\n"
+        )
+        path = tmp_path / "cap" / "empty.feature"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+        with pytest.raises(FeatureFileError) as exc_info:
+            parse_feature_file(str(path))
+        msg = str(exc_info.value)
+        assert str(path) in msg
+        assert "empty" in msg.lower()
 
     def test_file_not_found_raises_os_error(self, tmp_path):
         with pytest.raises(OSError):
