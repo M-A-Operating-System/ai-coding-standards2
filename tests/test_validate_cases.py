@@ -63,6 +63,7 @@ from unittest.mock import patch
 import pytest
 
 from validate_cases import (
+    _extract_ids,
     _load_retired_ids,
     check_base_branch,
     check_file,
@@ -494,6 +495,20 @@ class TestBaseBranch:
 
 
 class TestEmptyIdTag:
+    def test_extract_ids_ignores_empty_id_value(self):
+        """A bare '@id:' never becomes a base-branch ID that could be reported as removed."""
+        text = textwrap.dedent("""\
+            Feature: X
+              @id:
+              Scenario: Empty id
+                Given step
+
+              @id:real-id
+              Scenario: Real id
+                Given step
+        """)
+        assert _extract_ids(text) == {"real-id"}
+
     def test_empty_id_value_reports_empty_value(self, tmp_path):
         """A bare '@id:' tag is reported as an empty value, as the loader reports it."""
         path = _write_feature(tmp_path, "cap/feat.feature", """\

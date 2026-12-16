@@ -5,6 +5,7 @@ on:
     paths:
       - 'docs/features/**'
       - 'pipeline/validate_cases.py'
+      - 'pipeline/feature_files.py'
       - '.github/workflows/validate-cases.yml'
   push:
     # No paths filter on main: a push to main is a release baseline, and a

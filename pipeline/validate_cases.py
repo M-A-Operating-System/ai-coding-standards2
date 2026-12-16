@@ -167,7 +167,8 @@ def _extract_ids(text: str) -> set[str]:
         if scenario is None:
             continue
         for val in id_tag_values(scenario.get("tags", [])):
-            ids.add(val)
+            if val:
+                ids.add(val)
     return ids
 
 
