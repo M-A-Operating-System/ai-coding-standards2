@@ -38,8 +38,18 @@ jobs:
 
       - name: Validate case identities (pull request)
         if: github.event_name == 'pull_request'
-        run: python pipeline/validate_cases.py --base "origin/${{ github.base_ref }}"
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: python pipeline/validate_cases.py --base "origin/$BASE_REF"
 
+      # Known gap: the base-branch immutability rule (an @id: on the base
+      # branch is not changed or removed unless listed in
+      # docs/features/_retired-ids.yaml) is enforced on pull requests only.
+      # After a push, origin/main is the pushed commit itself, so comparing
+      # against it would compare the commit with itself; the push run
+      # therefore checks the per-file rules only (--skip-base-check). A direct
+      # push to main that drops an @id: without retiring it is not caught
+      # here, so branch protection must require pull requests.
       - name: Validate case identities (push to main)
         if: github.event_name == 'push'
         run: python pipeline/validate_cases.py --skip-base-check
