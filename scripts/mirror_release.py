@@ -128,7 +128,8 @@ def run(
     tag: str,
     source_repo: str,
     target_repo: str,
-    token: str,
+    source_token: str,
+    target_token: str,
     dry_run: bool = False,
 ) -> int:
     """Mirror one release.  Returns 0 on success, 1 on error."""
@@ -136,12 +137,13 @@ def run(
         print(f'mirror_release: skipping non-MINOR tag {tag!r}', flush=True)
         return 0
 
-    client = GitHubClient(token)
+    source_client = GitHubClient(source_token)
+    target_client = GitHubClient(target_token)
 
-    title, body = _get_source_release(client, source_repo, tag)
+    title, body = _get_source_release(source_client, source_repo, tag)
     print(f'mirror_release: source release {tag!r}: title={title!r}', flush=True)
 
-    if _target_release_exists(client, target_repo, tag):
+    if _target_release_exists(target_client, target_repo, tag):
         print(
             f'mirror_release: target already has release {tag!r}, skipping',
             flush=True,
@@ -156,9 +158,9 @@ def run(
         )
         return 0
 
-    sha = _get_target_head_sha(client, target_repo)
-    _ensure_annotated_tag(client, target_repo, tag, sha)
-    _create_release(client, target_repo, tag, title, body)
+    sha = _get_target_head_sha(target_client, target_repo)
+    _ensure_annotated_tag(target_client, target_repo, tag, sha)
+    _create_release(target_client, target_repo, tag, title, body)
     print(f'mirror_release: mirrored {tag!r} to {target_repo}', flush=True)
     return 0
 
@@ -181,16 +183,27 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    token = os.environ.get('TARGET_REPO_TOKEN', '')
-    if not token:
+    target_token = os.environ.get('TARGET_REPO_TOKEN', '')
+    if not target_token:
         print(
             'mirror_release: error: TARGET_REPO_TOKEN is not set or empty',
             file=sys.stderr,
         )
         sys.exit(1)
 
+    source_token = os.environ.get('GH_TOKEN') or os.environ.get('GITHUB_TOKEN', '')
+    if not source_token:
+        print(
+            'mirror_release: error: GH_TOKEN and GITHUB_TOKEN are both unset or empty',
+            file=sys.stderr,
+        )
+        sys.exit(1)
+
     try:
-        sys.exit(run(args.tag, args.source_repo, args.target_repo, token, args.dry_run))
+        sys.exit(run(
+            args.tag, args.source_repo, args.target_repo,
+            source_token, target_token, args.dry_run,
+        ))
     except urllib.error.HTTPError as exc:
         try:
             detail = exc.read().decode('utf-8', errors='replace')

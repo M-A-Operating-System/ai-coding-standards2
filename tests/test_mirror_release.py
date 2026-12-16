@@ -11,7 +11,7 @@ import os
 import sys
 import urllib.error
 from pathlib import Path
-from unittest.mock import MagicMock, patch, call
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -21,7 +21,8 @@ import mirror_release
 
 _SOURCE_REPO = 'org/source'
 _TARGET_REPO = 'org/target'
-_TOKEN = 'fake-token'
+_SOURCE_TOKEN = 'fake-source-token'
+_TARGET_TOKEN = 'fake-target-token'
 _HEAD_SHA = 'abc123def456abc123def456abc123def456abc1'
 _TAG_OBJ_SHA = 'tagsha789tagsha789tagsha789tagsha789tags'
 _RELEASE = {'name': 'v1.3.0 Release', 'body': 'Release notes here.'}
@@ -36,6 +37,10 @@ def _make_client(tag, source_release, target_has_release=False):
       /repos/org/target                      -> {'default_branch': 'main'}
       /repos/org/target/git/ref/heads/main   -> {'object': {'sha': _HEAD_SHA}}
     post() returns a tag object sha for /git/tags and {} for everything else.
+
+    run() now creates two GitHubClient instances (source and target); when
+    GitHubClient is patched with return_value=mock_client both instances
+    resolve to the same object, so a single mock covers all paths.
     """
     client = MagicMock()
 
@@ -68,13 +73,17 @@ class TestMinorTagMirrored:
     def test_minor_tag_returns_success(self):
         mock_client = _make_client('v1.3.0', _RELEASE)
         with patch('mirror_release.GitHubClient', return_value=mock_client):
-            result = mirror_release.run('v1.3.0', _SOURCE_REPO, _TARGET_REPO, _TOKEN)
+            result = mirror_release.run(
+                'v1.3.0', _SOURCE_REPO, _TARGET_REPO, _SOURCE_TOKEN, _TARGET_TOKEN,
+            )
         assert result == 0
 
     def test_minor_tag_creates_annotated_tag(self):
         mock_client = _make_client('v1.3.0', _RELEASE)
         with patch('mirror_release.GitHubClient', return_value=mock_client):
-            mirror_release.run('v1.3.0', _SOURCE_REPO, _TARGET_REPO, _TOKEN)
+            mirror_release.run(
+                'v1.3.0', _SOURCE_REPO, _TARGET_REPO, _SOURCE_TOKEN, _TARGET_TOKEN,
+            )
         post_paths = [c.args[0] for c in mock_client.post.call_args_list]
         assert any('/git/tags' in p for p in post_paths), (
             f'expected a /git/tags post; calls were: {post_paths}'
@@ -86,7 +95,9 @@ class TestMinorTagMirrored:
     def test_minor_tag_creates_release(self):
         mock_client = _make_client('v1.3.0', _RELEASE)
         with patch('mirror_release.GitHubClient', return_value=mock_client):
-            mirror_release.run('v1.3.0', _SOURCE_REPO, _TARGET_REPO, _TOKEN)
+            mirror_release.run(
+                'v1.3.0', _SOURCE_REPO, _TARGET_REPO, _SOURCE_TOKEN, _TARGET_TOKEN,
+            )
         post_paths = [c.args[0] for c in mock_client.post.call_args_list]
         assert any('/releases' in p and '/git' not in p for p in post_paths), (
             f'expected a /releases post; calls were: {post_paths}'
@@ -96,7 +107,9 @@ class TestMinorTagMirrored:
         source = {'name': 'Weekly v1.4.0', 'body': 'Important fixes.'}
         mock_client = _make_client('v1.4.0', source)
         with patch('mirror_release.GitHubClient', return_value=mock_client):
-            mirror_release.run('v1.4.0', _SOURCE_REPO, _TARGET_REPO, _TOKEN)
+            mirror_release.run(
+                'v1.4.0', _SOURCE_REPO, _TARGET_REPO, _SOURCE_TOKEN, _TARGET_TOKEN,
+            )
         release_call = next(
             (c for c in mock_client.post.call_args_list
              if '/releases' in c.args[0] and '/git' not in c.args[0]),
@@ -112,7 +125,9 @@ class TestMinorTagMirrored:
         """v0.X.0 weekly tags (current cadence) must be mirrored."""
         mock_client = _make_client('v0.5.0', _RELEASE)
         with patch('mirror_release.GitHubClient', return_value=mock_client):
-            result = mirror_release.run('v0.5.0', _SOURCE_REPO, _TARGET_REPO, _TOKEN)
+            result = mirror_release.run(
+                'v0.5.0', _SOURCE_REPO, _TARGET_REPO, _SOURCE_TOKEN, _TARGET_TOKEN,
+            )
         assert result == 0
         post_paths = [c.args[0] for c in mock_client.post.call_args_list]
         assert any('/releases' in p and '/git' not in p for p in post_paths)
@@ -124,13 +139,17 @@ class TestIdempotentSkip:
     def test_existing_release_returns_success(self):
         mock_client = _make_client('v1.3.0', _RELEASE, target_has_release=True)
         with patch('mirror_release.GitHubClient', return_value=mock_client):
-            result = mirror_release.run('v1.3.0', _SOURCE_REPO, _TARGET_REPO, _TOKEN)
+            result = mirror_release.run(
+                'v1.3.0', _SOURCE_REPO, _TARGET_REPO, _SOURCE_TOKEN, _TARGET_TOKEN,
+            )
         assert result == 0
 
     def test_existing_release_makes_no_post_calls(self):
         mock_client = _make_client('v1.3.0', _RELEASE, target_has_release=True)
         with patch('mirror_release.GitHubClient', return_value=mock_client):
-            mirror_release.run('v1.3.0', _SOURCE_REPO, _TARGET_REPO, _TOKEN)
+            mirror_release.run(
+                'v1.3.0', _SOURCE_REPO, _TARGET_REPO, _SOURCE_TOKEN, _TARGET_TOKEN,
+            )
         assert mock_client.post.call_count == 0, (
             f'expected no post calls on idempotent skip; '
             f'got {mock_client.post.call_count}'
@@ -149,7 +168,9 @@ class TestIdempotentSkip:
 
         mock_client.post.side_effect = post_422_on_ref
         with patch('mirror_release.GitHubClient', return_value=mock_client):
-            result = mirror_release.run('v1.3.0', _SOURCE_REPO, _TARGET_REPO, _TOKEN)
+            result = mirror_release.run(
+                'v1.3.0', _SOURCE_REPO, _TARGET_REPO, _SOURCE_TOKEN, _TARGET_TOKEN,
+            )
         assert result == 0
 
 
@@ -169,7 +190,9 @@ class TestTagGuardSkip:
     def test_non_minor_tag_skips(self, tag):
         mock_client = MagicMock()
         with patch('mirror_release.GitHubClient', return_value=mock_client):
-            result = mirror_release.run(tag, _SOURCE_REPO, _TARGET_REPO, _TOKEN)
+            result = mirror_release.run(
+                tag, _SOURCE_REPO, _TARGET_REPO, _SOURCE_TOKEN, _TARGET_TOKEN,
+            )
         assert result == 0, f'expected 0 for tag {tag!r}'
         assert mock_client.get.call_count == 0, (
             f'expected no API calls for non-MINOR tag {tag!r}'
@@ -186,7 +209,8 @@ class TestDryRun:
         mock_client = _make_client('v1.3.0', _RELEASE)
         with patch('mirror_release.GitHubClient', return_value=mock_client):
             result = mirror_release.run(
-                'v1.3.0', _SOURCE_REPO, _TARGET_REPO, _TOKEN, dry_run=True,
+                'v1.3.0', _SOURCE_REPO, _TARGET_REPO, _SOURCE_TOKEN, _TARGET_TOKEN,
+                dry_run=True,
             )
         assert result == 0
 
@@ -194,7 +218,8 @@ class TestDryRun:
         mock_client = _make_client('v1.3.0', _RELEASE)
         with patch('mirror_release.GitHubClient', return_value=mock_client):
             mirror_release.run(
-                'v1.3.0', _SOURCE_REPO, _TARGET_REPO, _TOKEN, dry_run=True,
+                'v1.3.0', _SOURCE_REPO, _TARGET_REPO, _SOURCE_TOKEN, _TARGET_TOKEN,
+                dry_run=True,
             )
         assert mock_client.post.call_count == 0, (
             f'dry_run must not make any post calls; '
@@ -205,7 +230,8 @@ class TestDryRun:
         mock_client = _make_client('v1.3.0', _RELEASE)
         with patch('mirror_release.GitHubClient', return_value=mock_client):
             mirror_release.run(
-                'v1.3.0', _SOURCE_REPO, _TARGET_REPO, _TOKEN, dry_run=True,
+                'v1.3.0', _SOURCE_REPO, _TARGET_REPO, _SOURCE_TOKEN, _TARGET_TOKEN,
+                dry_run=True,
             )
         out = capsys.readouterr().out
         assert 'v1.3.0' in out, f'dry_run log must mention the tag; got: {out!r}'
@@ -218,7 +244,7 @@ class TestTokenFailure:
     """Scenario: Missing or invalid token causes workflow failure without
     credential exposure."""
 
-    def test_missing_token_exits_nonzero(self):
+    def test_missing_target_token_exits_nonzero(self):
         clean_env = {k: v for k, v in os.environ.items() if k != 'TARGET_REPO_TOKEN'}
         with patch.dict(os.environ, clean_env, clear=True), \
              patch('sys.argv', ['mirror_release.py', '--tag', 'v1.3.0',
@@ -229,7 +255,7 @@ class TestTokenFailure:
             'main() must exit non-zero when TARGET_REPO_TOKEN is absent'
         )
 
-    def test_empty_token_exits_nonzero(self):
+    def test_empty_target_token_exits_nonzero(self):
         with patch.dict(os.environ, {'TARGET_REPO_TOKEN': ''}), \
              patch('sys.argv', ['mirror_release.py', '--tag', 'v1.3.0',
                                 '--source-repo', _SOURCE_REPO]):
@@ -239,7 +265,7 @@ class TestTokenFailure:
             'main() must exit non-zero when TARGET_REPO_TOKEN is empty'
         )
 
-    def test_missing_token_error_to_stderr(self, capsys):
+    def test_missing_target_token_error_to_stderr(self, capsys):
         clean_env = {k: v for k, v in os.environ.items() if k != 'TARGET_REPO_TOKEN'}
         with patch.dict(os.environ, clean_env, clear=True), \
              patch('sys.argv', ['mirror_release.py', '--tag', 'v1.3.0',
@@ -251,9 +277,42 @@ class TestTokenFailure:
             f'error message must name TARGET_REPO_TOKEN; got: {err!r}'
         )
 
-    def test_token_not_exposed_in_http_error_output(self, capsys):
-        """Token must not appear in error output when the API call fails."""
-        secret_token = 'super-secret-pat-value-12345'
+    def test_missing_source_token_exits_nonzero(self):
+        """main() must exit non-zero when GH_TOKEN and GITHUB_TOKEN are both absent."""
+        clean_env = {
+            k: v for k, v in os.environ.items()
+            if k not in ('GH_TOKEN', 'GITHUB_TOKEN')
+        }
+        clean_env['TARGET_REPO_TOKEN'] = _TARGET_TOKEN
+        with patch.dict(os.environ, clean_env, clear=True), \
+             patch('sys.argv', ['mirror_release.py', '--tag', 'v1.3.0',
+                                '--source-repo', _SOURCE_REPO]):
+            with pytest.raises(SystemExit) as exc_info:
+                mirror_release.main()
+        assert exc_info.value.code != 0, (
+            'main() must exit non-zero when GH_TOKEN and GITHUB_TOKEN are both absent'
+        )
+
+    def test_missing_source_token_error_to_stderr(self, capsys):
+        clean_env = {
+            k: v for k, v in os.environ.items()
+            if k not in ('GH_TOKEN', 'GITHUB_TOKEN')
+        }
+        clean_env['TARGET_REPO_TOKEN'] = _TARGET_TOKEN
+        with patch.dict(os.environ, clean_env, clear=True), \
+             patch('sys.argv', ['mirror_release.py', '--tag', 'v1.3.0',
+                                '--source-repo', _SOURCE_REPO]):
+            with pytest.raises(SystemExit):
+                mirror_release.main()
+        err = capsys.readouterr().err
+        assert 'GH_TOKEN' in err, (
+            f'error message must name GH_TOKEN; got: {err!r}'
+        )
+
+    def test_tokens_not_exposed_in_http_error_output(self, capsys):
+        """Neither token must appear in error output when the API call fails."""
+        secret_source = 'super-secret-source-pat-12345'
+        secret_target = 'super-secret-target-pat-67890'
         exc = urllib.error.HTTPError('/repos/x', 401, 'Unauthorized', {}, None)
 
         def raise_401(path):
@@ -263,7 +322,10 @@ class TestTokenFailure:
         mock_client.get.side_effect = raise_401
 
         with patch('mirror_release.GitHubClient', return_value=mock_client), \
-             patch.dict(os.environ, {'TARGET_REPO_TOKEN': secret_token}), \
+             patch.dict(os.environ, {
+                 'TARGET_REPO_TOKEN': secret_target,
+                 'GH_TOKEN': secret_source,
+             }), \
              patch('sys.argv', ['mirror_release.py', '--tag', 'v1.3.0',
                                 '--source-repo', _SOURCE_REPO,
                                 '--target-repo', _TARGET_REPO]):
@@ -272,12 +334,10 @@ class TestTokenFailure:
 
         assert exc_info.value.code != 0
         captured = capsys.readouterr()
-        assert secret_token not in captured.out, (
-            'token must not appear in stdout'
-        )
-        assert secret_token not in captured.err, (
-            'token must not appear in stderr'
-        )
+        assert secret_source not in captured.out, 'source token must not appear in stdout'
+        assert secret_source not in captured.err, 'source token must not appear in stderr'
+        assert secret_target not in captured.out, 'target token must not appear in stdout'
+        assert secret_target not in captured.err, 'target token must not appear in stderr'
 
 
 class TestTagRegex:
