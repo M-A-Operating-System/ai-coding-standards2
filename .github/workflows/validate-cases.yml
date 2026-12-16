@@ -1,0 +1,45 @@
+name: Validate case identities
+
+on:
+  pull_request:
+    paths:
+      - 'docs/features/**'
+      - 'pipeline/validate_cases.py'
+      - '.github/workflows/validate-cases.yml'
+  push:
+    # No paths filter on main: a push to main is a release baseline, and a
+    # path filter is an optimisation for PR feedback, not sufficient evidence
+    # the baseline is safe to skip.
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: Validate case identities (STD-PROC-034)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # Full history is required so git show can read base-branch content.
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+          cache-dependency-path: requirements.txt
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Validate case identities (pull request)
+        if: github.event_name == 'pull_request'
+        run: python pipeline/validate_cases.py --base "origin/${{ github.base_ref }}"
+
+      - name: Validate case identities (push to main)
+        if: github.event_name == 'push'
+        run: python pipeline/validate_cases.py --skip-base-check

@@ -58,7 +58,6 @@
       "authorises_exception_to": [
         "STD-PROC-008",
         "STD-PROC-032",
-        "STD-PROC-034",
         "STD-PROC-035",
         "STD-DOC-004",
         "STD-TEST-010",
