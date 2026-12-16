@@ -75,6 +75,13 @@
 **When** validate_cases.py compares the working branch against the base branch using git
 **Then** the validator exits with a non-zero status and reports the removed base-branch ID
 
+## Scenario: Validator rejects deletion of a base-branch feature file whose IDs are not retired
+
+**Given** a feature file exists on the base branch and carries scenario IDs that are not listed in `docs/features/_retired-ids.yaml`
+**And** the working branch deletes that feature file
+**When** validate_cases.py compares the working branch against the base branch using git
+**Then** the validator exits with a non-zero status and reports the removed base-branch IDs as a file deletion
+
 ## Scenario: Validator rejects reuse of a retired scenario ID
 
 **Given** `docs/features/_retired-ids.yaml` lists a specific scenario ID
