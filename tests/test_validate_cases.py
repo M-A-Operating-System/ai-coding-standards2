@@ -36,6 +36,9 @@ docs/features/case-identity-validator-pipeline-validate-cases-py-and-ci.md:
   Scenario: Validator rejects removal of a base-branch scenario ID not listed in retired-ids.yaml
     -> TestBaseBranch.test_removal_not_in_retired_yaml_rejected
 
+  Scenario: Validator rejects deletion of a base-branch feature file whose IDs are not retired
+    -> TestBaseBranch.test_deleted_file_ids_rejected
+
   Scenario: Validator rejects reuse of a retired scenario ID
     -> TestRetiredIds.test_retired_id_reuse_rejected
 
@@ -329,6 +332,28 @@ class TestBaseBranch:
             return result
         return _run
 
+    def _make_git_mock(self, show_responses: dict, ls_tree_paths: list):
+        """Return a mock for subprocess.run that serves git show and git ls-tree."""
+        def _run(cmd, **kwargs):
+            if cmd[0] == "git" and cmd[1] == "show":
+                ref_path = cmd[2]
+                content = show_responses.get(ref_path)
+                if content is not None:
+                    result = subprocess.CompletedProcess(cmd, 0)
+                    result.stdout = content
+                    result.stderr = ""
+                    return result
+            elif cmd[0] == "git" and cmd[1] == "ls-tree":
+                result = subprocess.CompletedProcess(cmd, 0)
+                result.stdout = "\n".join(ls_tree_paths)
+                result.stderr = ""
+                return result
+            result = subprocess.CompletedProcess(cmd, 128)
+            result.stdout = ""
+            result.stderr = "not found"
+            return result
+        return _run
+
     def test_changed_id_rejected(self, tmp_path):
         """Scenario: Validator rejects modification of a base-branch scenario ID.
 
@@ -431,6 +456,39 @@ class TestBaseBranch:
         with patch("subprocess.run", side_effect=mock_run):
             errors = check_base_branch([path], "origin/main", set(), tmp_path)
         assert errors == []
+
+    def test_deleted_file_ids_rejected(self, tmp_path):
+        """Scenario: Validator rejects deletion of a base-branch feature file whose IDs are not retired.
+
+        A file present on the base branch but absent from the working branch has
+        its IDs reported as removed without retirement.
+        """
+        kept_rel = "cap/keep.feature"
+        deleted_rel = "cap/deleted.feature"
+        kept_content = textwrap.dedent("""\
+            Feature: X
+              @id:kept-id
+              Scenario: Kept
+                Given step
+        """)
+        deleted_content = textwrap.dedent("""\
+            Feature: Y
+              @id:deleted-id
+              Scenario: Was here
+                Given step
+        """)
+        kept_path = _write_feature(tmp_path, kept_rel, kept_content)
+        mock_run = self._make_git_mock(
+            show_responses={
+                f"origin/main:{kept_rel}": kept_content,
+                f"origin/main:{deleted_rel}": deleted_content,
+            },
+            ls_tree_paths=[kept_rel, deleted_rel],
+        )
+        with patch("subprocess.run", side_effect=mock_run):
+            errors = check_base_branch([kept_path], "origin/main", set(), tmp_path)
+        assert any("deleted-id" in e for e in errors)
+        assert any("file deleted" in e for e in errors)
 
 
 class TestRetiredIds:
