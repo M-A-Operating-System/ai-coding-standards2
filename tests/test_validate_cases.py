@@ -58,6 +58,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).parent.parent / "pipeline"))
 
 from validate_cases import (  # noqa: E402
+    _load_retired_ids,
     check_base_branch,
     check_file,
     check_retired_id_reuse,
@@ -83,7 +84,7 @@ class TestFolderName:
               Scenario: A
                 Given step
         """)
-        errors = check_file(path, tmp_path)
+        errors = check_file(path)
         assert any("not a valid kebab-case capability ID" in e for e in errors)
         assert any("InvalidFolder" in e for e in errors)
 
@@ -94,7 +95,7 @@ class TestFolderName:
               Scenario: A
                 Given step
         """)
-        errors = check_file(path, tmp_path)
+        errors = check_file(path)
         assert any("not a valid kebab-case capability ID" in e for e in errors)
 
     def test_valid_folder_name_accepted(self, tmp_path):
@@ -104,7 +105,7 @@ class TestFolderName:
               Scenario: A
                 Given step
         """)
-        errors = check_file(path, tmp_path)
+        errors = check_file(path)
         assert not any("capability ID" in e for e in errors)
 
     def test_invalid_file_stem_rejected(self, tmp_path):
@@ -118,7 +119,7 @@ class TestFolderName:
               Scenario: A
                 Given step
         """)
-        errors = check_file(path, tmp_path)
+        errors = check_file(path)
         assert any("not a valid kebab-case feature ID" in e for e in errors)
         assert any("MyFeature" in e for e in errors)
 
@@ -129,7 +130,7 @@ class TestFolderName:
               Scenario: A
                 Given step
         """)
-        errors = check_file(path, tmp_path)
+        errors = check_file(path)
         assert any("not a valid kebab-case feature ID" in e for e in errors)
 
     def test_valid_file_stem_accepted(self, tmp_path):
@@ -139,7 +140,7 @@ class TestFolderName:
               Scenario: A
                 Given step
         """)
-        errors = check_file(path, tmp_path)
+        errors = check_file(path)
         assert not any("feature ID" in e for e in errors)
 
 
@@ -152,7 +153,7 @@ class TestIdTag:
               Scenario: No id tag
                 Given step
         """)
-        errors = check_file(path, tmp_path)
+        errors = check_file(path)
         assert any("no @id: tag" in e for e in errors)
 
     def test_no_tags_at_all_rejected(self, tmp_path):
@@ -161,7 +162,7 @@ class TestIdTag:
               Scenario: Tagless
                 Given step
         """)
-        errors = check_file(path, tmp_path)
+        errors = check_file(path)
         assert any("no @id: tag" in e for e in errors)
 
     def test_multiple_id_tags_rejected(self, tmp_path):
@@ -173,7 +174,7 @@ class TestIdTag:
               Scenario: Two id tags
                 Given step
         """)
-        errors = check_file(path, tmp_path)
+        errors = check_file(path)
         assert any("2 @id: tags" in e for e in errors)
 
     def test_non_kebab_case_id_rejected(self, tmp_path):
@@ -184,7 +185,7 @@ class TestIdTag:
               Scenario: Uppercase id
                 Given step
         """)
-        errors = check_file(path, tmp_path)
+        errors = check_file(path)
         assert any("not kebab-case" in e for e in errors)
 
     def test_underscore_id_rejected(self, tmp_path):
@@ -194,7 +195,7 @@ class TestIdTag:
               Scenario: Underscore id
                 Given step
         """)
-        errors = check_file(path, tmp_path)
+        errors = check_file(path)
         assert any("not kebab-case" in e for e in errors)
 
     def test_consecutive_hyphens_rejected(self, tmp_path):
@@ -204,7 +205,7 @@ class TestIdTag:
               Scenario: Double hyphen
                 Given step
         """)
-        errors = check_file(path, tmp_path)
+        errors = check_file(path)
         assert any("not kebab-case" in e for e in errors)
 
     def test_duplicate_ids_in_file_rejected(self, tmp_path):
@@ -219,7 +220,7 @@ class TestIdTag:
               Scenario: Second
                 Given step
         """)
-        errors = check_file(path, tmp_path)
+        errors = check_file(path)
         assert any("duplicate @id:" in e and "same-id" in e for e in errors)
 
     def test_valid_id_accepted(self, tmp_path):
@@ -229,7 +230,7 @@ class TestIdTag:
               Scenario: OK
                 Given step
         """)
-        errors = check_file(path, tmp_path)
+        errors = check_file(path)
         assert errors == []
 
 
@@ -246,7 +247,7 @@ class TestOutlineRows:
                   | value |
                   | a     |
         """)
-        errors = check_file(path, tmp_path)
+        errors = check_file(path)
         assert any("no 'row' column" in e for e in errors)
 
     def test_empty_row_value_rejected(self, tmp_path):
@@ -261,7 +262,7 @@ class TestOutlineRows:
                   | row | value |
                   |     | a     |
         """)
-        errors = check_file(path, tmp_path)
+        errors = check_file(path)
         assert any("'row' column value must not be empty" in e for e in errors)
 
     def test_duplicate_row_keys_rejected(self, tmp_path):
@@ -277,7 +278,7 @@ class TestOutlineRows:
                   | alpha | a     |
                   | alpha | b     |
         """)
-        errors = check_file(path, tmp_path)
+        errors = check_file(path)
         assert any("duplicate row key" in e and "alpha" in e for e in errors)
 
     def test_non_kebab_row_value_rejected(self, tmp_path):
@@ -291,7 +292,7 @@ class TestOutlineRows:
                   | row       | value |
                   | NotKebab  | a     |
         """)
-        errors = check_file(path, tmp_path)
+        errors = check_file(path)
         assert any("not kebab-case" in e for e in errors)
 
     def test_valid_outline_accepted(self, tmp_path):
@@ -306,7 +307,7 @@ class TestOutlineRows:
                   | first | a     |
                   | second | b    |
         """)
-        errors = check_file(path, tmp_path)
+        errors = check_file(path)
         assert errors == []
 
 
@@ -433,6 +434,23 @@ class TestBaseBranch:
 
 
 class TestRetiredIds:
+    def test_retired_ids_file_must_be_a_list(self, tmp_path):
+        """A _retired-ids.yaml that is not a YAML list fails loudly, not as an empty set."""
+        path = tmp_path / "_retired-ids.yaml"
+        path.write_text("cap/feat/old-id: gone\n", encoding="utf-8")
+        with pytest.raises(SystemExit) as exc_info:
+            _load_retired_ids(path)
+        assert "must be a YAML list" in str(exc_info.value)
+        assert str(path) in str(exc_info.value)
+
+    def test_retired_ids_list_is_loaded(self, tmp_path):
+        path = tmp_path / "_retired-ids.yaml"
+        path.write_text("- cap/feat/old-id\n- cap/feat/older-id\n", encoding="utf-8")
+        assert _load_retired_ids(path) == {"cap/feat/old-id", "cap/feat/older-id"}
+
+    def test_missing_retired_ids_file_is_empty(self, tmp_path):
+        assert _load_retired_ids(tmp_path / "_retired-ids.yaml") == set()
+
     def test_retired_id_reuse_rejected(self, tmp_path):
         """Scenario: Validator rejects reuse of a retired scenario ID."""
         path = _write_feature(tmp_path, "cap/feat.feature", """\
@@ -489,7 +507,7 @@ class TestCompliant:
                   | first | a     |
                   | second | b    |
         """)
-        errors = check_file(path, tmp_path)
+        errors = check_file(path)
         assert errors == []
 
     def test_existing_feature_files_pass(self):
@@ -500,7 +518,7 @@ class TestCompliant:
         assert feature_files, "Expected at least one pre-existing feature file"
         all_errors: list[str] = []
         for path in feature_files:
-            all_errors += check_file(str(path), root)
+            all_errors += check_file(str(path))
         assert all_errors == [], f"Pre-existing files have violations:\n" + "\n".join(all_errors)
 
 

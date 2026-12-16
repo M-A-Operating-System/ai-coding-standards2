@@ -50,7 +50,7 @@ def _id_tag_values(tags: list[dict]) -> list[str]:
     return [t["name"][4:] for t in tags if t.get("name", "").startswith("@id:")]
 
 
-def check_file(path: str, root: Path) -> list[str]:
+def check_file(path: str) -> list[str]:
     """Return a list of violation messages for a single feature file."""
     errors: list[str] = []
 
@@ -222,7 +222,10 @@ def _load_retired_ids(path: Path) -> set[str]:
     with open(path, encoding="utf-8") as f:
         data = yaml.safe_load(f) or []
     if not isinstance(data, list):
-        return set()
+        sys.exit(
+            f"error: {path}: _retired-ids.yaml must be a YAML list, "
+            f"got {type(data).__name__}"
+        )
     return {str(item) for item in data}
 
 
@@ -353,7 +356,7 @@ def main() -> int:
     all_errors: list[str] = []
 
     for path in files:
-        all_errors += check_file(path, root)
+        all_errors += check_file(path)
 
     all_errors += check_retired_id_reuse(files, retired_ids)
 
