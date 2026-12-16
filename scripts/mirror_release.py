@@ -89,24 +89,26 @@ def _get_target_head_sha(client: GitHubClient, repo: str) -> str:
 def _ensure_annotated_tag(client: GitHubClient, repo: str, tag: str, sha: str) -> None:
     """Create an annotated tag object and ref on the target repo.
 
-    Treats 422 (ref already exists) as a no-op so the step stays idempotent
-    when the tag was created by a prior run that failed before creating the
-    release.
+    Guards with a GET first: if the tag ref already exists (a prior partial run
+    created it before failing), returns early without creating a new tag object,
+    which would become an orphaned git object in the target repository.
     """
+    try:
+        client.get(f'/repos/{repo}/git/ref/tags/{tag}')
+        return  # ref already exists -- nothing to create
+    except urllib.error.HTTPError as exc:
+        if exc.code != 404:
+            raise
     tag_obj = client.post(f'/repos/{repo}/git/tags', {
         'tag': tag,
         'message': f'Release {tag}',
         'object': sha,
         'type': 'commit',
     })
-    try:
-        client.post(f'/repos/{repo}/git/refs', {
-            'ref': f'refs/tags/{tag}',
-            'sha': tag_obj['sha'],
-        })
-    except urllib.error.HTTPError as exc:
-        if exc.code != 422:
-            raise
+    client.post(f'/repos/{repo}/git/refs', {
+        'ref': f'refs/tags/{tag}',
+        'sha': tag_obj['sha'],
+    })
 
 
 def _create_release(

@@ -28,12 +28,13 @@ _TAG_OBJ_SHA = 'tagsha789tagsha789tagsha789tagsha789tags'
 _RELEASE = {'name': 'v1.3.0 Release', 'body': 'Release notes here.'}
 
 
-def _make_client(tag, source_release, target_has_release=False):
+def _make_client(tag, source_release, target_has_release=False, tag_ref_exists=False):
     """Return a mock GitHubClient with canned responses.
 
     get() dispatches on path:
       /repos/org/source/releases/tags/<tag>  -> source_release
       /repos/org/target/releases/tags/<tag>  -> source_release or 404
+      /repos/org/target/git/ref/tags/<tag>   -> ref data or 404 (tag_ref_exists)
       /repos/org/target                      -> {'default_branch': 'main'}
       /repos/org/target/git/ref/heads/main   -> {'object': {'sha': _HEAD_SHA}}
     post() returns a tag object sha for /git/tags and {} for everything else.
@@ -50,6 +51,10 @@ def _make_client(tag, source_release, target_has_release=False):
         if path == f'/repos/{_TARGET_REPO}/releases/tags/{tag}':
             if target_has_release:
                 return source_release
+            raise urllib.error.HTTPError(path, 404, 'Not Found', {}, None)
+        if path == f'/repos/{_TARGET_REPO}/git/ref/tags/{tag}':
+            if tag_ref_exists:
+                return {'ref': f'refs/tags/{tag}', 'object': {'sha': _TAG_OBJ_SHA}}
             raise urllib.error.HTTPError(path, 404, 'Not Found', {}, None)
         if path == f'/repos/{_TARGET_REPO}':
             return {'default_branch': 'main'}
@@ -156,22 +161,17 @@ class TestIdempotentSkip:
         )
 
     def test_tag_ref_already_exists_on_second_run(self):
-        """Tag ref 422 on second run must not fail the step (partial prior run)."""
-        mock_client = _make_client('v1.3.0', _RELEASE)
-
-        def post_422_on_ref(path, body):
-            if '/git/refs' in path:
-                raise urllib.error.HTTPError(path, 422, 'Ref exists', {}, None)
-            if '/git/tags' in path:
-                return {'sha': _TAG_OBJ_SHA}
-            return {}
-
-        mock_client.post.side_effect = post_422_on_ref
+        """Tag ref existing from prior partial run must succeed without orphaned objects."""
+        mock_client = _make_client('v1.3.0', _RELEASE, tag_ref_exists=True)
         with patch('mirror_release.GitHubClient', return_value=mock_client):
             result = mirror_release.run(
                 'v1.3.0', _SOURCE_REPO, _TARGET_REPO, _SOURCE_TOKEN, _TARGET_TOKEN,
             )
         assert result == 0
+        post_paths = [c.args[0] for c in mock_client.post.call_args_list]
+        assert not any('/git/tags' in p for p in post_paths), (
+            'must not create a new tag object when ref already exists (would be orphaned)'
+        )
 
 
 class TestTagGuardSkip:
@@ -338,6 +338,46 @@ class TestTokenFailure:
         assert secret_source not in captured.err, 'source token must not appear in stderr'
         assert secret_target not in captured.out, 'target token must not appear in stdout'
         assert secret_target not in captured.err, 'target token must not appear in stderr'
+
+
+class TestTargetRepoResolution:
+    """Scenario: --target-repo and MIRROR_TARGET_REPO control the mirror destination."""
+
+    def test_target_repo_cli_flag_forwarded_to_run(self):
+        """--target-repo CLI flag must be passed to run() as target_repo."""
+        with patch.dict(os.environ, {
+                 'TARGET_REPO_TOKEN': _TARGET_TOKEN,
+                 'GH_TOKEN': _SOURCE_TOKEN,
+             }), \
+             patch('sys.argv', ['mirror_release.py', '--tag', 'v1.3.0',
+                                '--source-repo', _SOURCE_REPO,
+                                '--target-repo', 'custom/repo']), \
+             patch('mirror_release.run', return_value=0) as mock_run:
+            with pytest.raises(SystemExit) as exc_info:
+                mirror_release.main()
+        assert exc_info.value.code == 0
+        call_args = mock_run.call_args
+        assert call_args.args[2] == 'custom/repo', (
+            f'expected target_repo=custom/repo; got {call_args.args!r}'
+        )
+
+    def test_mirror_target_repo_env_overrides_default(self):
+        """MIRROR_TARGET_REPO env var must override the hardcoded default."""
+        with patch.dict(os.environ, {
+                 'TARGET_REPO_TOKEN': _TARGET_TOKEN,
+                 'GH_TOKEN': _SOURCE_TOKEN,
+                 'MIRROR_TARGET_REPO': 'custom/env-repo',
+             }), \
+             patch('sys.argv', ['mirror_release.py', '--tag', 'v1.3.0',
+                                '--source-repo', _SOURCE_REPO]), \
+             patch('mirror_release.run', return_value=0) as mock_run:
+            with pytest.raises(SystemExit) as exc_info:
+                mirror_release.main()
+        assert exc_info.value.code == 0
+        call_args = mock_run.call_args
+        assert call_args.args[2] == 'custom/env-repo', (
+            f'expected target_repo=custom/env-repo; got {call_args.args!r}'
+        )
 
 
 class TestTagRegex:
