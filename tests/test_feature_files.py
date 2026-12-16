@@ -240,7 +240,7 @@ class TestErrors:
 
         msg = str(exc_info.value)
         assert str(path) in msg
-        assert "7" in msg
+        assert f"{path}:7:" in msg
 
     def test_missing_id_tag_names_file_and_line(self, tmp_path):
         """Scenario: Raise error when scenario has no @id: tag.
