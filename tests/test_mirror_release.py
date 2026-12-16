@@ -396,3 +396,74 @@ class TestTagRegex:
         assert not mirror_release.MINOR_TAG_RE.match(tag), (
             f'Non-MINOR tag {tag!r} must not match'
         )
+
+
+def _release(tag, draft=False, prerelease=False):
+    return {'tag_name': tag, 'draft': draft, 'prerelease': prerelease}
+
+
+class TestLatestMinorDefault:
+    """Scenario: with no tag given, the latest published full MINOR release is used."""
+
+    def test_picks_highest_minor_ignoring_other_tags(self):
+        client = MagicMock()
+        client.get.return_value = [
+            _release('v2.7.3'),
+            _release('v2.7.0'),
+            _release('v2.8.0'),
+            _release('v3.0.0'),
+            _release('v2.9.0', draft=True),
+            _release('v2.10.0', prerelease=True),
+            _release('v1.20.0'),
+        ]
+        assert mirror_release._latest_minor_tag(client, _SOURCE_REPO) == 'v2.8.0'
+
+    def test_orders_numerically_not_lexically(self):
+        client = MagicMock()
+        client.get.return_value = [_release('v0.9.0'), _release('v0.10.0')]
+        assert mirror_release._latest_minor_tag(client, _SOURCE_REPO) == 'v0.10.0'
+
+    def test_returns_none_when_no_minor_release(self):
+        client = MagicMock()
+        client.get.return_value = [_release('v2.0.0'), _release('v2.0.1')]
+        assert mirror_release._latest_minor_tag(client, _SOURCE_REPO) is None
+
+    def test_run_without_tag_mirrors_latest_minor(self):
+        mock_client = _make_client('v2.8.0', _RELEASE)
+        base_get = mock_client.get.side_effect
+
+        def get(path):
+            if path.startswith(f'/repos/{_SOURCE_REPO}/releases?'):
+                return [_release('v2.7.0'), _release('v2.8.0')]
+            return base_get(path)
+
+        mock_client.get.side_effect = get
+        with patch('mirror_release.GitHubClient', return_value=mock_client):
+            rc = mirror_release.run(
+                '', _SOURCE_REPO, _TARGET_REPO, _SOURCE_TOKEN, _TARGET_TOKEN,
+            )
+        assert rc == 0
+        posted = [c.args[0] for c in mock_client.post.call_args_list]
+        assert f'/repos/{_TARGET_REPO}/releases' in posted
+
+    def test_run_without_tag_and_no_minor_release_fails(self):
+        mock_client = MagicMock()
+        mock_client.get.return_value = [_release('v2.0.0')]
+        with patch('mirror_release.GitHubClient', return_value=mock_client):
+            rc = mirror_release.run(
+                '', _SOURCE_REPO, _TARGET_REPO, _SOURCE_TOKEN, _TARGET_TOKEN,
+            )
+        assert rc == 1
+        mock_client.post.assert_not_called()
+
+    def test_main_tag_is_optional(self):
+        with patch.dict(os.environ, {
+                 'TARGET_REPO_TOKEN': _TARGET_TOKEN,
+                 'GH_TOKEN': _SOURCE_TOKEN,
+             }), \
+             patch('sys.argv', ['mirror_release.py', '--source-repo', _SOURCE_REPO]), \
+             patch('mirror_release.run', return_value=0) as mock_run:
+            with pytest.raises(SystemExit) as exc_info:
+                mirror_release.main()
+        assert exc_info.value.code == 0
+        assert mock_run.call_args.args[0] == ''

@@ -5,8 +5,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Release tag to mirror (e.g. v1.3.0)
-        required: true
+        description: Release tag to mirror (e.g. v1.3.0); blank = latest MINOR release
+        required: false
+        default: ''
       dry_run:
         description: Log intended actions without writing (true/false)
         required: false
@@ -16,7 +17,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: mirror-release-${{ github.event.release.tag_name || inputs.tag }}
+  group: mirror-release-${{ github.event.release.tag_name || inputs.tag || 'latest' }}
   cancel-in-progress: false
 
 jobs:
