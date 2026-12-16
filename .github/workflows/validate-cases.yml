@@ -1,0 +1,55 @@
+name: VALIDATE - Enforce STD-PROC-034 case-identity rules across feature files
+
+on:
+  pull_request:
+    paths:
+      - 'docs/features/**'
+      - 'pipeline/validate_cases.py'
+      - '.github/workflows/validate-cases.yml'
+  push:
+    # No paths filter on main: a push to main is a release baseline, and a
+    # path filter is an optimisation for PR feedback, not sufficient evidence
+    # the baseline is safe to skip.
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: Validate case identities (STD-PROC-034)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # Full history is required so git show can read base-branch content.
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+          cache-dependency-path: requirements.txt
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Validate case identities (pull request)
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: python pipeline/validate_cases.py --base "origin/$BASE_REF"
+
+      # Known gap: the base-branch immutability rule (an @id: on the base
+      # branch is not changed or removed unless listed in
+      # docs/features/_retired-ids.yaml) is enforced on pull requests only.
+      # After a push, origin/main is the pushed commit itself, so comparing
+      # against it would compare the commit with itself; the push run
+      # therefore checks the per-file rules only (--skip-base-check). A direct
+      # push to main that drops an @id: without retiring it is not caught
+      # here, so branch protection must require pull requests.
+      - name: Validate case identities (push to main)
+        if: github.event_name == 'push'
+        run: python pipeline/validate_cases.py --skip-base-check
