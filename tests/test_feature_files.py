@@ -4,7 +4,8 @@ Realises the Gherkin scenarios in
 docs/features/gherkin-feature-file-loader-pipeline-feature-files-py.md:
 
   Scenario: Parse plain scenario and return kebab-case case ID
-    -> TestPlainScenario.test_plain_scenario_case_id
+    -> TestPlainScenario.test_plain_scenario_relative_path
+       (TestPlainScenario.test_plain_scenario_case_id covers the absolute-path form)
 
   Scenario: Expand Scenario Outline rows using the row column value
     -> TestScenarioOutline.test_outline_row_expansion
@@ -250,6 +251,7 @@ class TestErrors:
         content = (
             "Feature: Missing tag\n"
             "\n"
+            "\n"
             "  @some-other-tag\n"
             "  Scenario: No id tag\n"
             "    Given step\n"
@@ -262,8 +264,7 @@ class TestErrors:
             parse_feature_file(str(path))
 
         msg = str(exc_info.value)
-        assert str(path) in msg
-        assert "4" in msg or "5" in msg
+        assert f"{path}:5:" in msg
 
     def test_missing_id_tag_no_tags_at_all(self, tmp_path):
         """A scenario with no tags at all also raises FeatureFileError."""
