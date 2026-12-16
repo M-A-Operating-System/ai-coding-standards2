@@ -117,6 +117,7 @@ def parse_feature_file(path, root=None):
 
 
 def _extract_id_tag(tags, file_path, line):
+    # Returns the first @id: tag; validate_cases.check_file enforces exactly one.
     for tag in tags:
         name = tag.get("name", "")
         if name.startswith("@id:"):
