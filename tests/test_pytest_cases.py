@@ -268,7 +268,7 @@ def test_plugin_records_case_id_for_plain_scenario(pytester):
     result = pytester.runpytest("--junit-xml=report.xml")
     result.assert_outcomes(passed=1)
     report = (pytester.path / "report.xml").read_text()
-    assert "valid-credentials" in report
+    assert "auth/login/valid-credentials" in report
 
 
 def test_plugin_records_case_id_with_row(pytester):
@@ -283,7 +283,7 @@ def test_plugin_records_case_id_with_row(pytester):
     result = pytester.runpytest("--junit-xml=report.xml")
     result.assert_outcomes(passed=1)
     report = (pytester.path / "report.xml").read_text()
-    assert "read-by-visibility/opt-in" in report
+    assert "auth/login/read-by-visibility/opt-in" in report
 
 
 def test_plugin_pending_scenario_has_case_id(pytester):
