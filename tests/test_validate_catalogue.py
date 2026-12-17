@@ -453,6 +453,22 @@ class TestValidator:
         errors, _ = validate_feature_file(feature, entries)
         assert any("a given step" in e and "no matching" in e for e in errors), errors
 
+    def test_and_as_the_first_step_is_rejected(self, tmp_path):
+        """An And or But step with no preceding step has no role to inherit and is rejected."""
+        root = self._make_root(tmp_path, shared=[
+            _minimal_entry(phrase="a when step", role="action"),
+            _observation_entry("it passes"),
+        ])
+        feature = _write_feature(tmp_path, "cap/x.feature", """\
+            @id:s1
+            Scenario: S
+              And a when step
+              Then it passes
+        """)
+        entries = load_catalogue(root, "cap", _schema())
+        errors, _ = validate_feature_file(feature, entries)
+        assert any("'And'/'But' has no preceding step" in e and "a when step" in e for e in errors), errors
+
     def test_and_but_inherit_role(self, tmp_path):
         """Scenario: And and But inherit the previous step role."""
         root = self._make_root(tmp_path, shared=[
