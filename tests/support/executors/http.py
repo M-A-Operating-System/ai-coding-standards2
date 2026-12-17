@@ -7,6 +7,7 @@ check() -- read the last response from world and evaluate the oracle.
 """
 from __future__ import annotations
 
+import json
 from typing import Any, Optional
 
 import requests
@@ -29,12 +30,10 @@ def run(
 
     try:
         response = session.request(method, url, headers=headers or {}, timeout=30)
-    except requests.ConnectionError as exc:
+    except requests.ConnectionError as exc:  # includes ConnectTimeout
         return ExecutorResult(False, None, expected, "setup_failure", str(exc))
     except requests.ReadTimeout as exc:
         return ExecutorResult(False, None, expected, "error", str(exc))
-    except requests.ConnectTimeout as exc:
-        return ExecutorResult(False, None, expected, "setup_failure", str(exc))
     except Exception as exc:
         return ExecutorResult(False, None, expected, "error", str(exc))
 
@@ -45,7 +44,7 @@ def run(
     except Exception as exc:
         return ExecutorResult(False, None, expected, "unreadable", str(exc))
 
-    passed = apply_oracle(oracle, observed, expected)
+    passed = apply_oracle(oracle, _for_oracle(observed, oracle), expected)
     if not passed:
         return ExecutorResult(False, observed, expected, "assertion_failure")
     return ExecutorResult(True, observed, expected)
@@ -64,10 +63,22 @@ def check(world: dict, observable: str, oracle: str, expected: Any) -> ExecutorR
     except Exception as exc:
         return ExecutorResult(False, None, expected, "unreadable", str(exc))
 
-    passed = apply_oracle(oracle, observed, expected)
+    passed = apply_oracle(oracle, _for_oracle(observed, oracle), expected)
     if not passed:
         return ExecutorResult(False, observed, expected, "assertion_failure")
     return ExecutorResult(True, observed, expected)
+
+
+def _for_oracle(observed: Any, oracle: str) -> Any:
+    """For the count oracle a JSON array body is counted by items, anything else as it is."""
+    if oracle == "count" and isinstance(observed, str):
+        try:
+            parsed = json.loads(observed)
+        except ValueError:
+            return observed
+        if isinstance(parsed, list):
+            return parsed
+    return observed
 
 
 def _read_observable(response: Any, observable: str) -> Any:

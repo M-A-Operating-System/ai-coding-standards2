@@ -46,6 +46,15 @@ ROLE_DECORATORS = {
     "observation": "then",
 }
 
+# What each executor kind observes: the key a step reads from the scenario world and
+# the value used when the world has none (a process executor takes an argument list,
+# never a string, so it can never be built into a shell command).
+KIND_TARGETS = {
+    "http": ("http_url", '""'),
+    "file": ("file_path", '""'),
+    "process": ("process_command", "[]"),
+}
+
 TYPE_FORMAT_SPECS = {
     "integer": ":d",
     "float": ":f",
@@ -102,14 +111,18 @@ def _build_step_file(entry: dict, source_yaml: str) -> str:
     if not func_name or func_name == "step_":
         func_name = "step"
 
+    if not kind:
+        raise SystemExit(f"error: {source_yaml}: catalogue entry '{phrase}' has no kind")
+
     if oracle_def:
         observable = oracle_def.get("observable", "")
         compare = oracle_def.get("compare", "")
         expected_raw = oracle_def.get("expected", "")
         expected_code = _expected_code(expected_raw, parameters)
+        target_key, target_default = KIND_TARGETS.get(kind, (f"{kind}_target", '""'))
         body = (
             f"    result = {kind}.run(\n"
-            f"        world.get(\"{kind}_url\", \"\"),\n"
+            f"        world.get(\"{target_key}\", {target_default}),\n"
             f"        observable={observable!r},\n"
             f"        oracle={compare!r},\n"
             f"        expected={expected_code},\n"

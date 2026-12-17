@@ -168,6 +168,38 @@ class TestGenerate:
         generate(features, out)
         assert len(list(out.glob("*.py"))) == 1
 
+    @pytest.mark.parametrize(
+        "kind, key, default",
+        [
+            ("http", "http_url", '""'),
+            ("file", "file_path", '""'),
+            ("process", "process_command", "[]"),
+        ],
+    )
+    def test_each_kind_reads_its_own_target_from_the_world(self, tmp_path, kind, key, default):
+        """A process step is given an argument list, never a string; the others a url or path."""
+        features = tmp_path / "features"
+        out = tmp_path / "generated"
+        entry = _make_phrase_entry("the target equals {value}")
+        entry["kind"] = kind
+        _write_catalogue(features / "_steps", [entry])
+        generate(features, out)
+        text = next(out.glob("*.py")).read_text()
+        assert f'world.get("{key}", {default})' in text
+        assert f"from tests.support.executors import {kind}" in text
+        compile(text, "generated_step.py", "exec")
+
+    def test_entry_without_a_kind_is_an_error_not_invalid_python(self, tmp_path):
+        features = tmp_path / "features"
+        out = tmp_path / "generated"
+        entry = _make_phrase_entry("the target equals {value}")
+        del entry["kind"]
+        _write_catalogue(features / "_steps", [entry])
+        with pytest.raises(SystemExit) as exc_info:
+            generate(features, out)
+        assert "has no kind" in str(exc_info.value)
+        assert "the target equals {value}" in str(exc_info.value)
+
 
 # ---------------------------------------------------------------------------
 # check_freshness() tests

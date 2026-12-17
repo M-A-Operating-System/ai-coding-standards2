@@ -217,6 +217,15 @@ class TestHttpExecutorCount:
             "http://example.com", "response.body", "count", 3,
             session=session,
         )
+        assert result.passed is True
+
+    def test_fails_when_item_count_differs(self):
+        import json
+        session = _mock_session(text=json.dumps(["a", "b", "c"]))
+        result = http_executor.run(
+            "http://example.com", "response.body", "count", 2,
+            session=session,
+        )
         assert result.passed is False
         assert result.failure_kind == "assertion_failure"
 
