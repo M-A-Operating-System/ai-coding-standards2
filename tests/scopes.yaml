@@ -1,0 +1,7 @@
+scopes:
+  orchestrator: orchestrator
+  pipeline: pipeline
+  pr-reviewer: pr-reviewer
+  releases: releases
+  standards: standards
+  testing: testing

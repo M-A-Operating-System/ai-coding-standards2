@@ -8,6 +8,8 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent / "pipeline"))
 
+pytest_plugins = ["pytest_cases", "pytester"]
+
 
 @pytest.fixture(autouse=True)
 def no_real_metrics_push(monkeypatch):
