@@ -43,9 +43,16 @@ except ImportError:
     print("ERROR: jsonschema not installed. Run: pip install jsonschema", file=sys.stderr)
     sys.exit(2)
 
-from gherkin.errors import ParserError
-from gherkin.parser import Parser
-from gherkin.token_scanner import TokenScanner
+try:
+    from gherkin.errors import ParserError
+    from gherkin.parser import Parser
+    from gherkin.token_scanner import TokenScanner
+except ImportError:
+    print(
+        "ERROR: gherkin-official not installed. Run: pip install gherkin-official",
+        file=sys.stderr,
+    )
+    sys.exit(2)
 
 
 HERE = Path(__file__).parent
@@ -218,12 +225,21 @@ def load_catalogue_file(path: Path, schema: dict) -> list[CatalogueEntry]:
     for i, entry_data in enumerate(data):
         if not isinstance(entry_data, dict):
             continue
+        phrase = entry_data.get("phrase", f"entry[{i}]")
         # Semantic rule: observation entries must declare an oracle.
         if entry_data.get("role") == "observation" and "oracle" not in entry_data:
-            phrase = entry_data.get("phrase", f"entry[{i}]")
             raise CatalogueError(
                 f"{path}: {phrase}: observation has no oracle"
             )
+        # Semantic rule: oracle.compare must be from the closed set.
+        oracle = entry_data.get("oracle")
+        if oracle is not None:
+            compare = oracle.get("compare", "")
+            if compare not in VALID_ORACLES:
+                raise CatalogueError(
+                    f"{path}: {phrase}: oracle compare '{compare}' is not in the "
+                    f"closed set ({', '.join(sorted(VALID_ORACLES))})"
+                )
         entries.append(CatalogueEntry(entry_data, str(path)))
     return entries
 

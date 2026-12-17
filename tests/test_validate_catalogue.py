@@ -491,7 +491,12 @@ class TestValidator:
         assert any("no Then" in e or "has no Then" in e for e in errors), errors
 
     def test_invalid_oracle_compare_rejected(self, tmp_path):
-        """Scenario: Reject Then step whose oracle kind is not in the closed set."""
+        """Scenario: Reject Then step whose oracle kind is not in the closed set.
+
+        The check is now performed at catalogue load time so invalid entries
+        are caught regardless of how (or whether) they are referenced by a
+        feature file, covering the zero-row outline edge case (RV-001).
+        """
         root = self._make_root(tmp_path, shared=[
             _minimal_entry(phrase="a given step", role="precondition"),
             {
@@ -502,15 +507,9 @@ class TestValidator:
                 "oracle": {"observable": "result", "compare": "foobar", "expected": "ok"},
             },
         ])
-        feature = _write_feature(tmp_path, "cap/x.feature", """\
-            @id:s1
-            Scenario: S
-              Given a given step
-              Then it has outcome
-        """)
-        entries = load_catalogue(root, "cap", _schema())
-        errors, _ = validate_feature_file(feature, entries)
-        assert any("foobar" in e for e in errors), errors
+        with pytest.raises(CatalogueError) as exc:
+            load_catalogue(root, "cap", _schema())
+        assert "foobar" in str(exc.value)
 
     def test_valid_scenario_has_no_errors(self, tmp_path):
         """Scenario: Exit zero when every step matches exactly one catalogue entry."""
