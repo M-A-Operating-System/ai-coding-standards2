@@ -119,14 +119,13 @@ class _CasesPlugin:
             "markers", "product: generated product test linked to a Gherkin scenario"
         )
         config.addinivalue_line("markers", "pending: designed but not yet built")
-        # config.addinivalue_line cannot register names containing ':' because it
-        # parses marker lines by splitting on ':'.  Writing to config._markers
-        # directly is the only mechanism that correctly registers 'id:value' names
-        # for --strict-markers.
-        markers = getattr(config, "_markers", None)
-        if markers is not None:
-            for id_val in self._id_map:
-                markers.add(f"id:{id_val}")
+        # An ini "markers" line is split on ':' to get the marker name, so it can
+        # never register a name such as 'id:read-by-visibility'. pytest-bdd turns
+        # every Gherkin tag into pytest.mark.<tag>, and --strict-markers checks the
+        # names in MarkGenerator._markers, so add the id: names there directly.
+        known = pytest.mark._markers
+        for id_val in self._id_map:
+            known.add(f"id:{id_val}")
 
     @pytest.hookimpl(trylast=True)
     def pytest_collection_modifyitems(self, session, config, items):
@@ -171,11 +170,15 @@ def pytest_addoption(parser):
         metavar="CASE_ID",
         help=(
             "Run only the named case IDs (repeatable). "
-            "Bypasses @pending exclusion when invoked through scripts/test.sh."
+            "Overrides any -m filter, so a named @pending case still runs."
         ),
     )
 
 
 def pytest_configure(config):
+    if config.getoption("--case-id", default=None):
+        # Named cases run exactly, including @pending ones: drop the -m filter
+        # (scripts/test.sh always passes -m "not pending") so it cannot deselect them.
+        config.option.markexpr = ""
     plugin = _CasesPlugin(config)
     config.pluginmanager.register(plugin, "pytest_cases_plugin")

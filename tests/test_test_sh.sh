@@ -166,7 +166,7 @@ else
 fi
 
 # ---------------------------------------------------------------------------
-# 8. --case-id: passed through to pytest, no pending exclusion
+# 8. --case-id: passed through to pytest alongside the pending exclusion
 # ---------------------------------------------------------------------------
 
 rm -f "$ARGS_FILE"
@@ -181,10 +181,10 @@ if run_sh --case-id auth/login/valid-credentials; then
     else
         fail "--case-id: value should appear in pytest args"
     fi
-    if ! args_contain "not pending"; then
-        pass "--case-id: bypasses pending exclusion (no -m not pending)"
+    if args_contain "not pending"; then
+        pass "--case-id: still passes -m not pending (the plugin overrides it)"
     else
-        fail "--case-id: should not add 'not pending' marker when --case-id is used"
+        fail "--case-id: every run should pass -m not pending"
     fi
 else
     fail "--case-id: should exit 0"

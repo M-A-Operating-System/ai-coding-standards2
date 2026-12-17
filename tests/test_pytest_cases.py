@@ -297,6 +297,65 @@ def test_plugin_pending_scenario_has_case_id(pytester):
     result.assert_outcomes(passed=1)
 
 
+def _load_plugin(pytester):
+    """Write a conftest that only loads the plugin, with no marker assignments."""
+    pytester.makeconftest(
+        f"import sys\nsys.path.insert(0, r'{_PIPELINE_DIR}')\npytest_plugins = ['pytest_cases']\n"
+    )
+
+
+_STRICT_MODULE = (
+    "import pytest\n"
+    "@getattr(pytest.mark, 'id:strict-case')\n"
+    "def test_strict(): pass\n"
+)
+
+
+def test_plugin_registers_id_markers_for_strict_markers(pytester):
+    """An @id: marker found in a feature file is registered, so --strict-markers passes."""
+    _write_feature(pytester, "auth/login.feature", "@id:strict-case")
+    _load_plugin(pytester)
+    pytester.makepyfile(_STRICT_MODULE)
+
+    result = pytester.runpytest("--strict-markers")
+    result.assert_outcomes(passed=1)
+
+
+def test_unregistered_id_marker_fails_strict_markers(pytester):
+    """Control: with no feature file declaring the id, --strict-markers rejects the marker."""
+    _load_plugin(pytester)
+    pytester.makepyfile(_STRICT_MODULE.replace("strict-case", "never-declared"))
+
+    result = pytester.runpytest("--strict-markers")
+    assert result.ret != 0
+
+
+def test_case_id_runs_a_pending_case_despite_the_pending_filter(pytester):
+    """--case-id overrides -m "not pending": a named pending case still runs."""
+    _write_feature(pytester, "auth/login.feature", "@id:mfa")
+    _make_conftest(
+        pytester,
+        [("test_mfa", ["product", "id:mfa", "pending"], None)],
+    )
+    pytester.makepyfile("def test_mfa(): pass")
+
+    result = pytester.runpytest("-m", "not pending", "--case-id", "auth/login/mfa")
+    result.assert_outcomes(passed=1)
+
+
+def test_pending_filter_still_excludes_without_case_id(pytester):
+    """Without --case-id, -m "not pending" deselects the pending case."""
+    _write_feature(pytester, "auth/login.feature", "@id:mfa")
+    _make_conftest(
+        pytester,
+        [("test_mfa", ["product", "id:mfa", "pending"], None)],
+    )
+    pytester.makepyfile("def test_mfa(): pass")
+
+    result = pytester.runpytest("-m", "not pending")
+    result.assert_outcomes(passed=0, deselected=1)
+
+
 def test_plugin_fails_product_test_without_id(pytester):
     """A product test with no @id: tag causes the run to exit non-zero."""
     _make_conftest(pytester, [("test_no_id", ["product"], None)])

@@ -7,7 +7,7 @@
 #
 # SCOPE  : a component name from tests/scopes.yaml, or 'all' (default: all)
 # LEVEL  : 'lite' or 'full' (default: full)
-# CASE_ID: exact case identity; repeatable; bypasses @pending exclusion
+# CASE_ID: exact case identity; repeatable; runs exactly those cases, even if @pending
 # PATH   : passed through to pytest
 #
 # With no arguments, runs everything (all, full) and exits non-zero on failure.
@@ -74,19 +74,21 @@ fi
 
 PYTEST_ARGS=()
 
+# Every run excludes @pending cases; the --case-id plugin option overrides the
+# -m filter, so a named pending case still runs.
+MARK_EXPR="not pending"
+if [[ "$LEVEL" == "lite" ]]; then
+    MARK_EXPR="lite and $MARK_EXPR"
+fi
+if [[ -n "$SCOPE_MARKER" ]]; then
+    MARK_EXPR="$SCOPE_MARKER and $MARK_EXPR"
+fi
+PYTEST_ARGS+=(-m "$MARK_EXPR")
+
 if [[ "${#CASE_IDS[@]}" -gt 0 ]]; then
     for cid in "${CASE_IDS[@]}"; do
         PYTEST_ARGS+=(--case-id "$cid")
     done
-else
-    MARK_EXPR="not pending"
-    if [[ "$LEVEL" == "lite" ]]; then
-        MARK_EXPR="lite and $MARK_EXPR"
-    fi
-    if [[ -n "$SCOPE_MARKER" ]]; then
-        MARK_EXPR="$SCOPE_MARKER and $MARK_EXPR"
-    fi
-    PYTEST_ARGS+=(-m "$MARK_EXPR")
 fi
 
 if [[ "${#PATHS[@]}" -gt 0 ]]; then
