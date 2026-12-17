@@ -75,6 +75,10 @@ def _session_unexpected_error():
 # ---------------------------------------------------------------------------
 
 class TestApplyOracle:
+    def test_unknown_oracle_is_an_error_not_a_pass_or_fail(self):
+        with pytest.raises(ValueError, match="unknown oracle"):
+            apply_oracle("approximately", "a", "a")
+
     def test_equals_passes(self):
         assert apply_oracle("equals", "hello", "hello") is True
 

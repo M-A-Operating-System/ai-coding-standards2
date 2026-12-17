@@ -246,10 +246,12 @@ def check_freshness(features_root: Path, committed_dir: Path) -> list[str]:
 
         for name in generated_names | committed_names:
             gen_file = tmp_dir / name
-            com_file = committed_dir / name if committed_dir.exists() else Path("/nonexistent")
+            com_file = committed_dir / name if committed_dir.exists() else None
 
             gen_content = gen_file.read_text(encoding="utf-8") if gen_file.exists() else None
-            com_content = com_file.read_text(encoding="utf-8") if com_file.exists() else None
+            com_content = (
+                com_file.read_text(encoding="utf-8") if com_file is not None and com_file.exists() else None
+            )
 
             if gen_content != com_content:
                 mismatches.append(name)
