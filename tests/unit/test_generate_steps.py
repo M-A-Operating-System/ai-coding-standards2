@@ -125,6 +125,16 @@ class TestGenerate:
         remaining = [f.name for f in out.glob("*.py")]
         assert len(remaining) == 1
 
+    def test_stale_removal_preserves_non_generated_files(self, tmp_path):
+        features = tmp_path / "features"
+        out = tmp_path / "generated"
+        out.mkdir(parents=True)
+        hand_file = out / "hand_placed.py"
+        hand_file.write_text("# a regular comment\ndef my_step(): pass\n")
+        _write_catalogue(features / "_steps", [])
+        generate(features, out)
+        assert hand_file.exists(), "file without exact generated marker must not be removed"
+
     def test_does_not_touch_code_backed(self, tmp_path):
         features = tmp_path / "features"
         out = tmp_path / "generated"

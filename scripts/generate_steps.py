@@ -126,7 +126,7 @@ def _build_step_file(entry: dict, source_yaml: str) -> str:
         "",
         f"from pytest_bdd import {decorator}, parsers",
         "",
-        f"from tests.support.executors import {kind} as _executor  # noqa: F401",
+        f"from tests.support.executors import {kind}",
         "",
         "",
         f'@{decorator}(parsers.parse("{parse_expr}"))',
@@ -200,7 +200,7 @@ def generate(features_root: Path, out_dir: Path) -> None:
     for existing in out_dir.glob("*.py"):
         if existing.name not in generated_names:
             first_line = existing.read_text(encoding="utf-8").splitlines()[:1]
-            if first_line and first_line[0].startswith(GENERATED_MARKER.split(" ")[0]):
+            if first_line and first_line[0] == GENERATED_MARKER:
                 existing.unlink()
 
 

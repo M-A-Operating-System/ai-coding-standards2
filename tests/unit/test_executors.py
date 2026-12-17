@@ -250,6 +250,27 @@ class TestHttpExecutorExists:
 # ---------------------------------------------------------------------------
 
 class TestHttpFailureKinds:
+    def test_read_timeout_classified_as_error_not_setup_failure(self):
+        session = MagicMock()
+        session.request.side_effect = requests.ReadTimeout("read timed out")
+        result = http_executor.run(
+            "http://example.com", "response.body", "equals", "hello",
+            session=session,
+        )
+        assert result.passed is False
+        assert result.failure_kind == "error"
+        assert result.failure_kind != "setup_failure"
+
+    def test_connect_timeout_classified_as_setup_failure(self):
+        session = MagicMock()
+        session.request.side_effect = requests.ConnectTimeout("connect timed out")
+        result = http_executor.run(
+            "http://example.com", "response.body", "equals", "hello",
+            session=session,
+        )
+        assert result.passed is False
+        assert result.failure_kind == "setup_failure"
+
     def test_setup_failure_on_connection_error(self):
         result = http_executor.run(
             "http://example.com", "response.body", "equals", "hello",

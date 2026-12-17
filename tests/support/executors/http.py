@@ -31,7 +31,9 @@ def run(
         response = session.request(method, url, headers=headers or {}, timeout=30)
     except requests.ConnectionError as exc:
         return ExecutorResult(False, None, expected, "setup_failure", str(exc))
-    except requests.Timeout as exc:
+    except requests.ReadTimeout as exc:
+        return ExecutorResult(False, None, expected, "error", str(exc))
+    except requests.ConnectTimeout as exc:
         return ExecutorResult(False, None, expected, "setup_failure", str(exc))
     except Exception as exc:
         return ExecutorResult(False, None, expected, "error", str(exc))

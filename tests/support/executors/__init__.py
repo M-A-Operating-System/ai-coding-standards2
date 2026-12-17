@@ -29,8 +29,10 @@ VALID_ORACLES = frozenset({"equals", "contains", "matches", "absent", "count", "
 def apply_oracle(oracle: str, observed: Any, expected: Any) -> bool:
     """Return True when the oracle holds for (observed, expected).
 
-    Never returns True when observed is None -- callers must check for
-    unreadable state before calling this function.
+    Never returns True when observed is None, except for the `absent` oracle,
+    which treats a missing observable as absent and returns True.  For all
+    other oracles, callers must handle the unreadable-state case before calling
+    this function.
     """
     if oracle == "equals":
         return observed == expected
