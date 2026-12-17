@@ -63,7 +63,6 @@
         "STD-TEST-010",
         "STD-TEST-016",
         "STD-TEST-017",
-        "STD-TEST-018",
         "STD-TEST-019"
       ],
       "rationale": "The end-to-end testing design (issue #885, delivered by PR #877) introduces STD-PROC-034, STD-PROC-035, STD-TEST-016, STD-TEST-017, STD-TEST-018, and STD-TEST-019, and updates the testable paths of STD-PROC-008, STD-PROC-032, STD-DOC-004, and STD-TEST-010. The repository cannot immediately comply with all of these: the required feature-file infrastructure, step catalogues, and behaviour-test harness do not yet exist. This ADR authorises pr-reviewer to treat violations of these standards as informational rather than blocking until each compliance mechanism lands. Each standard is removed from this ADR when its mechanism lands (the last step of each rollout phase says which). The ADR is deleted entirely in step 5.3 of the testing rollout.",
@@ -72,6 +71,20 @@
       "consequences": "pr-reviewer should treat violations of the listed standards as informational during the rollout period. Each standard is removed from authorises_exception_to as the rollout proceeds, restoring full blocking enforcement for that standard. The ADR is deleted entirely in step 5.3; from that point all standards listed here are enforced normally.",
       "approved_by": "agbush2",
       "approved_at": "2026-12-15"
+    },
+    {
+      "id": "ADR-006",
+      "title": "STD-SEC-022 exception: scripts/test.sh inherits the ambient environment for the test tools it wraps, not a named allowlist",
+      "status": "accepted",
+      "authorises_exception_to": [
+        "STD-SEC-022"
+      ],
+      "rationale": "STD-SEC-022 requires a named allowlist for an environment built for a subprocess, but explicitly allows 'broad inheritance of the ambient environment by a first-party trusted script' as 'a deliberate, commented decision citing an ADR' (its own acceptance criteria). scripts/test.sh constructs no environment: it parses its arguments and hands them to pytest (and reads tests/scopes.yaml with a one-line python3 call). The tools it wraps need the caller's PATH, PYTHONPATH, virtualenv, locale and any variables the tests themselves read, and the set differs per developer machine and CI runner, so a static allowlist would either omit something a test needs (a confusing failure on one machine only) or grow to cover everything. ADR-003 (plain git push scripts) and ADR-004 (a script invoking itself) do not cover a test runner.",
+      "context": "issue #891 (the pytest case-ID plugin and scripts/test.sh, part of the end-to-end testing rollout in #885): pr-reviewer flagged `exec pytest` and the scope lookup in the new scripts/test.sh as full ambient-environment inheritance with no comment and no ADR citation (PR #923, STD-SEC-022 acceptance criterion 5).",
+      "decision": "scripts/test.sh runs pytest (via exec) and a python3 scope lookup with no env= override and no named allowlist, inheriting the calling process's full environment. It prints no environment and writes none to a file, log or message, so the serialisation rules of STD-SEC-022 do not arise.",
+      "consequences": "pr-reviewer should not flag the `exec pytest` or the scope-lookup call in scripts/test.sh as an unaddressed STD-SEC-022 finding; this ADR is the citable waiver for that exact shape. Any other script, or any new call in test.sh that passes a constructed environment to a different program, still needs a named allowlist or its own ADR.",
+      "approved_by": "agbush2",
+      "approved_at": "2026-12-17"
     }
   ]
 }
