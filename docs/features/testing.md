@@ -197,3 +197,165 @@
 **Given** a catalogue YAML entry is missing a required field or has a role value that is not one of precondition, action, or observation
 **When** the loader reads the catalogue
 **Then** the loader exits with a non-zero status naming the file, the entry phrase, and the offending field
+
+## Scenario: Executor returns pass when oracle holds
+
+**Given** an http executor is configured with an equals oracle and a non-empty expected value
+**When** the executor observes a response whose body equals the expected value
+**Then** the executor returns pass with both the observed value and expected value recorded
+
+## Scenario: Executor returns fail when oracle does not hold
+
+**Given** an http executor is configured with an equals oracle and an expected value
+**When** the executor observes a response whose body differs from the expected value
+**Then** the executor returns fail with both the observed value and expected value recorded
+
+## Scenario: Unreadable state fails with a named reason distinct from assertion failure
+
+**Given** an http executor targets a URL that returns an unreadable response
+**When** the executor runs the observation
+**Then** the executor returns fail with a named reason identifying the unreadable state, and the failure kind is not assertion failure
+
+## Scenario: Empty observation produces a fail result
+
+**Given** an http executor is configured with an equals oracle and a non-empty expected value
+**When** the executor observes an empty response body
+**Then** the executor returns fail with the empty observation and the expected value both recorded
+
+## Scenario: Generator writes one step file per catalogue phrase
+
+**Given** a step catalogue containing N distinct phrases
+**When** `generate_steps.py --target python` runs
+**Then** exactly N step definition files exist under `tests/product/python/steps/generated/`, one per phrase
+
+## Scenario: Each generated step file carries the generated-file marker on its first line
+
+**Given** a step catalogue with at least one phrase
+**When** `generate_steps.py --target python` runs
+**Then** the first line of every file under `tests/product/python/steps/generated/` is the generated-file marker
+
+## Scenario: Generator produces identical output on successive runs
+
+**Given** a step catalogue
+**When** `generate_steps.py --target python` runs twice in succession without catalogue changes
+**Then** the file contents under `tests/product/python/steps/generated/` are byte-for-byte identical between both runs
+
+## Scenario: Generator removes step files for phrases no longer in the catalogue
+
+**Given** a generated step file exists for a phrase that has been removed from the catalogue
+**When** `generate_steps.py --target python` runs
+**Then** no step file for the removed phrase exists under `tests/product/python/steps/generated/`
+
+## Scenario: Generator does not touch code-backed steps
+
+**Given** a code-backed step file exists under `tests/product/python/steps/code_backed/`
+**When** `generate_steps.py --target python` runs
+**Then** the content of the code-backed file is unchanged
+
+## Scenario: Freshness check exits non-zero when a committed file differs from generator output
+
+**Given** a committed step file under `tests/product/python/steps/generated/` differs from the generator output for the current catalogue
+**When** `generate_steps.py --check` runs
+**Then** the command exits with a non-zero status code
+
+## Scenario: File executor passes when file content satisfies the oracle
+
+**Given** a file executor is configured with an equals oracle and an expected string value
+**When** the executor reads a file whose entire content equals the expected value
+**Then** the executor returns pass with the observed content and expected value recorded
+
+## Scenario: File executor fails when file content does not satisfy the oracle
+
+**Given** a file executor is configured with an equals oracle and an expected string value
+**When** the executor reads a file whose content differs from the expected value
+**Then** the executor returns fail with the observed content and expected value recorded
+
+## Scenario: File executor fails with a named reason when the file is unreadable
+
+**Given** a file executor targets a path that does not exist or cannot be opened
+**When** the executor runs the observation
+**Then** the executor returns fail with a named reason identifying the unreadable file, and the failure kind is not assertion failure
+
+## Scenario: Process executor passes when command output satisfies the oracle
+
+**Given** a process executor is configured with an equals oracle and an expected output value
+**When** the executor runs the command and its output equals the expected value
+**Then** the executor returns pass with the observed output and expected value recorded
+
+## Scenario: Process executor fails when command output does not satisfy the oracle
+
+**Given** a process executor is configured with an equals oracle and an expected output value
+**When** the executor runs the command and its output differs from the expected value
+**Then** the executor returns fail with the observed output and expected value recorded
+
+## Scenario Outline: Executor passes for each oracle when the expectation holds
+
+**Given** an http executor is configured with the <oracle> oracle and a matching expected value
+**When** the executor observes a response that satisfies the <oracle> condition
+**Then** the executor returns pass with the observed value and expected value recorded
+
+Examples:
+| oracle   |
+| equals   |
+| contains |
+| matches  |
+| absent   |
+| count    |
+| exists   |
+
+## Scenario Outline: Executor fails for each oracle when the expectation does not hold
+
+**Given** an http executor is configured with the <oracle> oracle and a non-matching expected value
+**When** the executor observes a response that does not satisfy the <oracle> condition
+**Then** the executor returns fail with the observed value and expected value recorded
+
+Examples:
+| oracle   |
+| equals   |
+| contains |
+| matches  |
+| absent   |
+| count    |
+| exists   |
+
+## Scenario: Process executor treats a parameter containing shell metacharacters as a literal argument
+
+**Given** a process executor is configured with a parameter value containing shell metacharacters such as `; echo injected` or `$(echo injected)`
+**When** the executor runs
+**Then** the parameter value is passed as a literal argument, no shell interprets it, and the observed output does not contain the injected text
+
+## Scenario: Setup failure is reported as a distinct failure kind with a named reason
+
+**Given** an http executor targets a URL where the connection cannot be established before any observation
+**When** the executor runs
+**Then** the executor returns fail with the failure kind recorded as setup failure and a named reason, not as assertion failure, unreadable, or error
+
+## Scenario: Execution error is reported as a distinct failure kind with a named reason
+
+**Given** an executor encounters an unexpected runtime error during the observation, distinct from a setup failure and not an unreadable state
+**When** the executor runs
+**Then** the executor returns fail with the failure kind recorded as error and a named reason, not as assertion failure, unreadable, or setup failure
+
+## Scenario: Assertion failure is reported as its own kind and not as any other failure kind
+
+**Given** an http executor is configured with an oracle and the observed response is readable but does not satisfy the oracle condition
+**When** the executor runs the observation
+**Then** the executor returns fail with the failure kind recorded as assertion failure, not as unreadable, setup failure, or error
+
+## Scenario: Freshness check exits zero when every committed file matches generator output
+
+**Given** every committed step file under `tests/product/python/steps/generated/` matches the generator output for the current catalogue
+**When** `generate_steps.py --check` runs
+**Then** the command exits with status zero
+
+## Scenario: CI workflow fails when the freshness check detects a stale generated file
+
+**Given** a committed step file under `tests/product/python/steps/generated/` differs from the generator output for the current catalogue
+**When** the CI workflow runs `generate_steps.py --target python --check`
+**Then** the CI workflow step exits non-zero and the workflow fails
+
+## Scenario: ADR does not authorise an exception to STD-TEST-016 for the generation clause after plan step 2.4 is delivered
+
+**Given** `adrs/adrs.json` contains the interim testing ADR for the testing pipeline design
+**When** its `authorises_exception_to` list is inspected after plan step 2.4 (the pytest-bdd generator) is delivered
+**Then** the list does not include STD-TEST-016 as an authorised exception for the generation clause (the clause requiring step definitions to be produced by a deterministic script)
