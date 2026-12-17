@@ -165,7 +165,7 @@ class TestBuildCaseIdPlain:
         fp = feat_dir / "login.feature"
         fp.write_text("Feature: Login\n  @id:valid-credentials\n  Scenario: ...\n")
 
-        id_map = {"valid-credentials": fp}
+        id_map = {"valid-credentials": [fp]}
         item = _make_item(["product", "id:valid-credentials"])
 
         assert build_case_id(item, feat_root, id_map) == "auth/login/valid-credentials"
@@ -225,7 +225,7 @@ def _outline_fixture(tmp_path):
         "      | row       |\n"
         "      | inherited |\n"
     )
-    return feat_root, fp, {"read-by-visibility": fp}
+    return feat_root, fp, {"read-by-visibility": [fp]}
 
 
 # ---------------------------------------------------------------------------
@@ -246,7 +246,7 @@ class TestBuildCaseIdPending:
             "  Scenario: MFA login\n"
         )
 
-        id_map = {"mfa": fp}
+        id_map = {"mfa": [fp]}
         item = _make_item(["product", "id:mfa", "pending"])
 
         assert build_case_id(item, feat_root, id_map) == "auth/login/mfa"
@@ -356,6 +356,33 @@ def test_pending_filter_still_excludes_without_case_id(pytester):
 
     result = pytester.runpytest("-m", "not pending")
     result.assert_outcomes(passed=0, deselected=1)
+
+
+def test_same_id_in_two_feature_files_is_ambiguous_without_a_scenario_path(pytester):
+    """An @id: only has to be unique within its file; an item that cannot say which file fails loudly."""
+    _write_feature(pytester, "auth/login.feature", "@id:shared-id")
+    _write_feature(pytester, "auth/register.feature", "@id:shared-id")
+    _make_conftest(pytester, [("test_shared", ["product", "id:shared-id"], None)])
+    pytester.makepyfile("def test_shared(): pass")
+
+    result = pytester.runpytest("-v")
+    result.assert_outcomes(errors=1)
+    result.stdout.fnmatch_lines(["*declared in several feature files*"])
+
+
+def test_case_id_runs_exactly_the_named_case_and_no_other_test(pytester):
+    """--case-id also deselects tests that are not product tests."""
+    _write_feature(pytester, "auth/login.feature", "@id:valid-credentials")
+    _make_conftest(
+        pytester,
+        [("test_valid_credentials", ["product", "id:valid-credentials"], None)],
+    )
+    pytester.makepyfile(
+        test_mixed="def test_valid_credentials(): pass\ndef test_ordinary_unit(): pass\n"
+    )
+
+    result = pytester.runpytest("--case-id", "auth/login/valid-credentials")
+    result.assert_outcomes(passed=1, deselected=1)
 
 
 def test_plugin_fails_product_test_without_id(pytester):

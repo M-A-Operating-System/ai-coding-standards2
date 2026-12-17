@@ -28,13 +28,16 @@ def _id_values_in_file(path: Path):
 
 
 def _build_id_map(feat_root: Optional[Path]) -> dict:
-    """Return mapping id_value -> feature Path for all feature files under feat_root."""
+    """Return mapping id_value -> [feature Path, ...] for every feature file under feat_root.
+
+    An id only has to be unique within its own file, so one id can map to several files.
+    """
     if feat_root is None:
         return {}
-    mapping = {}
+    mapping: dict = {}
     for fp in _all_feature_files(feat_root):
         for id_val in _id_values_in_file(fp):
-            mapping[id_val] = fp
+            mapping.setdefault(id_val, []).append(fp)
     return mapping
 
 
@@ -80,7 +83,14 @@ def build_case_id(item, feat_root: Optional[Path], id_map: dict) -> Optional[str
 
     feat_path = _get_bdd_feature_path(item)
     if feat_path is None:
-        feat_path = id_map.get(id_val)
+        candidates = id_map.get(id_val, [])
+        if len(candidates) > 1:
+            names = ", ".join(sorted(str(c) for c in candidates))
+            raise AmbiguousCaseId(
+                f"@id:{id_val} is declared in several feature files ({names}) and "
+                f"{item.nodeid} does not say which one it belongs to"
+            )
+        feat_path = candidates[0] if candidates else None
 
     if feat_path is None or feat_root is None:
         row = _get_row(item)
@@ -106,6 +116,10 @@ def build_case_id(item, feat_root: Optional[Path], id_map: dict) -> Optional[str
 
     row = _get_row(item)
     return f"{prefix}/{id_val}/{row}" if row else f"{prefix}/{id_val}"
+
+
+class AmbiguousCaseId(Exception):
+    """An @id: is declared in several feature files and the item does not say which."""
 
 
 class _CasesPlugin:
@@ -137,19 +151,21 @@ class _CasesPlugin:
         to_deselect = []
 
         for item in items:
+            case_id = None
             is_product = any(m.name == "product" for m in item.iter_markers())
-            if not is_product:
-                continue
+            if is_product:
+                if _get_id_marker_value(item) is None:
+                    item._missing_case_id = f"product test has no @id: tag: {item.nodeid}"
+                else:
+                    try:
+                        case_id = build_case_id(item, self._feat_root, self._id_map)
+                    except AmbiguousCaseId as exc:
+                        item._missing_case_id = str(exc)
+                if case_id is not None:
+                    item.user_properties.append(("case_id", case_id))
+                    item._case_id = case_id
 
-            id_val = _get_id_marker_value(item)
-            if id_val is None:
-                item._missing_case_id = True
-                continue
-
-            case_id = build_case_id(item, self._feat_root, self._id_map)
-            item.user_properties.append(("case_id", case_id))
-            item._case_id = case_id
-
+            # --case-id runs exactly the named cases, so anything else goes.
             if case_ids_opt is not None and case_id not in case_ids_opt:
                 to_deselect.append(item)
 
@@ -160,10 +176,9 @@ class _CasesPlugin:
 
     @pytest.hookimpl
     def pytest_runtest_setup(self, item):
-        if getattr(item, "_missing_case_id", False):
-            pytest.fail(
-                f"product test has no @id: tag: {item.nodeid}", pytrace=False
-            )
+        problem = getattr(item, "_missing_case_id", None)
+        if problem:
+            pytest.fail(problem, pytrace=False)
 
 
 def pytest_addoption(parser):
@@ -181,8 +196,9 @@ def pytest_addoption(parser):
 
 def pytest_configure(config):
     if config.getoption("--case-id", default=None):
-        # Named cases run exactly, including @pending ones: drop the -m filter
-        # (scripts/test.sh always passes -m "not pending") so it cannot deselect them.
+        # Named cases run exactly, including @pending ones. Every other test is
+        # deselected by collection, so drop the -m filter (scripts/test.sh always
+        # passes -m "not pending", plus any scope and level) so it cannot hide them.
         config.option.markexpr = ""
     plugin = _CasesPlugin(config)
     config.pluginmanager.register(plugin, "pytest_cases_plugin")
