@@ -200,6 +200,45 @@ class TestGenerate:
         assert "has no kind" in str(exc_info.value)
         assert "the target equals {value}" in str(exc_info.value)
 
+    def test_entry_with_an_unknown_kind_is_an_error(self, tmp_path):
+        """A typo such as 'htttp' fails at generation time, not as an import error at test time."""
+        features = tmp_path / "features"
+        out = tmp_path / "generated"
+        entry = _make_phrase_entry("the target equals {value}")
+        entry["kind"] = "htttp"
+        _write_catalogue(features / "_steps", [entry])
+        with pytest.raises(SystemExit) as exc_info:
+            generate(features, out)
+        assert "unknown kind 'htttp'" in str(exc_info.value)
+        assert "http" in str(exc_info.value)
+
+    def test_expected_value_naming_an_unknown_parameter_is_an_error(self, tmp_path):
+        features = tmp_path / "features"
+        out = tmp_path / "generated"
+        entry = _make_phrase_entry("the target equals {value}")
+        entry["oracle"]["expected"] = "{vlaue}"
+        _write_catalogue(features / "_steps", [entry])
+        with pytest.raises(SystemExit) as exc_info:
+            generate(features, out)
+        assert "unknown parameter 'vlaue'" in str(exc_info.value)
+        assert "value" in str(exc_info.value)
+
+    def test_two_phrases_that_slug_to_the_same_file_are_an_error(self, tmp_path):
+        """One file per phrase: a collision is reported, never silently dropped."""
+        features = tmp_path / "features"
+        out = tmp_path / "generated"
+        _write_catalogue(
+            features / "_steps",
+            [
+                _make_phrase_entry("the body equals {value}"),
+                _make_phrase_entry("the body, equals {value}!"),
+            ],
+        )
+        with pytest.raises(SystemExit) as exc_info:
+            generate(features, out)
+        assert "already written for phrase" in str(exc_info.value)
+        assert "the body equals {value}" in str(exc_info.value)
+
 
 # ---------------------------------------------------------------------------
 # check_freshness() tests

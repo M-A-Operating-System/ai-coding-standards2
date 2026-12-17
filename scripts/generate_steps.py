@@ -79,11 +79,16 @@ def _phrase_to_parse_expr(phrase: str, parameters: dict) -> str:
     return re.sub(r"\{(\w+)\}", _replace, phrase)
 
 
-def _expected_code(expected_str: str, parameters: dict) -> str:
+def _expected_code(expected_str: str, parameters: dict, where: str = "") -> str:
     if isinstance(expected_str, str) and expected_str.startswith("{") and expected_str.endswith("}"):
         inner = expected_str[1:-1]
         if inner in parameters:
             return inner
+        if re.fullmatch(r"\w+", inner):
+            raise SystemExit(
+                f"error: {where}: expected value '{expected_str}' references unknown "
+                f"parameter '{inner}'; known: {list(parameters)}"
+            )
     if isinstance(expected_str, int):
         return str(expected_str)
     try:
@@ -113,13 +118,18 @@ def _build_step_file(entry: dict, source_yaml: str) -> str:
 
     if not kind:
         raise SystemExit(f"error: {source_yaml}: catalogue entry '{phrase}' has no kind")
+    if kind not in KIND_TARGETS:
+        raise SystemExit(
+            f"error: {source_yaml}: catalogue entry '{phrase}' has unknown kind {kind!r}; "
+            f"expected one of {list(KIND_TARGETS)}"
+        )
 
     if oracle_def:
         observable = oracle_def.get("observable", "")
         compare = oracle_def.get("compare", "")
         expected_raw = oracle_def.get("expected", "")
-        expected_code = _expected_code(expected_raw, parameters)
-        target_key, target_default = KIND_TARGETS.get(kind, (f"{kind}_target", '""'))
+        expected_code = _expected_code(expected_raw, parameters, f"{source_yaml}: entry '{phrase}'")
+        target_key, target_default = KIND_TARGETS[kind]
         body = (
             f"    result = {kind}.run(\n"
             f"        world.get(\"{target_key}\", {target_default}),\n"
@@ -201,11 +211,17 @@ def generate(features_root: Path, out_dir: Path) -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
 
     generated_names: set[str] = set()
+    phrase_for_file: dict[str, str] = {}
 
     for entry, source in entries:
         filename = _phrase_to_filename(entry["phrase"])
-        if filename in generated_names:
-            continue
+        if filename in phrase_for_file:
+            raise SystemExit(
+                f"error: {source}: phrase '{entry['phrase']}' would write {filename}, "
+                f"already written for phrase '{phrase_for_file[filename]}'; "
+                f"rename one phrase (or remove the duplicate)"
+            )
+        phrase_for_file[filename] = entry["phrase"]
         generated_names.add(filename)
         content = _build_step_file(entry, source)
         (out_dir / filename).write_text(content, encoding="utf-8")

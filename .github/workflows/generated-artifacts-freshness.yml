@@ -50,8 +50,8 @@ jobs:
           git diff --check
           git diff --exit-code -- .claude/commands/
 
-      - name: Install pyyaml for step definition generator
-        run: pip install pyyaml==6.0.1
+      - name: Install project requirements for step definition generator
+        run: pip install -r requirements.txt
 
       - name: Check generated step definitions
         run: python3 scripts/generate_steps.py --target python --check
