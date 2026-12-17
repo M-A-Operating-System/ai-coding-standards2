@@ -49,3 +49,9 @@ jobs:
           python3 scripts/generate_slash_commands.py
           git diff --check
           git diff --exit-code -- .claude/commands/
+
+      - name: Install pyyaml for step definition generator
+        run: pip install pyyaml
+
+      - name: Check generated step definitions
+        run: python3 scripts/generate_steps.py --target python --check

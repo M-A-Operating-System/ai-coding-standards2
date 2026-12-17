@@ -1,0 +1,216 @@
+"""Unit tests for scripts/generate_steps.py (issue #893, plan step 2.4).
+
+Scenario mapping (docs/features/testing.md):
+  Generator writes one step file per catalogue phrase
+    -> TestGenerate.test_one_file_per_phrase
+  Each generated step file carries the generated-file marker on its first line
+    -> TestGenerate.test_marker_on_first_line
+  Generator produces identical output on successive runs
+    -> TestGenerate.test_deterministic
+  Generator removes step files for phrases no longer in the catalogue
+    -> TestGenerate.test_stale_removal
+  Generator does not touch code-backed steps
+    -> TestGenerate.test_does_not_touch_code_backed
+  Freshness check exits non-zero when a committed file differs
+    -> TestFreshnessCheck.test_exits_nonzero_on_stale_file
+  Freshness check exits zero when every committed file matches
+    -> TestFreshnessCheck.test_exits_zero_when_fresh
+"""
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).parent.parent.parent / "scripts"))
+
+from generate_steps import (  # noqa: E402
+    GENERATED_MARKER,
+    check_freshness,
+    generate,
+)
+
+
+def _write_catalogue(steps_dir: Path, entries: list) -> None:
+    import yaml
+    steps_dir.mkdir(parents=True, exist_ok=True)
+    (steps_dir / "http.yaml").write_text(
+        yaml.dump(entries, default_flow_style=False), encoding="utf-8"
+    )
+
+
+def _make_phrase_entry(phrase: str, role: str = "observation") -> dict:
+    base: dict = {
+        "phrase": phrase,
+        "role": role,
+        "kind": "http",
+        "description": "Test phrase.",
+    }
+    if role == "observation":
+        base["oracle"] = {
+            "observable": "response.body",
+            "compare": "equals",
+            "expected": "{value}",
+        }
+        base["parameters"] = {"value": "string"}
+    return base
+
+
+# ---------------------------------------------------------------------------
+# generate() tests
+# ---------------------------------------------------------------------------
+
+class TestGenerate:
+    def test_one_file_per_phrase(self, tmp_path):
+        features = tmp_path / "features"
+        out = tmp_path / "generated"
+        _write_catalogue(
+            features / "_steps",
+            [
+                _make_phrase_entry("the response body equals {value}"),
+                _make_phrase_entry("the status is active", role="precondition"),
+            ],
+        )
+        generate(features, out)
+        py_files = list(out.glob("*.py"))
+        assert len(py_files) == 2
+
+    def test_marker_on_first_line(self, tmp_path):
+        features = tmp_path / "features"
+        out = tmp_path / "generated"
+        _write_catalogue(
+            features / "_steps",
+            [_make_phrase_entry("the response body is {value}")],
+        )
+        generate(features, out)
+        for f in out.glob("*.py"):
+            first_line = f.read_text(encoding="utf-8").splitlines()[0]
+            assert first_line == GENERATED_MARKER
+
+    def test_deterministic(self, tmp_path):
+        features = tmp_path / "features"
+        out1 = tmp_path / "run1"
+        out2 = tmp_path / "run2"
+        _write_catalogue(
+            features / "_steps",
+            [
+                _make_phrase_entry("the response equals {value}"),
+                _make_phrase_entry("the status is {value}"),
+            ],
+        )
+        generate(features, out1)
+        generate(features, out2)
+        files1 = {f.name: f.read_text() for f in out1.glob("*.py")}
+        files2 = {f.name: f.read_text() for f in out2.glob("*.py")}
+        assert files1 == files2
+
+    def test_stale_removal(self, tmp_path):
+        features = tmp_path / "features"
+        out = tmp_path / "generated"
+        _write_catalogue(
+            features / "_steps",
+            [
+                _make_phrase_entry("the response body equals {value}"),
+                _make_phrase_entry("the status is active", role="precondition"),
+            ],
+        )
+        generate(features, out)
+        stale_names = [f.name for f in out.glob("*.py")]
+        assert len(stale_names) == 2
+
+        _write_catalogue(
+            features / "_steps",
+            [_make_phrase_entry("the response body equals {value}")],
+        )
+        generate(features, out)
+        remaining = [f.name for f in out.glob("*.py")]
+        assert len(remaining) == 1
+
+    def test_does_not_touch_code_backed(self, tmp_path):
+        features = tmp_path / "features"
+        out = tmp_path / "generated"
+        code_backed = tmp_path / "code_backed"
+        code_backed.mkdir(parents=True)
+        cb_file = code_backed / "my_step.py"
+        cb_file.write_text("# hand-written step\ndef my_step(): pass\n")
+
+        _write_catalogue(
+            features / "_steps",
+            [_make_phrase_entry("the response body equals {value}")],
+        )
+        generate(features, out)
+
+        assert cb_file.read_text() == "# hand-written step\ndef my_step(): pass\n"
+
+    def test_empty_catalogue_produces_no_files(self, tmp_path):
+        features = tmp_path / "features"
+        out = tmp_path / "generated"
+        (features / "_steps").mkdir(parents=True)
+        generate(features, out)
+        assert list(out.glob("*.py")) == []
+
+    def test_capability_specific_entries_included(self, tmp_path):
+        features = tmp_path / "features"
+        out = tmp_path / "generated"
+        _write_catalogue(
+            features / "my-capability" / "_steps",
+            [_make_phrase_entry("the specific response equals {value}")],
+        )
+        generate(features, out)
+        assert len(list(out.glob("*.py"))) == 1
+
+
+# ---------------------------------------------------------------------------
+# check_freshness() tests
+# ---------------------------------------------------------------------------
+
+class TestFreshnessCheck:
+    def test_exits_zero_when_all_files_match(self, tmp_path):
+        features = tmp_path / "features"
+        committed = tmp_path / "committed"
+        _write_catalogue(
+            features / "_steps",
+            [_make_phrase_entry("the response body equals {value}")],
+        )
+        generate(features, committed)
+        mismatches = check_freshness(features, committed)
+        assert mismatches == []
+
+    def test_exits_nonzero_on_stale_file(self, tmp_path):
+        features = tmp_path / "features"
+        committed = tmp_path / "committed"
+        _write_catalogue(
+            features / "_steps",
+            [_make_phrase_entry("the response body equals {value}")],
+        )
+        generate(features, committed)
+        for f in committed.glob("*.py"):
+            f.write_text(f.read_text() + "# stale\n")
+        mismatches = check_freshness(features, committed)
+        assert len(mismatches) > 0
+
+    def test_detects_missing_committed_file(self, tmp_path):
+        features = tmp_path / "features"
+        committed = tmp_path / "committed"
+        _write_catalogue(
+            features / "_steps",
+            [_make_phrase_entry("the response body equals {value}")],
+        )
+        mismatches = check_freshness(features, committed)
+        assert len(mismatches) > 0
+
+    def test_detects_extra_committed_file(self, tmp_path):
+        features = tmp_path / "features"
+        features.mkdir(parents=True)
+        committed = tmp_path / "committed"
+        committed.mkdir(parents=True)
+        stale = committed / "stale_step.py"
+        stale.write_text(GENERATED_MARKER + "\n# stale\n")
+        mismatches = check_freshness(features, committed)
+        assert "stale_step.py" in mismatches
+
+    def test_empty_catalogue_and_no_committed_files(self, tmp_path):
+        features = tmp_path / "features"
+        committed = tmp_path / "committed"
+        (features / "_steps").mkdir(parents=True)
+        mismatches = check_freshness(features, committed)
+        assert mismatches == []
