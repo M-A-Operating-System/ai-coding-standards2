@@ -385,6 +385,53 @@ def test_case_id_runs_exactly_the_named_case_and_no_other_test(pytester):
     result.assert_outcomes(passed=1, deselected=1)
 
 
+def test_case_id_with_an_untagged_product_test_still_fails_the_run(pytester):
+    """--case-id must not hide a product test that has no @id: tag."""
+    _write_feature(pytester, "auth/login.feature", "@id:valid-credentials")
+    _make_conftest(
+        pytester,
+        [
+            ("test_valid_credentials", ["product", "id:valid-credentials"], None),
+            ("test_no_id", ["product"], None),
+        ],
+    )
+    pytester.makepyfile(
+        test_two="def test_valid_credentials(): pass\ndef test_no_id(): pass\n"
+    )
+
+    result = pytester.runpytest("--case-id", "auth/login/valid-credentials")
+    assert result.ret != 0
+    result.stdout.fnmatch_lines(["*no @id: tag*"])
+
+
+def test_case_id_is_repeatable_and_deselects_the_rest(pytester):
+    """Two --case-id values run both named cases; a third case and an ordinary test are deselected."""
+    _write_feature(pytester, "auth/login.feature", "@id:valid-credentials")
+    _write_feature(pytester, "auth/register.feature", "@id:new-user")
+    _write_feature(pytester, "auth/logout.feature", "@id:sign-out")
+    _make_conftest(
+        pytester,
+        [
+            ("test_valid_credentials", ["product", "id:valid-credentials"], None),
+            ("test_new_user", ["product", "id:new-user"], None),
+            ("test_sign_out", ["product", "id:sign-out"], None),
+        ],
+    )
+    pytester.makepyfile(
+        test_many=(
+            "def test_valid_credentials(): pass\n"
+            "def test_new_user(): pass\n"
+            "def test_sign_out(): pass\n"
+            "def test_ordinary_unit(): pass\n"
+        )
+    )
+
+    result = pytester.runpytest(
+        "--case-id", "auth/login/valid-credentials", "--case-id", "auth/register/new-user"
+    )
+    result.assert_outcomes(passed=2, deselected=2)
+
+
 def test_plugin_fails_product_test_without_id(pytester):
     """A product test with no @id: tag causes the run to exit non-zero."""
     _make_conftest(pytester, [("test_no_id", ["product"], None)])

@@ -165,8 +165,13 @@ class _CasesPlugin:
                     item.user_properties.append(("case_id", case_id))
                     item._case_id = case_id
 
-            # --case-id runs exactly the named cases, so anything else goes.
-            if case_ids_opt is not None and case_id not in case_ids_opt:
+            # --case-id runs exactly the named cases, so anything else goes. A product
+            # test with no @id: stays, so that it still fails the run in setup.
+            if (
+                case_ids_opt is not None
+                and case_id not in case_ids_opt
+                and not getattr(item, "_missing_case_id", None)
+            ):
                 to_deselect.append(item)
 
         if to_deselect:

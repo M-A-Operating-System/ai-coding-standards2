@@ -23,6 +23,7 @@ on:
       - 'standards/**'
       - 'taxonomy/**'
       - 'tests/**'
+      - 'docs/features/**'
       - 'ruff.toml'
 permissions:
   contents: read
