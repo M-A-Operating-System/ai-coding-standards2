@@ -113,3 +113,87 @@
 **Given** the CI workflow that runs the tests
 **When** its test step is inspected
 **Then** it runs the tests only through `scripts/test.sh` and does not call pytest directly
+
+## Scenario: Reject duplicate phrase across capability and shared catalogue
+
+**Given** a capability step YAML and the shared step YAML both define the same phrase
+**When** the loader reads both sources
+**Then** the loader exits with a non-zero status naming the duplicate phrase
+
+## Scenario: Reject scenario step with no matching catalogue entry
+
+**Given** a feature file contains a step whose text matches no phrase in the capability or shared catalogue
+**When** the validator runs against the feature file
+**Then** the validator exits with a non-zero status naming the file, line, and unmatched phrase
+
+## Scenario: Reject scenario step matching more than one catalogue entry
+
+**Given** a feature file contains a step whose text matches more than one catalogue phrase
+**When** the validator runs against the feature file
+**Then** the validator exits with a non-zero status naming the file, line, and all matching phrases
+
+## Scenario: Reject scenario step whose kind has no registered executor
+
+**Given** a feature file step matches a catalogue entry whose kind has no registered executor for the repository targets
+**When** the validator runs against the feature file
+**Then** the validator exits with a non-zero status naming the file, line, and the phrase
+
+## Scenario: Select role from step keyword
+
+**Given** a feature file contains a Given step that matches a catalogue entry with role precondition
+**When** the validator processes the step
+**Then** the step is accepted and no role error is reported
+
+## Scenario: And and But inherit the previous step role
+
+**Given** a feature file step uses keyword And immediately following a When step
+**When** the validator processes the And step
+**Then** the validator matches the step against catalogue entries with role action
+
+## Scenario: Reject scenario outline row whose substituted value fails type validation
+
+**Given** a scenario outline step has a typed parameter and an Examples row supplies a value that does not match that type
+**When** the validator processes the outline
+**Then** the validator exits with a non-zero status naming the file, the row, and the phrase
+
+## Scenario: Reject Then step whose oracle has an empty expected value
+
+**Given** a feature file Then step matches a catalogue observation entry and the oracle expected value is empty
+**When** the validator processes the step
+**Then** the validator exits with a non-zero status naming the file, line, and phrase
+
+## Scenario: Reject code-backed catalogue entry without a stated reason
+
+**Given** a catalogue YAML entry has the code_backed field set but no reason provided
+**When** the validator loads the catalogue
+**Then** the validator exits with a non-zero status identifying the entry and the missing reason
+
+## Scenario: Reject scenario with no Then step
+
+**Given** a feature file scenario contains steps but no Then step
+**When** the validator processes the scenario
+**Then** the validator exits with a non-zero status naming the file and scenario
+
+## Scenario: Report single-use phrases without failing validation
+
+**Given** a feature file uses a phrase that appears in only one scenario across all processed feature files
+**When** the validator runs against the feature files
+**Then** the validator reports the single-use phrase and exits with status zero if no other errors are present
+
+## Scenario: Exit zero when every step matches exactly one catalogue entry
+
+**Given** every step in every feature file processed matches exactly one catalogue entry with a valid oracle
+**When** the validator runs against the feature files
+**Then** the validator exits with status zero
+
+## Scenario: Reject Then step whose oracle kind is not in the closed set
+
+**Given** a catalogue entry declares an oracle kind that is not one of equals, contains, matches, absent, count, or exists
+**When** the validator runs against a feature file whose Then step matches that entry
+**Then** the validator exits with a non-zero status naming the file, line, phrase, and the disallowed oracle kind
+
+## Scenario: Reject catalogue entry that fails schema validation
+
+**Given** a catalogue YAML entry is missing a required field or has a role value that is not one of precondition, action, or observation
+**When** the loader reads the catalogue
+**Then** the loader exits with a non-zero status naming the file, the entry phrase, and the offending field
