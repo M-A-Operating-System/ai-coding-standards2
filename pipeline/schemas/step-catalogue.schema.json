@@ -39,7 +39,8 @@
             "minLength": 1
           },
           "compare": {
-            "type": "string"
+            "type": "string",
+            "enum": ["equals", "contains", "matches", "absent", "count", "exists"]
           },
           "expected": {
             "type": "string"

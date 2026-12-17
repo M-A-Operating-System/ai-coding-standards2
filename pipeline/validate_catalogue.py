@@ -478,6 +478,11 @@ def _validate_steps_block(
                 )
             else:
                 scenario_phrases.add(structural[0].phrase)
+                if known_executors is not None and structural[0].kind not in known_executors:
+                    errors.append(
+                        f"{file_label}:{line}: step '{step_text}': "
+                        f"kind '{structural[0].kind}' has no registered executor"
+                    )
             continue
 
         step_errors = _validate_step_match(

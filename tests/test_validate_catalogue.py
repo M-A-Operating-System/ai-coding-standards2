@@ -61,6 +61,7 @@ import pytest
 from validate_catalogue import (
     CatalogueError,
     CatalogueEntry,
+    VALID_ORACLES,
     _load_schema,
     load_catalogue_file,
     load_catalogue,
@@ -342,6 +343,35 @@ class TestValidator:
         known = frozenset(["test"])  # 'exotic_kind' not in this set
         errors, _ = validate_feature_file(feature, entries, known_executors=known)
         assert any("exotic_kind" in e and "no registered executor" in e for e in errors), errors
+
+    def test_no_executor_rejected_in_outline(self, tmp_path):
+        """The executor check also applies to the template steps of a Scenario Outline."""
+        root = self._make_root(tmp_path, shared=[
+            _minimal_entry(
+                phrase="the count is {n}",
+                role="precondition",
+                kind="exotic_kind",
+                parameters={"n": "integer"},
+            ),
+            _observation_entry("it passes"),
+        ])
+        feature = _write_feature(tmp_path, "cap/x.feature", """\
+            @id:s1
+            Scenario Outline: S
+              Given the count is <n>
+              Then it passes
+              Examples:
+                | row | n  |
+                | ok  | 42 |
+        """)
+        entries = load_catalogue(root, "cap", _schema())
+        errors, _ = validate_feature_file(feature, entries, known_executors=frozenset(["test"]))
+        assert any("exotic_kind" in e and "no registered executor" in e for e in errors), errors
+
+    def test_schema_oracle_compare_enum_matches_the_closed_set(self):
+        """The schema's oracle.compare enum is the same closed set the validator enforces."""
+        compare = _schema()["items"]["properties"]["oracle"]["properties"]["compare"]
+        assert set(compare["enum"]) == set(VALID_ORACLES)
 
     def test_known_executor_accepted(self, tmp_path):
         """Steps whose kind is in the executor list are accepted."""
