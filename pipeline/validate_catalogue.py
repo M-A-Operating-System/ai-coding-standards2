@@ -560,26 +560,13 @@ def _validate_outline_row(
         else:
             # Also validate oracle for this row's Then step.
             entry = matched[0]
-            if role == "observation":
-                oracle = entry.oracle
-                if oracle is None:
-                    errors.append(
-                        f"{file_label}:{row_line}: outline row: step '{step_text}': "
-                        f"observation entry has no oracle"
-                    )
-                else:
-                    compare = oracle.get("compare", "")
-                    if compare not in VALID_ORACLES:
-                        errors.append(
-                            f"{file_label}:{row_line}: outline row: step '{step_text}': "
-                            f"oracle compare '{compare}' is not in the closed set"
-                        )
-                    expected = oracle.get("expected", "")
-                    if not expected:
-                        errors.append(
-                            f"{file_label}:{row_line}: outline row: step '{step_text}': "
-                            f"oracle expected value is empty"
-                        )
+            # The loader guarantees an observation entry has an oracle from the
+            # closed set; only the expected value is checked at match time.
+            if role == "observation" and not entry.oracle.get("expected", ""):
+                errors.append(
+                    f"{file_label}:{row_line}: outline row: step '{step_text}': "
+                    f"oracle expected value is empty"
+                )
 
 
 # ---------------------------------------------------------------------------

@@ -437,6 +437,22 @@ class TestValidator:
         # 'a when step' has role=action, but Given expects role=precondition
         assert any("a when step" in e and "no matching" in e for e in errors), errors
 
+    def test_then_step_with_precondition_entry_rejected(self, tmp_path):
+        """A Then step matching only a precondition entry is rejected (step role does not match)."""
+        root = self._make_root(tmp_path, shared=[
+            _minimal_entry(phrase="a given step", role="precondition"),
+            _observation_entry("it passes"),
+        ])
+        feature = _write_feature(tmp_path, "cap/x.feature", """\
+            @id:s1
+            Scenario: S
+              Given a given step
+              Then a given step
+        """)
+        entries = load_catalogue(root, "cap", _schema())
+        errors, _ = validate_feature_file(feature, entries)
+        assert any("a given step" in e and "no matching" in e for e in errors), errors
+
     def test_and_but_inherit_role(self, tmp_path):
         """Scenario: And and But inherit the previous step role."""
         root = self._make_root(tmp_path, shared=[
