@@ -57,6 +57,9 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 SCOPES_FILE="$REPO_ROOT/tests/scopes.yaml"
 
+# Deliberate full ambient-environment inheritance (STD-SEC-022, ADR-006): this
+# first-party test runner builds no environment; the tools it wraps need the
+# caller's own PATH, PYTHONPATH and test variables.
 SCOPE_MARKER=""
 if [[ "$SCOPE" != "all" ]]; then
     SCOPE_MARKER=$(python3 -I -c "
@@ -97,4 +100,5 @@ else
     PYTEST_ARGS+=(tests/)
 fi
 
+# Inherits the ambient environment on purpose (STD-SEC-022, ADR-006).
 exec pytest "${PYTEST_ARGS[@]}"
