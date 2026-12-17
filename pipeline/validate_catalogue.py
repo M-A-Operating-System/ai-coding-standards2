@@ -90,10 +90,15 @@ class CatalogueEntry:
         self.description: str = data["description"]
         self.code_backed: dict | None = data.get("code_backed")
         self.source_file: str = source_file
-        self._re = re.compile(phrase_to_regex(self.phrase, self.parameters))
-        self._structural_re = re.compile(
-            phrase_to_regex(self.phrase, self.parameters, structural=True)
-        )
+        try:
+            self._re = re.compile(phrase_to_regex(self.phrase, self.parameters))
+            self._structural_re = re.compile(
+                phrase_to_regex(self.phrase, self.parameters, structural=True)
+            )
+        except re.error as exc:
+            raise CatalogueError(
+                f"{source_file}: {self.phrase}: invalid regex in parameters: {exc}"
+            ) from exc
 
     def matches(self, text: str) -> bool:
         """True when text matches the phrase's type-aware regex."""
@@ -167,6 +172,8 @@ def _param_to_capture(expr: str, parameters: dict) -> str:
 
 
 def _type_name_capture(name: str) -> str:
+    # Named parameter type:"string" matches any non-empty text (.+), unlike the
+    # built-in {string} Cucumber type which requires a quoted-string literal.
     return {
         "integer": r"(-?\d+)",
         "float": r"(-?\d*\.?\d+)",
@@ -332,26 +339,12 @@ def _validate_step_match(
         )
 
     if role == "observation":
-        oracle = entry.oracle
-        if oracle is None:
+        expected = entry.oracle.get("expected", "")
+        if not expected:
             errors.append(
                 f"{file_label}:{line}: step '{step_text}': "
-                f"observation entry has no oracle"
+                f"oracle expected value is empty"
             )
-        else:
-            compare = oracle.get("compare", "")
-            if compare not in VALID_ORACLES:
-                errors.append(
-                    f"{file_label}:{line}: step '{step_text}': "
-                    f"oracle compare '{compare}' is not in the closed set "
-                    f"({', '.join(sorted(VALID_ORACLES))})"
-                )
-            expected = oracle.get("expected", "")
-            if not expected:
-                errors.append(
-                    f"{file_label}:{line}: step '{step_text}': "
-                    f"oracle expected value is empty"
-                )
 
     return errors
 

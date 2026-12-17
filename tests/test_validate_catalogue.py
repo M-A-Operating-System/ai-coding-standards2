@@ -229,6 +229,18 @@ class TestLoader:
         entries = load_catalogue_file(f, _schema())
         assert entries == []
 
+    def test_malformed_regex_in_parameters_rejected(self, tmp_path):
+        """An entry with an invalid regex pattern in parameters is rejected at load time."""
+        f = _write_catalogue(tmp_path, "cat.yaml", [
+            _minimal_entry(
+                phrase="a step with {x}",
+                parameters={"x": {"type": "regex", "pattern": "[unclosed"}},
+            ),
+        ])
+        with pytest.raises(CatalogueError) as exc:
+            load_catalogue_file(f, _schema())
+        assert "invalid regex" in str(exc.value)
+
 
 # ---------------------------------------------------------------------------
 # TestPhraseToRegex - Cucumber Expression conversion
