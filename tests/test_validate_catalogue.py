@@ -242,6 +242,19 @@ class TestLoader:
             load_catalogue_file(f, _schema())
         assert "invalid regex" in str(exc.value)
 
+    def test_null_regex_pattern_falls_back_to_the_default(self, tmp_path):
+        """A regex parameter with a null pattern behaves like one with no pattern, not a TypeError."""
+        f = _write_catalogue(tmp_path, "cat.yaml", [
+            _minimal_entry(
+                phrase="a step with {x}",
+                parameters={"x": {"type": "regex", "pattern": None}},
+            ),
+        ])
+        import re
+        entries = load_catalogue_file(f, _schema())
+        assert len(entries) == 1
+        assert re.match(phrase_to_regex(entries[0].phrase, entries[0].parameters), "a step with anything")
+
 
 # ---------------------------------------------------------------------------
 # TestPhraseToRegex - Cucumber Expression conversion

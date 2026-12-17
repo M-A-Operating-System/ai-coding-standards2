@@ -167,7 +167,7 @@ def _param_to_capture(expr: str, parameters: dict) -> str:
             if vals:
                 return "(" + "|".join(re.escape(str(v)) for v in vals) + ")"
         elif ptype == "regex":
-            return "(" + param_def.get("pattern", ".+") + ")"
+            return "(" + (param_def.get("pattern") or ".+") + ")"
     return r"(.+)"
 
 
