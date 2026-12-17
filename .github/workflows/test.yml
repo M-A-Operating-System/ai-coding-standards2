@@ -55,9 +55,9 @@ jobs:
           pip install ruff==0.16.4
           ruff check .
       - name: Run tests
-        run: pytest tests/ -v
+        run: bash scripts/test.sh
       - name: Run integration tests
-        run: pytest tests/integration/ -v
+        run: bash scripts/test.sh tests/integration/
       - name: Run shell tests
         run: |
           set -euo pipefail

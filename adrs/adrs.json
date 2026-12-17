@@ -63,7 +63,6 @@
         "STD-TEST-010",
         "STD-TEST-016",
         "STD-TEST-017",
-        "STD-TEST-018",
         "STD-TEST-019"
       ],
       "rationale": "The end-to-end testing design (issue #885, delivered by PR #877) introduces STD-PROC-034, STD-PROC-035, STD-TEST-016, STD-TEST-017, STD-TEST-018, and STD-TEST-019, and updates the testable paths of STD-PROC-008, STD-PROC-032, STD-DOC-004, and STD-TEST-010. The repository cannot immediately comply with all of these: the required feature-file infrastructure, step catalogues, and behaviour-test harness do not yet exist. This ADR authorises pr-reviewer to treat violations of these standards as informational rather than blocking until each compliance mechanism lands. Each standard is removed from this ADR when its mechanism lands (the last step of each rollout phase says which). The ADR is deleted entirely in step 5.3 of the testing rollout.",
