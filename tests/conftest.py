@@ -8,7 +8,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent / "pipeline"))
 
-pytest_plugins = ["pytest_cases", "pytester"]
+pytest_plugins = ["pytest_cases"]
 
 
 @pytest.fixture(autouse=True)

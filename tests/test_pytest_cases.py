@@ -12,6 +12,8 @@ from types import SimpleNamespace
 
 import pytest
 
+pytest_plugins = ["pytester"]
+
 sys.path.insert(0, str(Path(__file__).parent.parent / "pipeline"))
 
 from pytest_cases import (

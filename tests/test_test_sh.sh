@@ -221,6 +221,31 @@ else
 fi
 
 # ---------------------------------------------------------------------------
+# 11. --case-id combined with --test-scope
+#
+# test.sh always builds a -m expr that includes the scope marker; it passes
+# both -m and --case-id to pytest.  The pytest_cases plugin's pytest_configure
+# then clears config.option.markexpr so the scope filter does not deselect
+# an explicitly named case -- that is a plugin-layer concern, not test.sh's.
+# ---------------------------------------------------------------------------
+
+rm -f "$ARGS_FILE"
+if run_sh --test-scope testing --case-id auth/login/foo; then
+    if args_contain "--case-id" && args_contain "auth/login/foo"; then
+        pass "--case-id + --test-scope: --case-id forwarded to pytest"
+    else
+        fail "--case-id + --test-scope: --case-id and value should appear in pytest args"
+    fi
+    if args_contain "testing"; then
+        pass "--case-id + --test-scope: scope marker included in -m expression by test.sh"
+    else
+        fail "--case-id + --test-scope: test.sh should include scope marker in -m expression"
+    fi
+else
+    fail "--case-id + --test-scope: should exit 0"
+fi
+
+# ---------------------------------------------------------------------------
 # Summary
 # ---------------------------------------------------------------------------
 

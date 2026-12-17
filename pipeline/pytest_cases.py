@@ -123,9 +123,13 @@ class _CasesPlugin:
         # never register a name such as 'id:read-by-visibility'. pytest-bdd turns
         # every Gherkin tag into pytest.mark.<tag>, and --strict-markers checks the
         # names in MarkGenerator._markers, so add the id: names there directly.
-        known = pytest.mark._markers
-        for id_val in self._id_map:
-            known.add(f"id:{id_val}")
+        # Guard with getattr: _markers is a private attribute with no stability
+        # guarantee; if it disappears the strict-markers check gracefully skips
+        # id: names rather than crashing.
+        known = getattr(pytest.mark, "_markers", None)
+        if known is not None:
+            for id_val in self._id_map:
+                known.add(f"id:{id_val}")
 
     @pytest.hookimpl(trylast=True)
     def pytest_collection_modifyitems(self, session, config, items):
