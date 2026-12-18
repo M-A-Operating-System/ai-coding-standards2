@@ -1,8 +1,9 @@
 """Process executor.
 
 run()   -- run a command (always as a list, never via shell) and evaluate oracle.
-check() -- read command from world and evaluate the oracle.
-           Used by generated step definitions.
+check() -- read process_command from world and evaluate the oracle.
+           For hand-written steps that run first and keep the result in the world;
+           generated steps call run() directly.
 
 Parameters are always passed as data -- the command is a list and shell=False,
 so no shell interprets a parameter value as a command or metacharacter sequence.
@@ -50,7 +51,7 @@ def run(command: list, observable: str, oracle: str, expected: Any) -> ExecutorR
 
 def check(world: dict, observable: str, oracle: str, expected: Any) -> ExecutorResult:
     """Read command from world and evaluate the oracle."""
-    command = world.get("command")
+    command = world.get("process_command")
     if command is None:
         return ExecutorResult(False, None, expected, "unreadable", "no command in world")
     return run(command, observable, oracle, expected)

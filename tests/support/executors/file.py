@@ -2,7 +2,8 @@
 
 run()   -- read a file at a given path and evaluate the oracle.
 check() -- read the target path from world and evaluate the oracle.
-           Used by generated step definitions.
+           For hand-written steps that run first and keep the result in the world;
+           generated steps call run() directly.
 """
 from __future__ import annotations
 

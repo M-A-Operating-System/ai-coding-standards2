@@ -578,3 +578,18 @@ class TestProcessFailureKinds:
             ["false"], "exit_code", "equals", 1
         )
         assert result.passed is True
+
+
+class TestProcessExecutorCheck:
+    def test_reads_the_command_from_the_process_command_world_key(self):
+        """check() uses the same world key the generator uses (process_command)."""
+        result = process_executor.check(
+            {"process_command": ["echo", "hello"]}, "stdout", "equals", "hello"
+        )
+        assert result.passed is True
+
+    def test_missing_command_is_unreadable_not_a_crash(self):
+        result = process_executor.check({}, "stdout", "equals", "hello")
+        assert result.passed is False
+        assert result.failure_kind == "unreadable"
+

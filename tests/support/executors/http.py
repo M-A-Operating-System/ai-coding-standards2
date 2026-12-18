@@ -3,7 +3,8 @@
 run()   -- make an HTTP request and evaluate the oracle directly.
            Accepts a requests.Session so unit tests can inject a mock.
 check() -- read the last response from world and evaluate the oracle.
-           Used by generated step definitions.
+           For hand-written steps that run first and keep the result in the world;
+           generated steps call run() directly.
 """
 from __future__ import annotations
 
