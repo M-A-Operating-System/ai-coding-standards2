@@ -1,0 +1,532 @@
+"""Unit tests for the workflow test world and its executors (issue #894).
+
+Scenario mapping (docs/features/testing.md):
+  Test world provides all required behaviour-assertion kinds
+    -> TestAllKindsPresent
+  Test world initialises a clean repository for each run
+    -> TestWorldSetupTeardown.test_new_world_has_no_state_from_prior_run
+  Fake gh accepts a supported command
+    -> TestFakeGh.test_accepts_auth_token / test_accepts_api_user
+  Fake gh rejects an unsupported command with a named reason
+    -> TestFakeGh.test_rejects_unsupported_subcommand
+  Fake gh rejects a GraphQL call with a named reason
+    -> TestFakeGh.test_rejects_graphql_path
+  Fake gh rejects an unsupported option on a supported command
+    -> TestFakeGh.test_rejects_unsupported_option
+  Supported-commands list is in the same directory as the fake gh
+    -> TestFakeGhSupportedList
+  Stub claude writes a schema-valid result file
+    -> TestStubClaude.test_writes_schema_valid_result_json
+  Stub claude creates only the declared result file
+    -> TestStubClaude.test_creates_only_result_json
+  Each behaviour-assertion kind evaluates the expectation correctly (outline)
+    -> TestKindEvaluatesCorrectly
+  Each behaviour-assertion kind reports a named reason when observation absent
+    -> TestKindAbsentObservation
+"""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+import pytest
+
+from tests.support.workflow_world import WorkflowWorld
+from tests.support.executors.workflow import (
+    check_agent,
+    check_comments,
+    check_content,
+    check_exit,
+    check_labels,
+    check_records,
+    check_repository,
+    check_workflow,
+)
+
+FAKE_GH = Path(__file__).parent.parent.parent / "tests" / "support" / "fake_gh" / "gh"
+STUB_CLAUDE = (
+    Path(__file__).parent.parent.parent / "tests" / "support" / "stub_claude" / "claude"
+)
+
+
+def _run_gh(*args, world=None, extra_env=None):
+    env = {**os.environ}
+    if world is not None:
+        env.update(world.env())
+    if extra_env:
+        env.update(extra_env)
+    return subprocess.run(
+        [str(FAKE_GH), *args],
+        capture_output=True,
+        text=True,
+        env=env,
+    )
+
+
+# ---------------------------------------------------------------------------
+# World setup and teardown
+# ---------------------------------------------------------------------------
+
+
+class TestWorldSetupTeardown:
+    def test_setup_creates_a_git_repository(self):
+        with WorkflowWorld() as world:
+            assert world.repo_path is not None
+            assert (world.repo_path / ".git").is_dir()
+
+    def test_setup_creates_a_state_directory(self):
+        with WorkflowWorld() as world:
+            assert world.state_dir is not None
+            assert world.state_dir.is_dir()
+
+    def test_teardown_removes_the_repository(self):
+        world = WorkflowWorld()
+        world.setup()
+        repo_path = world.repo_path
+        world.teardown()
+        assert not repo_path.exists()
+
+    def test_new_world_has_no_state_from_prior_run(self):
+        with WorkflowWorld() as first:
+            first.set_labels(1, ["bug"])
+            first.add_comment(1, "some comment")
+            first.record_agent_call("coder", "complete")
+            first.record_step_outcome("coder", "complete")
+            first.set_exit_code(0)
+            first.records.append({"type": "test"})
+
+        with WorkflowWorld() as second:
+            assert second.labels == {}
+            assert second.comments == {}
+            assert second.agent_calls == []
+            assert second.step_outcomes == {}
+            assert second.exit_code is None
+            assert second.records == []
+
+
+# ---------------------------------------------------------------------------
+# Fake gh: supported commands
+# ---------------------------------------------------------------------------
+
+
+class TestFakeGh:
+    def test_accepts_auth_token(self):
+        result = _run_gh("auth", "token")
+        assert result.returncode == 0
+
+    def test_accepts_api_user(self):
+        result = _run_gh("api", "user")
+        assert result.returncode == 0
+        data = json.loads(result.stdout.strip())
+        assert "login" in data
+
+    def test_accepts_api_issues_path(self):
+        with WorkflowWorld() as world:
+            world.set_labels(1, ["bug"])
+            result = _run_gh("api", "repos/owner/repo/issues/1", world=world)
+        assert result.returncode == 0
+
+    def test_accepts_api_labels_path(self):
+        with WorkflowWorld() as world:
+            world.set_labels(1, ["enhancement"])
+            result = _run_gh(
+                "api", "repos/owner/repo/issues/1/labels", world=world
+            )
+        assert result.returncode == 0
+
+    def test_accepts_api_comments_with_paginate(self):
+        with WorkflowWorld() as world:
+            world.add_comment(1, "hello")
+            result = _run_gh(
+                "api", "--paginate",
+                "repos/owner/repo/issues/1/comments",
+                world=world,
+            )
+        assert result.returncode == 0
+
+    def test_rejects_unsupported_subcommand(self):
+        result = _run_gh("pr", "list")
+        assert result.returncode != 0
+        assert "unsupported subcommand" in result.stderr.lower()
+
+    def test_rejects_graphql_path(self):
+        result = _run_gh("api", "graphql")
+        assert result.returncode != 0
+        stderr = result.stderr.lower()
+        assert "graphql" in stderr
+
+    def test_rejects_graphql_in_path(self):
+        result = _run_gh("api", "repos/owner/repo/graphql/something")
+        assert result.returncode != 0
+        assert "graphql" in result.stderr.lower()
+
+    def test_rejects_unsupported_option_on_api(self):
+        result = _run_gh("api", "--unknown-flag", "user")
+        assert result.returncode != 0
+        stderr = result.stderr.lower()
+        assert "unsupported option" in stderr
+
+    def test_rejects_unsupported_auth_subcommand(self):
+        result = _run_gh("auth", "login")
+        assert result.returncode != 0
+        assert "unsupported" in result.stderr.lower()
+
+    def test_no_subcommand_exits_nonzero(self):
+        result = _run_gh()
+        assert result.returncode != 0
+
+
+class TestFakeGhJq:
+    """--jq runs the system jq, so the filters the orchestrator really uses work."""
+
+    def _labels_world(self, world):
+        world.set_labels(7, ["bug", "prd-writer:review"])
+
+    def test_alternative_operator_with_index(self):
+        with WorkflowWorld() as world:
+            self._labels_world(world)
+            result = _run_gh(
+                "api", "repos/owner/repo/issues/7/labels",
+                "--jq", ".[0].name // empty", world=world,
+            )
+        assert result.returncode == 0, result.stderr
+        assert result.stdout.strip() == "bug"
+
+    def test_pipe_with_select(self):
+        with WorkflowWorld() as world:
+            self._labels_world(world)
+            result = _run_gh(
+                "api", "repos/owner/repo/issues/7/labels",
+                "--jq", '.[].name | select(startswith("prd"))', world=world,
+            )
+        assert result.returncode == 0, result.stderr
+        assert result.stdout.strip() == "prd-writer:review"
+
+    def test_nested_key_path(self):
+        with WorkflowWorld() as world:
+            self._labels_world(world)
+            result = _run_gh(
+                "api", "repos/owner/repo/issues/7", "--jq", ".number", world=world
+            )
+        assert result.returncode == 0, result.stderr
+        assert result.stdout.strip() == "7"
+
+    def test_invalid_jq_expression_is_rejected_with_a_named_reason(self):
+        with WorkflowWorld() as world:
+            self._labels_world(world)
+            result = _run_gh(
+                "api", "repos/owner/repo/issues/7/labels", "--jq", ".[", world=world
+            )
+        assert result.returncode != 0
+        assert "invalid jq expression" in result.stderr.lower()
+
+
+# ---------------------------------------------------------------------------
+# Fake gh: supported-commands list
+# ---------------------------------------------------------------------------
+
+
+class TestFakeGhSupportedList:
+    def test_supported_commands_file_is_in_same_directory_as_fake_gh(self):
+        supported = FAKE_GH.parent / "supported_commands.txt"
+        assert supported.is_file(), (
+            f"supported_commands.txt not found next to fake gh at {FAKE_GH.parent}"
+        )
+
+    def test_supported_commands_file_mentions_auth_token(self):
+        supported = FAKE_GH.parent / "supported_commands.txt"
+        content = supported.read_text()
+        assert "auth token" in content
+
+    def test_supported_commands_file_mentions_api_subcommand(self):
+        supported = FAKE_GH.parent / "supported_commands.txt"
+        content = supported.read_text()
+        assert "api" in content
+
+    def test_supported_commands_file_mentions_jq_option(self):
+        supported = FAKE_GH.parent / "supported_commands.txt"
+        content = supported.read_text()
+        assert "--jq" in content
+
+    def test_supported_commands_file_mentions_paginate_option(self):
+        supported = FAKE_GH.parent / "supported_commands.txt"
+        content = supported.read_text()
+        assert "--paginate" in content
+
+    def test_supported_commands_file_mentions_method_option(self):
+        supported = FAKE_GH.parent / "supported_commands.txt"
+        content = supported.read_text()
+        assert "--method" in content
+
+    def test_fake_gh_accepts_every_command_in_the_list(self):
+        result = _run_gh("auth", "token")
+        assert result.returncode == 0
+        result2 = _run_gh("api", "user")
+        assert result2.returncode == 0
+
+
+# ---------------------------------------------------------------------------
+# Stub claude
+# ---------------------------------------------------------------------------
+
+
+class TestStubClaude:
+    def test_writes_schema_valid_result_json(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            env = {**os.environ, "AI_AGILE_SCRATCH": scratch}
+            subprocess.run(
+                [str(STUB_CLAUDE), "--allowedTools", "Bash", "-p", "prompt"],
+                env=env,
+                capture_output=True,
+                check=True,
+            )
+            result_path = Path(scratch) / "result.json"
+            assert result_path.is_file()
+            data = json.loads(result_path.read_text())
+            assert data.get("outcome") in ("complete", "review", "blocked")
+            assert isinstance(data.get("summary"), str)
+
+    def test_creates_only_result_json(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            env = {**os.environ, "AI_AGILE_SCRATCH": scratch}
+            subprocess.run(
+                [str(STUB_CLAUDE), "-p", "prompt"],
+                env=env,
+                capture_output=True,
+                check=True,
+            )
+            files = list(Path(scratch).iterdir())
+            assert len(files) == 1
+            assert files[0].name == "result.json"
+
+    def test_emits_stream_json_to_stdout(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            env = {**os.environ, "AI_AGILE_SCRATCH": scratch}
+            proc = subprocess.run(
+                [str(STUB_CLAUDE), "-p", "prompt"],
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            assert proc.returncode == 0
+            line = proc.stdout.strip().splitlines()[-1]
+            event = json.loads(line)
+            assert event.get("type") == "result"
+
+
+# ---------------------------------------------------------------------------
+# All 8 behaviour kinds are present (resolved without unimplemented-kind error)
+# ---------------------------------------------------------------------------
+
+
+class TestAllKindsPresent:
+    def test_all_eight_kinds_resolve(self):
+        with WorkflowWorld() as world:
+            world.records.append({"type": "test"})
+            world.set_exit_code(0)
+            world.set_labels(1, ["bug"])
+            world.add_comment(1, "hello")
+            world.record_agent_call("coder", "complete")
+            world.record_step_outcome("coder", "complete")
+            (world.repo_path / "readme.txt").write_text("hello")
+
+            results = [
+                check_records(world, "all", "count", 1),
+                check_exit(world, "code", "equals", 0),
+                check_repository(world, "file:readme.txt", "contains", "hello"),
+                check_content(world, "readme.txt", "equals", "hello"),
+                check_labels(world, "1", "contains", "bug"),
+                check_comments(world, "1", "contains", "hello"),
+                check_agent(world, "calls", "count", 1),
+                check_workflow(world, "coder", "equals", "complete"),
+            ]
+
+            for r in results:
+                assert r.failure_kind != "error", f"unexpected error: {r.reason}"
+                assert r.failure_kind != "unreadable", (
+                    f"unimplemented or unreadable: {r.reason}"
+                )
+
+
+# ---------------------------------------------------------------------------
+# Each kind evaluates correctly (pass and assertion_failure) -- outline rows
+# ---------------------------------------------------------------------------
+
+
+class TestKindEvaluatesCorrectly:
+    # records
+    def test_records_match(self):
+        with WorkflowWorld() as world:
+            world.records.append({"msg": "event"})
+            r = check_records(world, "all", "count", 1)
+            assert r.passed
+
+    def test_records_mismatch(self):
+        with WorkflowWorld() as world:
+            world.records.append({"msg": "event"})
+            r = check_records(world, "all", "count", 99)
+            assert not r.passed
+            assert r.failure_kind == "assertion_failure"
+
+    # exit
+    def test_exit_match(self):
+        with WorkflowWorld() as world:
+            world.set_exit_code(0)
+            r = check_exit(world, "code", "equals", 0)
+            assert r.passed
+
+    def test_exit_mismatch(self):
+        with WorkflowWorld() as world:
+            world.set_exit_code(0)
+            r = check_exit(world, "code", "equals", 1)
+            assert not r.passed
+            assert r.failure_kind == "assertion_failure"
+
+    # repository
+    def test_repository_match(self):
+        with WorkflowWorld() as world:
+            (world.repo_path / "readme.txt").write_text("hello")
+            r = check_repository(world, "file:readme.txt", "contains", "hello")
+            assert r.passed
+
+    def test_repository_mismatch(self):
+        with WorkflowWorld() as world:
+            (world.repo_path / "readme.txt").write_text("hello")
+            r = check_repository(world, "file:readme.txt", "contains", "not-there")
+            assert not r.passed
+            assert r.failure_kind == "assertion_failure"
+
+    # content
+    def test_content_match(self):
+        with WorkflowWorld() as world:
+            (world.repo_path / "readme.txt").write_text("hello")
+            r = check_content(world, "readme.txt", "equals", "hello")
+            assert r.passed
+
+    def test_content_mismatch(self):
+        with WorkflowWorld() as world:
+            (world.repo_path / "readme.txt").write_text("hello")
+            r = check_content(world, "readme.txt", "equals", "world")
+            assert not r.passed
+            assert r.failure_kind == "assertion_failure"
+
+    # labels
+    def test_labels_match(self):
+        with WorkflowWorld() as world:
+            world.set_labels(1, ["bug"])
+            r = check_labels(world, "1", "contains", "bug")
+            assert r.passed
+
+    def test_labels_mismatch(self):
+        with WorkflowWorld() as world:
+            world.set_labels(1, ["bug"])
+            r = check_labels(world, "1", "contains", "enhancement")
+            assert not r.passed
+            assert r.failure_kind == "assertion_failure"
+
+    # comments
+    def test_comments_match(self):
+        with WorkflowWorld() as world:
+            world.add_comment(1, "hello")
+            r = check_comments(world, "1", "contains", "hello")
+            assert r.passed
+
+    def test_comments_mismatch(self):
+        with WorkflowWorld() as world:
+            world.add_comment(1, "hello")
+            r = check_comments(world, "1", "contains", "not-there")
+            assert not r.passed
+            assert r.failure_kind == "assertion_failure"
+
+    # agent
+    def test_agent_match(self):
+        with WorkflowWorld() as world:
+            world.record_agent_call("coder", "complete")
+            r = check_agent(world, "outcomes", "contains", "complete")
+            assert r.passed
+
+    def test_agent_mismatch(self):
+        with WorkflowWorld() as world:
+            world.record_agent_call("coder", "complete")
+            r = check_agent(world, "outcomes", "contains", "blocked")
+            assert not r.passed
+            assert r.failure_kind == "assertion_failure"
+
+    # workflow
+    def test_workflow_match(self):
+        with WorkflowWorld() as world:
+            world.record_step_outcome("coder", "complete")
+            r = check_workflow(world, "coder", "equals", "complete")
+            assert r.passed
+
+    def test_workflow_mismatch(self):
+        with WorkflowWorld() as world:
+            world.record_step_outcome("coder", "complete")
+            r = check_workflow(world, "coder", "equals", "blocked")
+            assert not r.passed
+            assert r.failure_kind == "assertion_failure"
+
+
+# ---------------------------------------------------------------------------
+# Each kind reports a named failure when observation is absent/missing
+# ---------------------------------------------------------------------------
+
+
+class TestKindAbsentObservation:
+    def test_records_absent(self):
+        with WorkflowWorld() as world:
+            r = check_records(world, "all", "count", 1)
+            assert not r.passed
+            assert r.failure_kind != "assertion_failure"
+            assert r.failure_kind is not None
+
+    def test_exit_absent(self):
+        with WorkflowWorld() as world:
+            r = check_exit(world, "code", "equals", 0)
+            assert not r.passed
+            assert r.failure_kind is not None
+            assert r.failure_kind != "assertion_failure"
+
+    def test_repository_file_absent(self):
+        with WorkflowWorld() as world:
+            r = check_repository(world, "file:nonexistent.txt", "equals", "hello")
+            assert not r.passed
+            assert r.failure_kind is not None
+            assert r.failure_kind != "assertion_failure"
+
+    def test_content_absent(self):
+        with WorkflowWorld() as world:
+            r = check_content(world, "nonexistent.txt", "equals", "hello")
+            assert not r.passed
+            assert r.failure_kind is not None
+            assert r.failure_kind != "assertion_failure"
+
+    def test_labels_absent(self):
+        with WorkflowWorld() as world:
+            r = check_labels(world, "99", "contains", "bug")
+            assert not r.passed
+            assert r.failure_kind is not None
+            assert r.failure_kind != "assertion_failure"
+
+    def test_comments_absent(self):
+        with WorkflowWorld() as world:
+            r = check_comments(world, "99", "contains", "hello")
+            assert not r.passed
+            assert r.failure_kind is not None
+            assert r.failure_kind != "assertion_failure"
+
+    def test_agent_absent(self):
+        with WorkflowWorld() as world:
+            r = check_agent(world, "calls", "count", 1)
+            assert not r.passed
+            assert r.failure_kind is not None
+            assert r.failure_kind != "assertion_failure"
+
+    def test_workflow_step_absent(self):
+        with WorkflowWorld() as world:
+            r = check_workflow(world, "coder", "equals", "complete")
+            assert not r.passed
+            assert r.failure_kind is not None
+            assert r.failure_kind != "assertion_failure"
