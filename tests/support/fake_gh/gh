@@ -143,7 +143,7 @@ def _apply_jq(value, expr: str):
             return value.get(key)
         return value
 
-    return value
+    _reject(f"unsupported jq expression: {expr!r} (not in supported-commands list)")
 
 
 def _read_body(input_file) -> dict:

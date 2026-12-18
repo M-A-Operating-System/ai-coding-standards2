@@ -181,7 +181,8 @@ def check_comments(
         return _fail_unreadable(
             expected, f"no comment state for issue {issue_key!r} in world"
         )
-    observed = world.comments[issue_key]
+    raw = world.comments[issue_key]
+    observed = [c["body"] if isinstance(c, dict) else c for c in raw]
     return _apply(oracle, observed, expected)
 
 

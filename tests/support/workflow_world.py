@@ -13,11 +13,6 @@ Usage as a context manager::
         result = check_labels(world, "1", "contains", "coder:complete")
         assert result.passed
 
-Usage in pytest with the fixture::
-
-    def test_something(workflow_world):
-        workflow_world.set_labels(1, ["bug"])
-        ...
 """
 from __future__ import annotations
 
@@ -40,7 +35,7 @@ class WorkflowWorld:
         self.records: list[dict] = []
         self.exit_code: Optional[int] = None
         self.labels: dict[str, list[str]] = {}
-        self.comments: dict[str, list[str]] = {}
+        self.comments: dict[str, list[dict]] = {}
         self.agent_calls: list[dict] = []
         self.step_outcomes: dict[str, str] = {}
 
@@ -98,7 +93,9 @@ class WorkflowWorld:
 
     def add_comment(self, issue_n: int, body: str) -> None:
         """Append a comment body to an issue in the world state."""
-        self.comments.setdefault(str(issue_n), []).append(body)
+        key = str(issue_n)
+        cid = len(self.comments.get(key, [])) + 1
+        self.comments.setdefault(key, []).append({"id": cid, "body": body})
         self._flush_state()
 
     def record(self, entry: dict) -> None:
