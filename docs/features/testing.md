@@ -359,3 +359,101 @@ Examples:
 **Given** `adrs/adrs.json` contains the interim testing ADR for the testing pipeline design
 **When** its `authorises_exception_to` list is inspected after plan step 2.4 (the pytest-bdd generator) is delivered
 **Then** the list does not include STD-TEST-016 as an authorised exception for the generation clause (the clause requiring step definitions to be produced by a deterministic script)
+
+## Scenario: Test world provides all required behaviour-assertion kinds
+
+**Given** a workflow test scenario that uses each of the eight behaviour kinds: records, exit, repository, content, labels, comments, agent, and workflow
+**When** the test world executes the scenario
+**Then** every behaviour assertion resolves without an unimplemented-kind error
+
+## Scenario: Test world initialises a clean repository for each run
+
+**Given** the test world has been used for a prior test run
+**When** the test world is initialised for a new run
+**Then** the working git repository contains no state from the prior run
+
+## Scenario: Fake gh accepts a supported command
+
+**Given** a workflow test running in the test world with the fake gh on the executable path
+**When** the orchestrator invokes a gh subcommand and option set that appears in the supported-commands list
+**Then** the fake gh exits with status 0 and returns the fixture response for that command
+
+## Scenario: Fake gh rejects an unsupported command with a named reason
+
+**Given** a workflow test running in the test world with the fake gh on the executable path
+**When** the orchestrator invokes a gh subcommand not in the supported-commands list
+**Then** the fake gh exits with a non-zero status and its output names the reason for the rejection
+
+## Scenario: Fake gh rejects a GraphQL call with a named reason
+
+**Given** a workflow test running in the test world with the fake gh on the executable path
+**When** the orchestrator invokes gh api with a GraphQL query body
+**Then** the fake gh exits with a non-zero status and its output names GraphQL as the reason for the rejection
+
+## Scenario: Stub claude writes a schema-valid result file
+
+**Given** a workflow test running in the test world with the stub claude on the executable path
+**When** an agent step executes and the stub claude runs
+**Then** the stub claude writes a result.json at the declared path that passes the orchestrator's result-schema validation
+
+## Scenario Outline: Each behaviour-assertion kind evaluates the expectation correctly
+
+**Given** a workflow test running in the test world with a step that checks the `<kind>` observable
+**When** the step runs against an observation where the expectation `<holds>`
+**Then** the executor reports `<outcome>`
+
+Note: an assertion failure is reported as its own named kind and is distinguished from an unreadable state.
+
+| row | kind | holds | outcome |
+| --- | --- | --- | --- |
+| records-match | records | matches the actual observation | pass |
+| records-mismatch | records | does not match the actual observation | assertion failure |
+| exit-match | exit | matches the actual observation | pass |
+| exit-mismatch | exit | does not match the actual observation | assertion failure |
+| repository-match | repository | matches the actual observation | pass |
+| repository-mismatch | repository | does not match the actual observation | assertion failure |
+| content-match | content | matches the actual observation | pass |
+| content-mismatch | content | does not match the actual observation | assertion failure |
+| labels-match | labels | matches the actual observation | pass |
+| labels-mismatch | labels | does not match the actual observation | assertion failure |
+| comments-match | comments | matches the actual observation | pass |
+| comments-mismatch | comments | does not match the actual observation | assertion failure |
+| agent-match | agent | matches the actual observation | pass |
+| agent-mismatch | agent | does not match the actual observation | assertion failure |
+| workflow-match | workflow | matches the actual observation | pass |
+| workflow-mismatch | workflow | does not match the actual observation | assertion failure |
+
+## Scenario Outline: Each behaviour-assertion kind reports a named reason when the observation is absent
+
+**Given** a workflow test running in the test world with a step that checks the `<kind>` observable
+**When** the observation is empty or missing
+**Then** the executor reports a named failure reason and not a pass
+
+| row | kind |
+| --- | --- |
+| records | records |
+| exit | exit |
+| repository | repository |
+| content | content |
+| labels | labels |
+| comments | comments |
+| agent | agent |
+| workflow | workflow |
+
+## Scenario: Fake gh rejects an unsupported option on a supported command
+
+**Given** a workflow test running in the test world with the fake gh on the executable path
+**When** the orchestrator invokes a gh subcommand that is on the supported list with an option not listed for that subcommand
+**Then** the fake gh exits with a non-zero status and its output names the unsupported option as the reason for the rejection
+
+## Scenario: Supported-commands list is in the same directory as the fake gh
+
+**Given** the fake gh is on the executable path in the test world
+**When** its supported-commands list is read
+**Then** the list is a file in the same directory as the fake gh, every command and option the fake accepts appears on the list, and no command or option the fake accepts is absent from it
+
+## Scenario: Stub claude creates only the declared result file
+
+**Given** a workflow test running in the test world with the stub claude on the executable path
+**When** an agent step executes and the stub claude runs
+**Then** the only file the stub claude created is the result.json at the declared path, no other file exists at the end of the run, and the result.json passes the orchestrator's result-schema validation
