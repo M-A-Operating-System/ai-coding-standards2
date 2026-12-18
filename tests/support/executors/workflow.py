@@ -1,0 +1,238 @@
+"""Workflow-behaviour executors for the 8 assertion kinds.
+
+Each function takes a WorkflowWorld, an observable specifier, an oracle name,
+and an expected value, and returns an ExecutorResult. The failure_kind field
+distinguishes the four named outcomes:
+
+  assertion_failure  -- state was readable but oracle did not hold
+  unreadable         -- the named observable could not be read
+  setup_failure      -- the world is not in a state where the observable exists
+  error              -- unexpected runtime error during the observation
+
+Kinds and their observable specifiers:
+  records    -- any string key (observes world.records); "all" for the full list
+  exit       -- any value (observes world.exit_code); "code" is conventional
+  repository -- "branch:<name>" (branch existence), "file:<path>" (file content),
+                "commits" (commit count on HEAD)
+  content    -- a file path relative to world.repo_path
+  labels     -- "<issue_number>" (list of label names on that issue)
+  comments   -- "<issue_number>" (list of comment bodies on that issue)
+  agent      -- "calls" (list of agent-call records), "outcomes" (list of outcomes)
+  workflow   -- "<step_name>" (outcome string for that step), "steps" (all outcomes)
+"""
+from __future__ import annotations
+
+import subprocess
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from . import ExecutorResult, apply_oracle
+
+if TYPE_CHECKING:
+    from tests.support.workflow_world import WorkflowWorld
+
+
+def _pass(observed: Any, expected: Any) -> ExecutorResult:
+    return ExecutorResult(True, observed, expected)
+
+
+def _fail_assertion(observed: Any, expected: Any) -> ExecutorResult:
+    return ExecutorResult(False, observed, expected, "assertion_failure")
+
+
+def _fail_unreadable(expected: Any, reason: str) -> ExecutorResult:
+    return ExecutorResult(False, None, expected, "unreadable", reason)
+
+
+def _fail_setup(expected: Any, reason: str) -> ExecutorResult:
+    return ExecutorResult(False, None, expected, "setup_failure", reason)
+
+
+def _apply(oracle: str, observed: Any, expected: Any) -> ExecutorResult:
+    if apply_oracle(oracle, observed, expected):
+        return _pass(observed, expected)
+    return _fail_assertion(observed, expected)
+
+
+def check_records(
+    world: "WorkflowWorld", observable: str, oracle: str, expected: Any
+) -> ExecutorResult:
+    """Check the pipeline records list in the world."""
+    if not world.records:
+        return _fail_unreadable(expected, "no records in world (records list is empty or absent)")
+    return _apply(oracle, world.records, expected)
+
+
+def check_exit(
+    world: "WorkflowWorld", observable: str, oracle: str, expected: Any
+) -> ExecutorResult:
+    """Check the recorded exit code in the world."""
+    if world.exit_code is None:
+        return _fail_unreadable(expected, "exit_code is not set in world")
+    return _apply(oracle, world.exit_code, expected)
+
+
+def check_repository(
+    world: "WorkflowWorld", observable: str, oracle: str, expected: Any
+) -> ExecutorResult:
+    """Check git repository state.
+
+    observable forms:
+      "branch:<name>"  -- checks whether the named branch exists (returns name or None)
+      "file:<path>"    -- checks content of a file at that path in the repo
+      "commits"        -- checks the number of commits on HEAD
+    """
+    if world.repo_path is None or not world.repo_path.is_dir():
+        return _fail_setup(expected, "world repository is not initialised")
+
+    if observable.startswith("branch:"):
+        branch = observable[len("branch:"):]
+        try:
+            proc = subprocess.run(
+                ["git", "rev-parse", "--verify", branch],
+                cwd=world.repo_path,
+                capture_output=True,
+                text=True,
+            )
+            observed = branch if proc.returncode == 0 else None
+        except Exception as exc:
+            return ExecutorResult(False, None, expected, "error", str(exc))
+        return _apply(oracle, observed, expected)
+
+    if observable.startswith("file:"):
+        rel = observable[len("file:"):]
+        target = world.repo_path / rel
+        if not target.is_file():
+            return _fail_unreadable(expected, f"file not found in repository: {rel!r}")
+        try:
+            observed = target.read_text()
+        except OSError as exc:
+            return _fail_unreadable(expected, str(exc))
+        return _apply(oracle, observed, expected)
+
+    if observable == "commits":
+        try:
+            proc = subprocess.run(
+                ["git", "rev-list", "--count", "HEAD"],
+                cwd=world.repo_path,
+                capture_output=True,
+                text=True,
+            )
+            if proc.returncode != 0:
+                return _fail_unreadable(expected, "no commits in repository")
+            observed = int(proc.stdout.strip())
+        except Exception as exc:
+            return ExecutorResult(False, None, expected, "error", str(exc))
+        return _apply(oracle, observed, expected)
+
+    return ExecutorResult(
+        False, None, expected, "unreadable",
+        f"unknown repository observable: {observable!r}"
+    )
+
+
+def check_content(
+    world: "WorkflowWorld", observable: str, oracle: str, expected: Any
+) -> ExecutorResult:
+    """Check the content of a file at the given path in the world repository."""
+    if world.repo_path is None or not world.repo_path.is_dir():
+        return _fail_setup(expected, "world repository is not initialised")
+    target = world.repo_path / observable
+    if not target.is_file():
+        return _fail_unreadable(expected, f"file not found: {observable!r}")
+    try:
+        observed = target.read_text()
+    except OSError as exc:
+        return _fail_unreadable(expected, str(exc))
+    return _apply(oracle, observed, expected)
+
+
+def check_labels(
+    world: "WorkflowWorld", observable: str, oracle: str, expected: Any
+) -> ExecutorResult:
+    """Check the labels on an issue in the world state.
+
+    observable is the issue number as a string (e.g. "42").
+    observed is the list of label names.
+    """
+    if world.labels is None:
+        return _fail_unreadable(expected, "labels state is absent from world")
+    issue_key = str(observable)
+    if issue_key not in world.labels:
+        return _fail_unreadable(
+            expected, f"no label state for issue {issue_key!r} in world"
+        )
+    observed = world.labels[issue_key]
+    return _apply(oracle, observed, expected)
+
+
+def check_comments(
+    world: "WorkflowWorld", observable: str, oracle: str, expected: Any
+) -> ExecutorResult:
+    """Check the comments on an issue in the world state.
+
+    observable is the issue number as a string (e.g. "42").
+    observed is the list of comment body strings.
+    """
+    if world.comments is None:
+        return _fail_unreadable(expected, "comments state is absent from world")
+    issue_key = str(observable)
+    if issue_key not in world.comments:
+        return _fail_unreadable(
+            expected, f"no comment state for issue {issue_key!r} in world"
+        )
+    observed = world.comments[issue_key]
+    return _apply(oracle, observed, expected)
+
+
+def check_agent(
+    world: "WorkflowWorld", observable: str, oracle: str, expected: Any
+) -> ExecutorResult:
+    """Check agent invocation records in the world state.
+
+    observable forms:
+      "calls"    -- the full list of agent-call dicts
+      "outcomes" -- the list of outcome strings from agent calls
+    """
+    if world.agent_calls is None:
+        return _fail_unreadable(expected, "agent_calls state is absent from world")
+
+    if observable == "calls":
+        if not world.agent_calls:
+            return _fail_unreadable(expected, "no agent calls recorded in world")
+        return _apply(oracle, world.agent_calls, expected)
+
+    if observable == "outcomes":
+        if not world.agent_calls:
+            return _fail_unreadable(expected, "no agent calls recorded in world")
+        observed = [c.get("outcome") for c in world.agent_calls]
+        return _apply(oracle, observed, expected)
+
+    return ExecutorResult(
+        False, None, expected, "unreadable",
+        f"unknown agent observable: {observable!r}"
+    )
+
+
+def check_workflow(
+    world: "WorkflowWorld", observable: str, oracle: str, expected: Any
+) -> ExecutorResult:
+    """Check workflow step outcomes in the world state.
+
+    observable forms:
+      "steps"       -- the full dict of step outcomes
+      "<step_name>" -- the outcome string for a single named step
+    """
+    if world.step_outcomes is None:
+        return _fail_unreadable(expected, "step_outcomes state is absent from world")
+
+    if observable == "steps":
+        if not world.step_outcomes:
+            return _fail_unreadable(expected, "no step outcomes recorded in world")
+        return _apply(oracle, world.step_outcomes, expected)
+
+    if observable not in world.step_outcomes:
+        return _fail_unreadable(
+            expected, f"no outcome recorded for step {observable!r} in world"
+        )
+    return _apply(oracle, world.step_outcomes[observable], expected)
