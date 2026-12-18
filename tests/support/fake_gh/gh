@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -115,35 +116,25 @@ def _parse_api_args(args: list) -> tuple:
     return method, jq_expr, paginate, input_file, path
 
 
-def _apply_jq(value, expr: str):
-    """Minimal jq-like filter: handles '.[].name', '.[].number', '.[]', '.key'."""
-    if expr is None:
-        return value
-    expr = expr.strip()
+def _run_jq(value, expr: str) -> None:
+    """Print value filtered by a jq expression, as gh api --jq does (raw output).
 
-    if expr == ".":
-        return value
-
-    if expr == ".[]":
-        if isinstance(value, list):
-            return value
-        if isinstance(value, dict):
-            return list(value.values())
-        return value
-
-    if expr.startswith(".[]."):
-        key = expr[4:]
-        if isinstance(value, list):
-            return [item[key] for item in value if isinstance(item, dict) and key in item]
-        return value
-
-    if expr.startswith(".") and not expr.startswith(".["):
-        key = expr[1:]
-        if isinstance(value, dict):
-            return value.get(key)
-        return value
-
-    _reject(f"unsupported jq expression: {expr!r} (not in supported-commands list)")
+    The expression is handed to the system jq as one argument, never to a shell, so
+    every filter the orchestrator uses ('//', '|', select(), [0]) behaves as it does
+    against the real gh. A missing jq is a named rejection, not a silent pass-through.
+    """
+    try:
+        proc = subprocess.run(
+            ["jq", "-r", "-c", expr],
+            input=json.dumps(value),
+            capture_output=True,
+            text=True,
+        )
+    except FileNotFoundError:
+        _reject(f"jq is not installed, cannot apply --jq expression {expr!r}")
+    if proc.returncode != 0:
+        _reject(f"invalid jq expression {expr!r}: {proc.stderr.strip()}")
+    sys.stdout.write(proc.stdout)
 
 
 def _read_body(input_file) -> dict:
@@ -302,7 +293,8 @@ def _handle_api(args: list) -> None:
         )
 
     if jq_expr:
-        result = _apply_jq(result, jq_expr)
+        _run_jq(result, jq_expr)
+        return
 
     if isinstance(result, list):
         for item in result:

@@ -8,7 +8,9 @@ auth token
 
 # Subcommand: api
 # Supported options (may appear on any api call in any combination):
-#   --jq <expr>         filter output with a jq expression
+#   --jq <expr>         filter output with a jq expression (run by the system jq,
+#                       so any filter the orchestrator uses works; a bad filter or a
+#                       missing jq is rejected with a named reason)
 #   --paginate          return all pages
 #   --method <METHOD>   HTTP method (GET POST PATCH PUT DELETE)
 #   --input <file>      read request body from a file

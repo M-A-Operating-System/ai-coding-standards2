@@ -178,6 +178,51 @@ class TestFakeGh:
         assert result.returncode != 0
 
 
+class TestFakeGhJq:
+    """--jq runs the system jq, so the filters the orchestrator really uses work."""
+
+    def _labels_world(self, world):
+        world.set_labels(7, ["bug", "prd-writer:review"])
+
+    def test_alternative_operator_with_index(self):
+        with WorkflowWorld() as world:
+            self._labels_world(world)
+            result = _run_gh(
+                "api", "repos/owner/repo/issues/7/labels",
+                "--jq", ".[0].name // empty", world=world,
+            )
+        assert result.returncode == 0, result.stderr
+        assert result.stdout.strip() == "bug"
+
+    def test_pipe_with_select(self):
+        with WorkflowWorld() as world:
+            self._labels_world(world)
+            result = _run_gh(
+                "api", "repos/owner/repo/issues/7/labels",
+                "--jq", '.[].name | select(startswith("prd"))', world=world,
+            )
+        assert result.returncode == 0, result.stderr
+        assert result.stdout.strip() == "prd-writer:review"
+
+    def test_nested_key_path(self):
+        with WorkflowWorld() as world:
+            self._labels_world(world)
+            result = _run_gh(
+                "api", "repos/owner/repo/issues/7", "--jq", ".number", world=world
+            )
+        assert result.returncode == 0, result.stderr
+        assert result.stdout.strip() == "7"
+
+    def test_invalid_jq_expression_is_rejected_with_a_named_reason(self):
+        with WorkflowWorld() as world:
+            self._labels_world(world)
+            result = _run_gh(
+                "api", "repos/owner/repo/issues/7/labels", "--jq", ".[", world=world
+            )
+        assert result.returncode != 0
+        assert "invalid jq expression" in result.stderr.lower()
+
+
 # ---------------------------------------------------------------------------
 # Fake gh: supported-commands list
 # ---------------------------------------------------------------------------
