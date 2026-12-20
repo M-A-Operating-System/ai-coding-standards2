@@ -713,3 +713,50 @@ class TestExecutorBranchesNotCoveredElsewhere:
             r = check_agent(world, "weather", "equals", "x")
             assert not r.passed
             assert r.failure_kind == "unreadable"
+
+
+class TestEveryOracleOnRepresentativeExecutors:
+    """Each oracle passes when it holds and fails as an assertion failure when not."""
+
+    def _assert_fails(self, r):
+        assert not r.passed
+        assert r.failure_kind == "assertion_failure"
+
+    def test_labels_equals_and_contains_and_count(self):
+        with WorkflowWorld() as world:
+            world.set_labels(4, ["bug", "wip"])
+            assert check_labels(world, "4", "equals", ["bug", "wip"]).passed
+            self._assert_fails(check_labels(world, "4", "equals", ["bug"]))
+            assert check_labels(world, "4", "count", 2).passed
+            self._assert_fails(check_labels(world, "4", "count", 3))
+
+    def test_labels_absent(self):
+        with WorkflowWorld() as world:
+            world.set_labels(4, ["bug"])
+            assert check_labels(world, "4", "absent", "wip").passed
+            self._assert_fails(check_labels(world, "4", "absent", "bug"))
+
+    def test_labels_exists(self):
+        with WorkflowWorld() as world:
+            world.set_labels(4, ["bug"])
+            world.set_labels(5, [])
+            assert check_labels(world, "4", "exists", True).passed
+            self._assert_fails(check_labels(world, "5", "exists", True))
+
+    def test_content_matches(self):
+        with WorkflowWorld() as world:
+            (world.repo_path / "a.txt").write_text("hello world")
+            assert check_content(world, "a.txt", "matches", r"w.rld").passed
+            self._assert_fails(check_content(world, "a.txt", "matches", r"^world"))
+
+    def test_exit_equals(self):
+        with WorkflowWorld() as world:
+            world.exit_code = 0
+            assert check_exit(world, "code", "equals", 0).passed
+            self._assert_fails(check_exit(world, "code", "equals", 1))
+
+    def test_workflow_count_on_steps(self):
+        with WorkflowWorld() as world:
+            world.step_outcomes["coder"] = "complete"
+            assert check_workflow(world, "steps", "count", 1).passed
+            self._assert_fails(check_workflow(world, "steps", "count", 2))

@@ -133,10 +133,6 @@ class WorkflowWorld:
         if self.state_dir is None:
             return
         payload = {
-            "labels": {
-                str(n): [{"name": lbl} for lbl in lbls]
-                for n, lbls in self.labels.items()
-            },
             "comments": self.comments,
             "issues": {
                 str(n): {
