@@ -54,6 +54,19 @@ def _apply(oracle: str, observed: Any, expected: Any) -> ExecutorResult:
     return _fail_assertion(observed, expected)
 
 
+def _inside_repo(world: "WorkflowWorld", rel: str) -> "Path | None":
+    """Return the path of rel inside the world repository, or None if it would escape it.
+
+    An absolute path or a '..' segment resolves outside the repository, so a scenario
+    can never read a file the throwaway repository does not contain.
+    """
+    root = world.repo_path.resolve()
+    target = (root / rel).resolve()
+    if target != root and root not in target.parents:
+        return None
+    return target
+
+
 def check_records(
     world: "WorkflowWorld", observable: str, oracle: str, expected: Any
 ) -> ExecutorResult:
@@ -101,7 +114,9 @@ def check_repository(
 
     if observable.startswith("file:"):
         rel = observable[len("file:"):]
-        target = world.repo_path / rel
+        target = _inside_repo(world, rel)
+        if target is None:
+            return _fail_unreadable(expected, f"path escapes the repository: {rel!r}")
         if not target.is_file():
             return _fail_unreadable(expected, f"file not found in repository: {rel!r}")
         try:
@@ -137,7 +152,9 @@ def check_content(
     """Check the content of a file at the given path in the world repository."""
     if world.repo_path is None or not world.repo_path.is_dir():
         return _fail_setup(expected, "world repository is not initialised")
-    target = world.repo_path / observable
+    target = _inside_repo(world, observable)
+    if target is None:
+        return _fail_unreadable(expected, f"path escapes the repository: {observable!r}")
     if not target.is_file():
         return _fail_unreadable(expected, f"file not found: {observable!r}")
     try:

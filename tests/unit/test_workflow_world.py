@@ -474,6 +474,35 @@ class TestKindEvaluatesCorrectly:
 # ---------------------------------------------------------------------------
 
 
+class TestPathsStayInsideTheRepository:
+    """A scenario can never read a file outside the throwaway repository."""
+
+    @pytest.mark.parametrize("escape", ["/etc/hostname", "../outside.txt", "sub/../../outside.txt"])
+    def test_content_rejects_a_path_that_escapes(self, escape):
+        with WorkflowWorld() as world:
+            (world.repo_path.parent / "outside.txt").write_text("secret")
+            result = check_content(world, escape, "contains", "secret")
+        assert result.passed is False
+        assert result.failure_kind == "unreadable"
+        assert "escapes the repository" in result.reason
+
+    @pytest.mark.parametrize("escape", ["/etc/hostname", "../outside.txt"])
+    def test_repository_file_rejects_a_path_that_escapes(self, escape):
+        with WorkflowWorld() as world:
+            (world.repo_path.parent / "outside.txt").write_text("secret")
+            result = check_repository(world, f"file:{escape}", "contains", "secret")
+        assert result.passed is False
+        assert result.failure_kind == "unreadable"
+        assert "escapes the repository" in result.reason
+
+    def test_a_nested_path_inside_the_repository_still_reads(self):
+        with WorkflowWorld() as world:
+            (world.repo_path / "dir").mkdir()
+            (world.repo_path / "dir" / "a.txt").write_text("inside")
+            result = check_content(world, "dir/a.txt", "equals", "inside")
+        assert result.passed is True
+
+
 class TestKindAbsentObservation:
     def test_records_absent(self):
         with WorkflowWorld() as world:
