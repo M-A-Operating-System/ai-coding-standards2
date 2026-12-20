@@ -100,7 +100,7 @@ def check_repository(
         branch = observable[len("branch:"):]
         try:
             proc = subprocess.run(
-                ["git", "rev-parse", "--verify", branch],
+                ["git", "rev-parse", "--verify", "--quiet", "refs/heads/" + branch],
                 cwd=world.repo_path,
                 capture_output=True,
                 text=True,

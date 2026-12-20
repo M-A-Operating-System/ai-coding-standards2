@@ -146,7 +146,10 @@ class WorkflowWorld:
                     "labels": [{"name": lbl} for lbl in lbls],
                     "state": "open",
                 }
-                for n, lbls in self.labels.items()
+                for n, lbls in {
+                    **{k: [] for k in self.comments},
+                    **self.labels,
+                }.items()
             },
             "pulls": {},
             "pr_reviews": {},

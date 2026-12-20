@@ -586,3 +586,34 @@ class TestSyncFromFiles:
             assert world.labels["7"] == ["bug"]
             world.sync_from_files()
             assert "prd-writer:review" in world.labels["7"]
+
+    def test_comment_only_issue_is_present_in_state_file(self):
+        with WorkflowWorld() as world:
+            world.add_comment(9, "hello")
+            payload = json.loads((world.state_dir / "state.json").read_text())
+            assert "9" in payload["issues"]
+
+
+class TestBranchObservable:
+    def _commit(self, world):
+        subprocess.run(["git", "-C", str(world.repo_path), "-c", "user.name=t",
+                        "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "x"],
+                       check=True)
+
+    def test_existing_branch_is_observed(self):
+        with WorkflowWorld() as world:
+            self._commit(world)
+            subprocess.run(["git", "-C", str(world.repo_path), "branch", "feature-x"], check=True)
+            assert check_repository(world, "branch:feature-x", "equals", "feature-x").passed
+
+    def test_missing_branch_is_absent(self):
+        with WorkflowWorld() as world:
+            self._commit(world)
+            assert check_repository(world, "branch:nope", "absent", "nope").passed
+
+    def test_branch_name_starting_with_dash_is_not_read_as_a_git_option(self):
+        with WorkflowWorld() as world:
+            self._commit(world)
+            r = check_repository(world, "branch:--all", "equals", "--all")
+            assert not r.passed
+            assert r.failure_kind == "assertion_failure"
