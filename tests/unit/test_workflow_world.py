@@ -617,3 +617,99 @@ class TestBranchObservable:
             r = check_repository(world, "branch:--all", "equals", "--all")
             assert not r.passed
             assert r.failure_kind == "assertion_failure"
+
+
+class TestFakeGhPullList:
+    def _world_with_pulls(self, world):
+        path = world.state_dir / "state.json"
+        state = json.loads(path.read_text())
+        state["pulls"] = {
+            "1": {"number": 1, "state": "open",
+                  "head": {"ref": "issue-5"}, "base": {"ref": "main"}},
+            "2": {"number": 2, "state": "closed",
+                  "head": {"ref": "issue-6"}, "base": {"ref": "issue-885"}},
+        }
+        path.write_text(json.dumps(state))
+
+    def _numbers(self, world, query):
+        result = _run_gh(
+            "api", f"repos/o/r/pulls?{query}", "--jq", "[.[].number]", world=world
+        )
+        assert result.returncode == 0, result.stderr
+        return json.loads(result.stdout)
+
+    def test_head_and_open_state_filter(self):
+        with WorkflowWorld() as world:
+            self._world_with_pulls(world)
+            assert self._numbers(world, "head=o:issue-5&state=open&per_page=1") == [1]
+            assert self._numbers(world, "head=o:issue-6&state=open") == []
+
+    def test_closed_state_and_base_filter(self):
+        with WorkflowWorld() as world:
+            self._world_with_pulls(world)
+            assert self._numbers(world, "state=closed&base=issue-885&per_page=100") == [2]
+
+    def test_non_get_on_pull_list_is_rejected(self):
+        with WorkflowWorld() as world:
+            result = _run_gh(
+                "api", "--method", "POST", "repos/o/r/pulls", world=world
+            )
+        assert result.returncode != 0
+        assert "unsupported api path" in result.stderr
+
+
+class TestFakeGhRejections:
+    def test_post_on_single_issue_is_rejected(self):
+        with WorkflowWorld() as world:
+            result = _run_gh(
+                "api", "--method", "POST", "repos/o/r/issues/3", world=world
+            )
+        assert result.returncode != 0
+        assert "unsupported api path" in result.stderr
+
+    def test_state_write_failure_is_a_named_rejection(self):
+        with WorkflowWorld() as world:
+            body = world.state_dir / "body.json"
+            body.write_text('{"body": "hi"}')
+            state_file = world.state_dir / "state.json"
+            state_file.unlink()
+            state_file.mkdir()
+            result = _run_gh(
+                "api", "--method", "POST", "repos/o/r/issues/3/comments",
+                "--input", str(body), world=world,
+            )
+        assert result.returncode != 0
+        assert "cannot write state file" in result.stderr
+        assert "Traceback" not in result.stderr
+
+
+class TestExecutorBranchesNotCoveredElsewhere:
+    def test_commits_pass_and_mismatch(self):
+        with WorkflowWorld() as world:
+            subprocess.run(["git", "-C", str(world.repo_path), "-c", "user.name=t",
+                            "-c", "user.email=t@t", "commit", "-q", "--allow-empty",
+                            "-m", "x"], check=True)
+            assert check_repository(world, "commits", "equals", 1).passed
+            r = check_repository(world, "commits", "equals", 5)
+            assert not r.passed
+            assert r.failure_kind == "assertion_failure"
+
+    def test_workflow_steps_observable(self):
+        with WorkflowWorld() as world:
+            world.step_outcomes["coder"] = "complete"
+            assert check_workflow(world, "steps", "contains", "coder").passed
+            r = check_workflow(world, "steps", "contains", "reviewer")
+            assert not r.passed
+            assert r.failure_kind == "assertion_failure"
+
+    def test_unknown_repository_observable_is_unreadable(self):
+        with WorkflowWorld() as world:
+            r = check_repository(world, "weather", "equals", "x")
+            assert not r.passed
+            assert r.failure_kind == "unreadable"
+
+    def test_unknown_agent_observable_is_unreadable(self):
+        with WorkflowWorld() as world:
+            r = check_agent(world, "weather", "equals", "x")
+            assert not r.passed
+            assert r.failure_kind == "unreadable"

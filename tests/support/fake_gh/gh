@@ -18,6 +18,7 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+from urllib.parse import parse_qs
 
 SCRIPT_DIR = Path(__file__).parent
 SUPPORTED_COMMANDS_FILE = SCRIPT_DIR / "supported_commands.txt"
@@ -52,7 +53,10 @@ def _save_state(state: dict) -> None:
     if not world_dir:
         return
     path = Path(world_dir) / "state.json"
-    path.write_text(json.dumps(state, indent=2))
+    try:
+        path.write_text(json.dumps(state, indent=2))
+    except OSError as exc:
+        _reject(f"cannot write state file {str(path)!r}: {exc}")
 
 
 def _emit(value) -> None:
@@ -179,7 +183,7 @@ def _dispatch(method: str, path: str, state: dict, input_file) -> object:
         if method in ("GET",):
             default = {"number": int(n), "title": "", "body": "", "labels": [], "state": "open"}
             return issues.get(n, default)
-        if method in ("PATCH", "POST"):
+        if method == "PATCH":
             body = _read_body(input_file)
             if n not in issues:
                 issues[n] = {"number": int(n), "title": "", "body": "", "labels": [], "state": "open"}
@@ -254,6 +258,26 @@ def _dispatch(method: str, path: str, state: dict, input_file) -> object:
     if m7:
         n = m7.group(1)
         return state.get("sub_issues", {}).get(n, [])
+
+    # PR list, filtered by the head, base and state query parameters
+    if rest == "pulls" or rest.startswith("pulls?"):
+        if method != "GET":
+            return None
+        query = parse_qs(rest.partition("?")[2])
+        want_state = query.get("state", ["open"])[0]
+        want_head = query.get("head", [None])[0]
+        want_base = query.get("base", [None])[0]
+        found = []
+        for pr in pulls.values():
+            if want_state != "all" and pr.get("state", "open") != want_state:
+                continue
+            if want_head is not None and pr.get("head", {}).get("ref") != want_head.split(":", 1)[-1]:
+                continue
+            if want_base is not None and pr.get("base", {}).get("ref") != want_base:
+                continue
+            found.append(pr)
+        per_page = int(query.get("per_page", ["30"])[0])
+        return found[:per_page]
 
     # single PR
     m8 = re.match(r"pulls/(\d+)$", rest)

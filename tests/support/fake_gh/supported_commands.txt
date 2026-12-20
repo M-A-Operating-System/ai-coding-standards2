@@ -32,5 +32,6 @@ api repos/{owner}/{repo}/issues/{n}/labels
 api repos/{owner}/{repo}/issues/{n}/labels/{name}
 api repos/{owner}/{repo}/issues/{n}/sub_issues
 api repos/{owner}/{repo}/issues/comments/{id}
+api repos/{owner}/{repo}/pulls
 api repos/{owner}/{repo}/pulls/{n}
 api repos/{owner}/{repo}/pulls/{n}/reviews
