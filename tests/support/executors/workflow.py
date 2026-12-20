@@ -71,8 +71,6 @@ def check_records(
     world: "WorkflowWorld", observable: str, oracle: str, expected: Any
 ) -> ExecutorResult:
     """Check the pipeline records list in the world."""
-    if not world.records:
-        return _fail_unreadable(expected, "no records in world (records list is empty or absent)")
     return _apply(oracle, world.records, expected)
 
 
@@ -216,13 +214,9 @@ def check_agent(
         return _fail_unreadable(expected, "agent_calls state is absent from world")
 
     if observable == "calls":
-        if not world.agent_calls:
-            return _fail_unreadable(expected, "no agent calls recorded in world")
         return _apply(oracle, world.agent_calls, expected)
 
     if observable == "outcomes":
-        if not world.agent_calls:
-            return _fail_unreadable(expected, "no agent calls recorded in world")
         observed = [c.get("outcome") for c in world.agent_calls]
         return _apply(oracle, observed, expected)
 
@@ -245,8 +239,6 @@ def check_workflow(
         return _fail_unreadable(expected, "step_outcomes state is absent from world")
 
     if observable == "steps":
-        if not world.step_outcomes:
-            return _fail_unreadable(expected, "no step outcomes recorded in world")
         return _apply(oracle, world.step_outcomes, expected)
 
     if observable not in world.step_outcomes:

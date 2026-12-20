@@ -504,12 +504,19 @@ class TestPathsStayInsideTheRepository:
 
 
 class TestKindAbsentObservation:
-    def test_records_absent(self):
+    def test_records_empty_count_zero_passes(self):
         with WorkflowWorld() as world:
-            r = check_records(world, "all", "count", 1)
+            assert check_records(world, "all", "count", 0).passed
+
+    def test_records_empty_absent_passes(self):
+        with WorkflowWorld() as world:
+            assert check_records(world, "all", "absent", "x").passed
+
+    def test_records_empty_contains_is_assertion_failure(self):
+        with WorkflowWorld() as world:
+            r = check_records(world, "all", "contains", "x")
             assert not r.passed
-            assert r.failure_kind != "assertion_failure"
-            assert r.failure_kind is not None
+            assert r.failure_kind == "assertion_failure"
 
     def test_exit_absent(self):
         with WorkflowWorld() as world:
@@ -546,12 +553,16 @@ class TestKindAbsentObservation:
             assert r.failure_kind is not None
             assert r.failure_kind != "assertion_failure"
 
-    def test_agent_absent(self):
+    def test_agent_calls_empty_count_zero_passes(self):
+        with WorkflowWorld() as world:
+            assert check_agent(world, "calls", "count", 0).passed
+            assert check_agent(world, "outcomes", "count", 0).passed
+
+    def test_agent_calls_empty_count_one_is_assertion_failure(self):
         with WorkflowWorld() as world:
             r = check_agent(world, "calls", "count", 1)
             assert not r.passed
-            assert r.failure_kind is not None
-            assert r.failure_kind != "assertion_failure"
+            assert r.failure_kind == "assertion_failure"
 
     def test_workflow_step_absent(self):
         with WorkflowWorld() as world:
