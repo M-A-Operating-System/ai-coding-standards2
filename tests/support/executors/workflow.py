@@ -170,8 +170,6 @@ def check_labels(
     observable is the issue number as a string (e.g. "42").
     observed is the list of label names.
     """
-    if world.labels is None:
-        return _fail_unreadable(expected, "labels state is absent from world")
     issue_key = str(observable)
     if issue_key not in world.labels:
         return _fail_unreadable(
@@ -189,8 +187,6 @@ def check_comments(
     observable is the issue number as a string (e.g. "42").
     observed is the list of comment body strings.
     """
-    if world.comments is None:
-        return _fail_unreadable(expected, "comments state is absent from world")
     issue_key = str(observable)
     if issue_key not in world.comments:
         return _fail_unreadable(
@@ -210,9 +206,6 @@ def check_agent(
       "calls"    -- the full list of agent-call dicts
       "outcomes" -- the list of outcome strings from agent calls
     """
-    if world.agent_calls is None:
-        return _fail_unreadable(expected, "agent_calls state is absent from world")
-
     if observable == "calls":
         return _apply(oracle, world.agent_calls, expected)
 
@@ -235,9 +228,6 @@ def check_workflow(
       "steps"       -- the full dict of step outcomes
       "<step_name>" -- the outcome string for a single named step
     """
-    if world.step_outcomes is None:
-        return _fail_unreadable(expected, "step_outcomes state is absent from world")
-
     if observable == "steps":
         return _apply(oracle, world.step_outcomes, expected)
 

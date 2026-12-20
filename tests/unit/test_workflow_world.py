@@ -570,3 +570,19 @@ class TestKindAbsentObservation:
             assert not r.passed
             assert r.failure_kind is not None
             assert r.failure_kind != "assertion_failure"
+
+
+class TestSyncFromFiles:
+    def test_subprocess_label_change_is_visible_after_sync(self):
+        with WorkflowWorld() as world:
+            world.set_labels(7, ["bug"])
+            body = Path(world.state_dir) / "body.json"
+            body.write_text('{"labels": ["prd-writer:review"]}')
+            result = _run_gh(
+                "api", "--method", "POST", "repos/owner/repo/issues/7/labels",
+                "--input", str(body), world=world,
+            )
+            assert result.returncode == 0, result.stderr
+            assert world.labels["7"] == ["bug"]
+            world.sync_from_files()
+            assert "prd-writer:review" in world.labels["7"]
