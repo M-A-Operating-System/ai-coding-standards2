@@ -246,6 +246,24 @@ class TestRemovePendingForScenario:
         assert not pending_before_case_a
         assert "@pending" in result  # case-b's @pending still there
 
+    def test_prefix_id_does_not_remove_wrong_pending(self):
+        """Delivering 'case-a' must not remove @pending from 'case-ab' (prefix collision)."""
+        text = textwrap.dedent("""\
+            Feature: Test
+
+              @pending
+              @id:case-a
+              Scenario: A
+                Given something
+
+              @pending
+              @id:case-ab
+              Scenario: AB
+                Given something
+        """)
+        result = _remove_pending_for_scenario(text, "cap/feat/case-a")
+        assert result.count("@pending") == 1  # case-ab's @pending must survive
+
 
 # ---------------------------------------------------------------------------
 # check_diff_only_pending_lines (R18 / R19)

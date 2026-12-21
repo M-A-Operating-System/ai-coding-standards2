@@ -381,7 +381,7 @@ def _next_tags_contain_id(lines: list[str], start: int, scenario_id: str) -> boo
         stripped = lines[j].strip()
         if not stripped or not stripped.startswith("@"):
             break
-        if f"@id:{scenario_id}" in stripped:
+        if re.search(rf"@id:{re.escape(scenario_id)}(?![a-z0-9-])", stripped):
             return True
     return False
 
