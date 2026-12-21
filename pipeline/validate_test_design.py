@@ -475,6 +475,17 @@ def main() -> int:
     repo_root = Path(args.repo_root).resolve()
     features_root = repo_root / "docs" / "features"
 
+    if not (repo_root / "scripts" / "test.sh").is_file():
+        print(
+            json.dumps(
+                {
+                    "outcome": "complete",
+                    "summary": "scripts/test.sh absent -- testing process not adopted",
+                }
+            )
+        )
+        return 0
+
     if not features_root.is_dir():
         print(
             json.dumps(

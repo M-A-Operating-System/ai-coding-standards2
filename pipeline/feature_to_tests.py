@@ -48,7 +48,6 @@ def compile_inventory(
     Returns a dict with keys: files, cases, pending, revision.
     Raises FeatureFileError on Gherkin parse errors or case-identity violations.
     """
-    all_errors: list[str] = []
     all_cases: list[str] = []
     pending_cases: list[str] = []
 

@@ -303,3 +303,31 @@ class TestCheckDiffOnlyPendingLines:
         result = check_diff_only_pending_lines(tmp_path, [feat])
         assert result is not None
         assert "non-@pending" in result
+
+
+# ---------------------------------------------------------------------------
+# Adoption check (RV-001): scripts/test.sh absent -> complete cleanly
+# ---------------------------------------------------------------------------
+
+class TestAdoptionCheck:
+    def test_no_test_sh_exits_complete(self, tmp_path, capsys):
+        """When scripts/test.sh is absent, main() completes cleanly with no action."""
+        import sys
+        from validate_test_design import main
+
+        # Repo root with docs/features/ present but no scripts/test.sh.
+        (tmp_path / "docs" / "features").mkdir(parents=True)
+
+        old_argv = sys.argv
+        sys.argv = ["validate_test_design.py", "--repo-root", str(tmp_path)]
+        try:
+            rc = main()
+        finally:
+            sys.argv = old_argv
+
+        import json
+        captured = capsys.readouterr()
+        result = json.loads(captured.out)
+        assert rc == 0
+        assert result["outcome"] == "complete"
+        assert "not adopted" in result["summary"]
