@@ -57,8 +57,8 @@ them as environment variables. If either is missing or empty, write
 and its key in `pipeline.json`, then stop.
 
 ```bash
-: "${TARGET:?TARGET must be set -- add parameters.target to the test-writer step in pipeline.json}"
-: "${GENERATOR:?GENERATOR must be set -- add parameters.generator to the test-writer step in pipeline.json}"
+: "${TARGET:?TARGET must be set -- add parameters.TARGET to the test-writer step in pipeline.json}"
+: "${GENERATOR:?GENERATOR must be set -- add parameters.GENERATOR to the test-writer step in pipeline.json}"
 ```
 
 If the generator script is not on disk at `$AI_AGILE_ROOT/$GENERATOR`, write
@@ -172,8 +172,11 @@ they diverge):
 python3 -I "$AI_AGILE_ROOT/$GENERATOR" --target "$TARGET" --check
 ```
 
-If `--check` exits non-zero, the committed generated files do not match the
-current catalogue. Stage and commit any difference before proceeding.
+If `--check` exits non-zero, the committed generated files may not match the
+current catalogue. Stage any difference with `git add -A` on the product test
+paths, then commit only if `git diff --cached --quiet` reports staged changes;
+when nothing is staged the tree is already in sync, so log that and continue.
+Every generator registered in `parameters.GENERATOR` must implement `--check`.
 
 Confirm the working tree is clean:
 

@@ -1829,6 +1829,29 @@ class TestInvokeAgentRuntimeContext:
         # WORK_ITEM_KIND is retired as agent-facing (issue #433).
         assert "WORK_ITEM_KIND" not in captured_env
 
+    def test_step_parameters_reach_the_subprocess_env(self, monkeypatch):
+        """A step's declared parameters are passed to the agent as environment variables."""
+        import pipeline_orchestrator as orch
+
+        monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
+        monkeypatch.setattr(orch, "AGENT_TIMEOUT_SECONDS", 5)
+        monkeypatch.setattr(orch, "_claude_cli_usable", lambda env: True)
+        captured_env: dict = {}
+        agent_def = self._make_agent_def()
+        agent_def.parameters = {"TARGET": "python", "GENERATOR": "scripts/generate_steps.py"}
+
+        with patch("subprocess.Popen", side_effect=self._fake_popen_capturing_env(captured_env)):
+            orch.invoke_agent(
+                agent_def,
+                self._make_work_item(number=42, kind="issue"),
+                dry_run=False,
+                repo="test-org/test-repo",
+                agent_text_override="---\ntools: []\n---\nTest agent body.",
+            )
+
+        assert captured_env.get("TARGET") == "python"
+        assert captured_env.get("GENERATOR") == "scripts/generate_steps.py"
+
     def test_prompt_session_id_matches_subprocess_env_session_id(self, monkeypatch):
         """SESSION_ID in the prompt must match SESSION_ID exported to subprocess."""
         import pipeline_orchestrator as orch
