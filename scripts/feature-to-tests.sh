@@ -98,8 +98,12 @@ ${INVENTORY_JSON}
 ARTEFACT
 )"
 
-gh api --method POST "repos/${REPO}/issues/${ISSUE_NUMBER}/comments" \
-    -f "body=${ARTEFACT_BODY}" >/dev/null 2>&1 || \
-    log "WARNING: could not post artefact comment"
+if ! gh api --method POST "repos/${REPO}/issues/${ISSUE_NUMBER}/comments" \
+    -f "body=${ARTEFACT_BODY}" >/dev/null 2>&1; then
+    log "ERROR: could not publish the case inventory"
+    echo "feature-to-tests: blocked -- could not publish the case inventory"
+    echo "AI_AGILE_STATUS: blocked"
+    exit 0
+fi
 
 echo "AI_AGILE_STATUS: complete"

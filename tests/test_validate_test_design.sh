@@ -107,7 +107,28 @@ GH
     rm -rf "$TMP"
 }
 
+# A failure to publish the inventory must block, not complete silently.
+test_feature_to_tests_blocks_when_the_post_fails() {
+    make_root ''
+    sed -i 's/@id:present-case/@pending @id:present-case/' "${TMP}/docs/features/demo/demo.feature"
+    cat > "${TMP}/bin/gh" <<'GH'
+#!/usr/bin/env bash
+if [[ "$*" == *"--method POST"* ]]; then exit 1; fi
+echo 0
+GH
+    OUT="$(PATH="${TMP}/bin:${PATH}" REPO=o/r ISSUE_NUMBER=1 AI_AGILE_ROOT="$TMP" \
+        bash "${REPO_ROOT}/scripts/feature-to-tests.sh" 2>/dev/null || true)"
+    STATUS="$(echo "$OUT" | grep '^AI_AGILE_STATUS:' | tail -1)"
+    if [[ "$STATUS" == "AI_AGILE_STATUS: blocked" ]]; then
+        pass "feature-to-tests blocks when the inventory cannot be published"
+    else
+        fail "expected blocked when the post fails, got '${STATUS}'"
+    fi
+    rm -rf "$TMP"
+}
+
 test_missing_delivered_case_blocks
+test_feature_to_tests_blocks_when_the_post_fails
 test_feature_to_tests_reruns_post_a_headed_copy
 test_unadopted_repository_completes
 

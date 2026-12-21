@@ -435,3 +435,31 @@ class TestClassifyFailureOrder:
         from validate_test_design import BaselineResult, _classify_failure
         r = _classify_failure("a/b/c", "ERROR at setup of test_x\nfixture 'db' error\n")
         assert r.result_type == BaselineResult.SETUP_FAILURE
+
+
+class TestClassifyWithoutAssertion:
+    def test_import_error_with_pytest_summary_is_not_an_assertion_failure(self):
+        from validate_test_design import BaselineResult, _classify_failure
+        output = (
+            "E   ModuleNotFoundError: No module named 'x'\n"
+            "FAILED tests/test_a.py::test_one - ModuleNotFoundError\n"
+        )
+        r = _classify_failure("a/b/c", output)
+        assert r.result_type == BaselineResult.ERROR
+
+    def test_pytest_assert_line_is_an_assertion_failure(self):
+        from validate_test_design import BaselineResult, _classify_failure
+        r = _classify_failure("a/b/c", "E   assert 1 == 2\nFAILED tests/test_a.py::t\n")
+        assert r.result_type == BaselineResult.ASSERTION_FAILURE
+
+
+class TestPendingRemovalWithManyTags:
+    def test_pending_removed_when_id_is_the_sixth_tag(self):
+        from validate_test_design import _next_tags_contain_id
+        lines = ["@a\n", "@b\n", "@c\n", "@d\n", "@e\n", "@id:target\n", "Scenario: S\n"]
+        assert _next_tags_contain_id(lines, 0, "target")
+
+    def test_scan_stops_at_the_end_of_the_tag_block(self):
+        from validate_test_design import _next_tags_contain_id
+        lines = ["@a\n", "Scenario: S\n", "@id:target\n"]
+        assert not _next_tags_contain_id(lines, 0, "target")

@@ -287,7 +287,7 @@ def _classify_failure(case_id: str, output: str) -> BaselineResult:
 
     # An assertion failure shows as AssertionError in pytest.
     observed, expected = _extract_assertion_values(output)
-    if re.search(r"AssertionError|assert.*==|FAILED", output):
+    if re.search(r"AssertionError|assert.*==", output):
         return BaselineResult(
             case_id,
             BaselineResult.ASSERTION_FAILURE,
@@ -431,7 +431,7 @@ def _remove_pending_for_scenario(text: str, case_id: str) -> str:
 
 def _next_tags_contain_id(lines: list[str], start: int, scenario_id: str) -> bool:
     """Return True when the tag block starting at start contains @id:{scenario_id}."""
-    for j in range(start, min(start + 5, len(lines))):
+    for j in range(start, len(lines)):
         stripped = lines[j].strip()
         if not stripped or not stripped.startswith("@"):
             break
