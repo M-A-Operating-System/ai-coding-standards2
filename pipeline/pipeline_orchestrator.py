@@ -268,6 +268,7 @@ class AgentDef:
     expected_effect: dict = field(default_factory=dict)  # {"commits": bool, "creates_issues": bool} — what this step is supposed to change (MI-6)
     allowed_labels: dict = field(default_factory=dict)    # {"add": [...], "remove": [...]} — label patterns this step may request
     stop_on_level: int = 1  # halt eligibility when the active stop level >= this value (pipeline.json: stopOnLevel); default 1 when omitted
+    parameters: dict = field(default_factory=dict)  # step-level key-value pairs injected as env vars into the agent subprocess (issue #938)
 
     @property
     def label_key(self) -> str:
@@ -660,6 +661,7 @@ def _steps_from_flows(raw: dict) -> list[AgentDef]:
                 allowed_labels=dict(entry.get("allowed_labels") or {}),
                 stop_on_level=int(entry.get("stopOnLevel", 1)),
                 epic_integration_after=bool(entry.get("epic_integration_after", False)),
+                parameters=dict(entry.get("parameters") or {}),
             ))
     return agents
 
@@ -4758,6 +4760,7 @@ def invoke_agent(
         ai_agile_root=cwd,
         flow_env=flow_env if flow_env is not None else _flow_context_env(agent_def, work_item),
     )
+    agent_env.update(agent_def.parameters)
 
     # Run the declared "before" scripts. Inside invoke_agent, so each retry gets
     # its own setup -- an attempt must never read the previous attempt's files.
@@ -9112,6 +9115,7 @@ def _run_print_prompt(args) -> None:
             **_related_work_item_env(gh, agent_def, work_item),
         },
     )
+    env.update(agent_def.parameters)
     env["AI_AGILE_EXECUTION_MODE"] = "interactive"
 
     # Export only the named keys -- see PRINT_PROMPT_ENV_KEYS. The names of the
