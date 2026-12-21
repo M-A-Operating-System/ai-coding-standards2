@@ -50,7 +50,11 @@ def _parse_junit(xml_path: Path) -> tuple[set[str], set[str]]:
     product_case_ids: every case_id property found in the report.
     passing_case_ids: case_ids whose testcase has no failure/error/skipped element.
     """
-    tree = ET.parse(xml_path)
+    try:
+        tree = ET.parse(xml_path)
+    except ET.ParseError as exc:
+        print(f"error: JUnit XML is malformed: {xml_path}: {exc}", file=sys.stderr)
+        sys.exit(1)
     root = tree.getroot()
 
     product_ids: set[str] = set()

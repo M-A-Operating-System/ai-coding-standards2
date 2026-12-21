@@ -283,3 +283,20 @@ class TestMainCli:
                 "--features", str(features_dir),
             ])
         assert exc_info.value.code != 0
+
+    def test_main_exits_nonzero_on_malformed_junit(self, tmp_path, capsys):
+        """Malformed JUnit XML produces a clean error message, not a traceback."""
+        from check_drift import main
+
+        features_dir = tmp_path / "features"
+        features_dir.mkdir()
+        bad_xml = tmp_path / "bad.xml"
+        bad_xml.write_text("<testsuites><broken", encoding="utf-8")
+        with pytest.raises(SystemExit) as exc_info:
+            main([
+                "--junit", str(bad_xml),
+                "--features", str(features_dir),
+            ])
+        assert exc_info.value.code != 0
+        err = capsys.readouterr().err
+        assert "malformed" in err
