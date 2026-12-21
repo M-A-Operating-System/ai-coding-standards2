@@ -451,6 +451,8 @@ class TestClassifyWithoutAssertion:
         from validate_test_design import BaselineResult, _classify_failure
         r = _classify_failure("a/b/c", "E   assert 1 == 2\nFAILED tests/test_a.py::t\n")
         assert r.result_type == BaselineResult.ASSERTION_FAILURE
+        assert r.observed == "1"
+        assert r.expected == "2"
 
 
 class TestPendingRemovalWithManyTags:

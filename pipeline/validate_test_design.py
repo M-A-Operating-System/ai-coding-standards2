@@ -285,9 +285,10 @@ def _classify_failure(case_id: str, output: str) -> BaselineResult:
             case_id, BaselineResult.UNREADABLE_RESPONSE, raw_output=output
         )
 
-    # An assertion failure shows as AssertionError in pytest.
+    # pytest-style assertion output without the AssertionError keyword
+    # ('E   assert 1 == 2'); an explicit AssertionError returned above.
     observed, expected = _extract_assertion_values(output)
-    if re.search(r"AssertionError|assert.*==", output):
+    if re.search(r"assert.*==", output):
         return BaselineResult(
             case_id,
             BaselineResult.ASSERTION_FAILURE,
@@ -310,6 +311,11 @@ def _extract_assertion_values(output: str) -> tuple[Optional[str], Optional[str]
         observed = m.group(1).strip()
         expected = m.group(2).strip()
         return observed, expected
+
+    # pytest's rewritten assertion line: 'E   assert 1 == 2'
+    m = re.search(r"^E\s+assert\s+(.+?)\s*==\s*(.+)$", output, re.MULTILINE)
+    if m:
+        return m.group(1).strip(), m.group(2).strip()
 
     # 'E   AssertionError: ...' style
     for line in output.splitlines():
