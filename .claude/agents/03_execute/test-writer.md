@@ -169,13 +169,20 @@ Confirm the generator output matches the current catalogue (CI will fail if
 they diverge):
 
 ```bash
-python3 -I "$AI_AGILE_ROOT/$GENERATOR" --target "$TARGET" --check
+CHECK_ERR="$(python3 -I "$AI_AGILE_ROOT/$GENERATOR" --target "$TARGET" --check 2>&1 >/dev/null)" && CHECK_RC=0 || CHECK_RC=$?
 ```
 
-If `--check` exits non-zero, the committed generated files may not match the
-current catalogue. Stage any difference with `git add -A` on the product test
-paths, then commit only if `git diff --cached --quiet` reports staged changes;
-when nothing is staged the tree is already in sync, so log that and continue.
+- If `CHECK_RC` is 0, the generated files match the catalogue.
+- If it is non-zero and `CHECK_ERR` mentions `unrecognized arguments` or
+  `invalid choice`, the generator does not implement `--check`. Write
+  `outcome: "blocked"` naming the generator and the missing `--check` flag,
+  then stop. Do not attempt a recovery commit.
+- Otherwise the committed generated files do not match the current catalogue.
+  Stage the generated step definitions explicitly with
+  `git add tests/product/"$TARGET"/steps/generated/` and commit only if
+  `git diff --cached --quiet` reports staged changes; when nothing is staged
+  the tree is already in sync, so log that and continue.
+
 Every generator registered in `parameters.GENERATOR` must implement `--check`.
 
 Confirm the working tree is clean:

@@ -455,3 +455,17 @@ class TestSubIssueBaseBranch:
         wi = WorkItem(number=200, kind="issue", title="t",
                       labels={"parent-issue:100"}, url="u")
         assert po.flow_base_branch(self._coder_def(), wi) == "issue-100"
+
+
+def test_test_writer_instructions_stage_explicit_paths_only():
+    """The agent's own steps never tell it to run `git add -A`, which its rules forbid."""
+    import re
+    from pathlib import Path
+
+    text = (
+        Path(__file__).parent.parent / ".claude" / "agents" / "03_execute" / "test-writer.md"
+    ).read_text()
+    stage_commands = re.findall(r"`?git add [^`\n]*", text)
+    offenders = [c for c in stage_commands if re.search(r"git add (-A|\.)(\s|`|$)", c)
+                 and "never use" not in text[max(0, text.find(c) - 60): text.find(c)]]
+    assert offenders == [], offenders

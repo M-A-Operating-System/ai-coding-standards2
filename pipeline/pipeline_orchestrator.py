@@ -4760,7 +4760,9 @@ def invoke_agent(
         ai_agile_root=cwd,
         flow_env=flow_env if flow_env is not None else _flow_context_env(agent_def, work_item),
     )
-    agent_env.update(agent_def.parameters)
+    # Declared parameters never replace a variable the orchestrator set itself.
+    for _key, _value in agent_def.parameters.items():
+        agent_env.setdefault(_key, _value)
 
     # Run the declared "before" scripts. Inside invoke_agent, so each retry gets
     # its own setup -- an attempt must never read the previous attempt's files.
@@ -9115,13 +9117,16 @@ def _run_print_prompt(args) -> None:
             **_related_work_item_env(gh, agent_def, work_item),
         },
     )
-    env.update(agent_def.parameters)
+    for _key, _value in agent_def.parameters.items():
+        env.setdefault(_key, _value)
     env["AI_AGILE_EXECUTION_MODE"] = "interactive"
 
     # Export only the named keys -- see PRINT_PROMPT_ENV_KEYS. The names of the
     # keys left out are still reported so a consumer can tell the difference
     # between "not needed" and "not shown"; only their values are withheld.
-    printable_env = {k: env[k] for k in PRINT_PROMPT_ENV_KEYS if k in env}
+    printable_env = {
+        k: env[k] for k in (*PRINT_PROMPT_ENV_KEYS, *agent_def.parameters) if k in env
+    }
     omitted = sorted(k for k in env if k not in printable_env)
 
     output = {
