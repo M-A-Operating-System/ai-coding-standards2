@@ -31,9 +31,11 @@ produces structured output on stdout. Exit status:
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -109,7 +111,13 @@ def verify_step_resolution(
     """
     schema_path = HERE / "schemas" / "step-catalogue.schema.json"
     if not schema_path.exists():
-        return  # Schema not available; skip executor check gracefully.
+        # The schema ships with pipeline/ (#892). Without it the repository has no
+        # catalogue contract to resolve steps against, so the check cannot run.
+        print(
+            "WARNING: step-catalogue schema absent; step resolution not checked",
+            file=sys.stderr,
+        )
+        return
 
     import json as _json
     with open(schema_path, encoding="utf-8") as f:
@@ -184,10 +192,44 @@ def run_cases_on_baseline(
     the case by ID and overrides the @pending exclusion.
     """
     results: list[BaselineResult] = []
-    for case_id in case_ids:
-        result = _run_single_case(case_id, repo_root, test_command)
-        results.append(result)
+    with _baseline_worktree(repo_root) as run_root:
+        for case_id in case_ids:
+            result = _run_single_case(case_id, run_root, test_command)
+            results.append(result)
     return results
+
+
+@contextlib.contextmanager
+def _baseline_worktree(repo_root: Path):
+    """Yield an isolated detached worktree at HEAD to run the baseline in.
+
+    The cases never run in the main working tree, so files the test command
+    writes cannot leak into later git operations. A directory that is not a git
+    repository is used as it is, since there is nothing to isolate from.
+    """
+    probe = subprocess.run(
+        ["git", "rev-parse", "--git-dir"],
+        cwd=str(repo_root), capture_output=True, text=True,
+    )
+    if probe.returncode != 0:
+        yield repo_root
+        return
+    tmp = Path(tempfile.mkdtemp(prefix="vtd-baseline-"))
+    added = subprocess.run(
+        ["git", "worktree", "add", "--detach", str(tmp / "tree"), "HEAD"],
+        cwd=str(repo_root), capture_output=True, text=True,
+    )
+    if added.returncode != 0:
+        shutil.rmtree(tmp, ignore_errors=True)
+        raise RuntimeError(f"cannot create baseline worktree: {added.stderr.strip()}")
+    try:
+        yield tmp / "tree"
+    finally:
+        subprocess.run(
+            ["git", "worktree", "remove", "--force", str(tmp / "tree")],
+            cwd=str(repo_root), capture_output=True, text=True,
+        )
+        shutil.rmtree(tmp, ignore_errors=True)
 
 
 def _run_single_case(
@@ -619,11 +661,15 @@ def main() -> int:
                     subprocess.run(
                         ["git", "checkout", "--", str(path.relative_to(repo_root))],
                         cwd=str(repo_root),
-                        check=False,
+                        check=True,
                         capture_output=True,
                     )
-                except OSError:
-                    pass
+                except (OSError, subprocess.CalledProcessError) as exc:
+                    print(
+                        f"WARNING: could not revert {path}: {exc}; "
+                        "the working tree may need manual cleanup",
+                        file=sys.stderr,
+                    )
             return 3
 
     result = {

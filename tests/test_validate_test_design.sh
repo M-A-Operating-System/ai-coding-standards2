@@ -77,16 +77,17 @@ test_unadopted_repository_completes() {
     rm -rf "$TMP"
 }
 
-# feature-to-tests posts the case inventory once; a re-run must not post a second
-# copy (P-11). The stub gh counts POSTs and reports an existing artefact after the first.
-test_feature_to_tests_posts_inventory_once() {
+# Artefacts are append-only (P-11): the first run posts the inventory, a re-run
+# posts a new one headed (Re-run), and neither rewrites the other.
+test_feature_to_tests_reruns_post_a_headed_copy() {
     make_root ''
     sed -i 's/@id:present-case/@pending @id:present-case/' "${TMP}/docs/features/demo/demo.feature"
     cat > "${TMP}/bin/gh" <<'GH'
 #!/usr/bin/env bash
 dir="$(dirname "$0")/.."
 if [[ "$*" == *"--method POST"* ]]; then
-    echo post >> "${dir}/posts.txt"
+    printf '%s\n' "$*" | tr '\n' ' ' >> "${dir}/posts.txt"
+    echo >> "${dir}/posts.txt"
     exit 0
 fi
 if [[ -s "${dir}/posts.txt" ]]; then echo 1; else echo 0; fi
@@ -96,16 +97,18 @@ GH
             bash "${REPO_ROOT}/scripts/feature-to-tests.sh" >/dev/null 2>&1 || true
     done
     POSTS="$(wc -l < "${TMP}/posts.txt" 2>/dev/null || echo 0)"
-    if [[ "$POSTS" -eq 1 ]]; then
-        pass "feature-to-tests posts the case inventory once across two runs"
+    FIRST="$(sed -n 1p "${TMP}/posts.txt")"
+    SECOND="$(sed -n 2p "${TMP}/posts.txt")"
+    if [[ "$POSTS" -eq 2 && "$FIRST" != *"(Re-run)"* && "$SECOND" == *"(Re-run)"* ]]; then
+        pass "feature-to-tests posts the inventory, then a headed (Re-run) copy"
     else
-        fail "expected 1 inventory post across two runs, got ${POSTS}"
+        fail "expected a plain post then a (Re-run) post, got ${POSTS} post(s)"
     fi
     rm -rf "$TMP"
 }
 
 test_missing_delivered_case_blocks
-test_feature_to_tests_posts_inventory_once
+test_feature_to_tests_reruns_post_a_headed_copy
 test_unadopted_repository_completes
 
 echo "${PASS} passed, ${FAIL} failed"

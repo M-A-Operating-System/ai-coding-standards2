@@ -371,3 +371,54 @@ class TestAdoptionCheck:
         assert rc == 0
         assert result["outcome"] == "complete"
         assert "not adopted" in result["summary"]
+
+
+# ---------------------------------------------------------------------------
+# Baseline isolation: cases run in a throwaway worktree, not the main tree
+# ---------------------------------------------------------------------------
+
+class TestBaselineWorktree:
+    def _git_repo(self, tmp_path):
+        import subprocess
+        subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+        (tmp_path / "scripts").mkdir()
+        script = tmp_path / "scripts" / "test.sh"
+        script.write_text(
+            "#!/usr/bin/env bash\n"
+            "echo ran-in-$(pwd) > side-effect.txt\n"
+            "exit 0\n"
+        )
+        script.chmod(0o755)
+        subprocess.run(["git", "-C", str(tmp_path), "add", "-A"], check=True)
+        subprocess.run(
+            ["git", "-C", str(tmp_path), "-c", "user.name=t", "-c", "user.email=t@t",
+             "commit", "-q", "-m", "init"],
+            check=True,
+        )
+
+    def test_side_effects_stay_out_of_the_main_tree(self, tmp_path):
+        from validate_test_design import run_cases_on_baseline
+        self._git_repo(tmp_path)
+        results = run_cases_on_baseline(["a/b/c"], tmp_path)
+        assert results[0].result_type == "pass"
+        assert not (tmp_path / "side-effect.txt").exists()
+
+    def test_worktree_is_removed_afterwards(self, tmp_path):
+        import subprocess
+        from validate_test_design import run_cases_on_baseline
+        self._git_repo(tmp_path)
+        run_cases_on_baseline(["a/b/c"], tmp_path)
+        listing = subprocess.run(
+            ["git", "-C", str(tmp_path), "worktree", "list"],
+            capture_output=True, text=True, check=True,
+        ).stdout.strip().splitlines()
+        assert len(listing) == 1
+
+    def test_directory_that_is_not_a_repository_runs_in_place(self, tmp_path):
+        from validate_test_design import run_cases_on_baseline
+        (tmp_path / "scripts").mkdir()
+        script = tmp_path / "scripts" / "test.sh"
+        script.write_text("#!/usr/bin/env bash\nexit 0\n")
+        script.chmod(0o755)
+        results = run_cases_on_baseline(["a/b/c"], tmp_path)
+        assert results[0].result_type == "pass"

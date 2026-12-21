@@ -74,11 +74,21 @@ fi
 
 log "compiled inventory: ${PENDING_COUNT} pending case(s)"
 
-# Publish the case inventory as an artefact comment on the issue.
+# Publish the case inventory as an artefact comment on the issue. Artefacts are
+# append-only (P-11): a re-run posts a new comment headed (Re-run) and never
+# rewrites the earlier one.
+EXISTING="$(gh api --paginate "repos/${REPO}/issues/${ISSUE_NUMBER}/comments" \
+    --jq '[.[] | select(.body | contains("ai-agile/artefact/v1 by 03_execute/feature-to-tests"))] | length' \
+    2>/dev/null | awk '{s += $1} END {print s + 0}' || true)"
+HEADING="## Case inventory"
+if [[ "${EXISTING:-0}" -gt 0 ]]; then
+    HEADING="## Case inventory (Re-run)"
+fi
+
 ARTEFACT_BODY="$(cat <<ARTEFACT
 <!-- ai-agile/artefact/v1 by 03_execute/feature-to-tests -->
 
-## Case inventory
+${HEADING}
 
 ${PENDING_COUNT} pending case(s) for issue #${ISSUE_NUMBER}.
 
@@ -88,16 +98,8 @@ ${INVENTORY_JSON}
 ARTEFACT
 )"
 
-# A re-run must not post a second inventory (P-11): skip when one is already there.
-EXISTING="$(gh api --paginate "repos/${REPO}/issues/${ISSUE_NUMBER}/comments" \
-    --jq '[.[] | select(.body | contains("ai-agile/artefact/v1 by 03_execute/feature-to-tests"))] | length' \
-    2>/dev/null | awk '{s += $1} END {print s + 0}' || true)"
-if [[ "${EXISTING:-0}" -gt 0 ]]; then
-    log "case inventory already posted; not posting a second copy"
-else
-    gh api --method POST "repos/${REPO}/issues/${ISSUE_NUMBER}/comments" \
-        -f "body=${ARTEFACT_BODY}" >/dev/null 2>&1 || \
-        log "WARNING: could not post artefact comment"
-fi
+gh api --method POST "repos/${REPO}/issues/${ISSUE_NUMBER}/comments" \
+    -f "body=${ARTEFACT_BODY}" >/dev/null 2>&1 || \
+    log "WARNING: could not post artefact comment"
 
 echo "AI_AGILE_STATUS: complete"
