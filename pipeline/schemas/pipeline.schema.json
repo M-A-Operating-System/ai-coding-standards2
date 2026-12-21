@@ -579,6 +579,12 @@
           "description": "Ordered repo-relative script paths the orchestrator runs after this step's result is recorded. A non-zero exit transitions the step from complete to failed."
         },
 
+        "skip_if": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Repo-relative path to a script the orchestrator runs before this step. Exit 0 means skip the step (repo not adopted); exit non-zero means run it. Wired by issue #888."
+        },
+
         "value_add": {
           "type": "string",
           "enum": ["NEVER", "FIRST", "ALL"],
