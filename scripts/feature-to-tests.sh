@@ -88,8 +88,16 @@ ${INVENTORY_JSON}
 ARTEFACT
 )"
 
-gh api --method POST "repos/${REPO}/issues/${ISSUE_NUMBER}/comments" \
-    -f "body=${ARTEFACT_BODY}" >/dev/null 2>&1 || \
-    log "WARNING: could not post artefact comment"
+# A re-run must not post a second inventory (P-11): skip when one is already there.
+EXISTING="$(gh api --paginate "repos/${REPO}/issues/${ISSUE_NUMBER}/comments" \
+    --jq '[.[] | select(.body | contains("ai-agile/artefact/v1 by 03_execute/feature-to-tests"))] | length' \
+    2>/dev/null | awk '{s += $1} END {print s + 0}' || true)"
+if [[ "${EXISTING:-0}" -gt 0 ]]; then
+    log "case inventory already posted; not posting a second copy"
+else
+    gh api --method POST "repos/${REPO}/issues/${ISSUE_NUMBER}/comments" \
+        -f "body=${ARTEFACT_BODY}" >/dev/null 2>&1 || \
+        log "WARNING: could not post artefact comment"
+fi
 
 echo "AI_AGILE_STATUS: complete"
