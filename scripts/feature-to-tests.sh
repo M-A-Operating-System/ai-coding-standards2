@@ -50,11 +50,13 @@ log "found ${#FEATURE_FILES[@]} feature file(s)"
 
 # Compile the case inventory via the Python module.
 INVENTORY_JSON=""
+ERR_FILE="$(mktemp "${AI_AGILE_SCRATCH:-${TMPDIR:-/tmp}}/feature-to-tests-err.XXXXXX")"
+trap 'rm -f "${ERR_FILE}"' EXIT
 if ! INVENTORY_JSON=$(python3 -I "${PIPELINE_DIR}/feature_to_tests.py" \
     --root "${FEATURES_DIR}" \
     --revision "${REVISION}" \
-    "${FEATURE_FILES[@]}" 2>/tmp/feature-to-tests-err.txt); then
-    ERR="$(cat /tmp/feature-to-tests-err.txt 2>/dev/null || true)"
+    "${FEATURE_FILES[@]}" 2>"${ERR_FILE}"); then
+    ERR="$(cat "${ERR_FILE}" 2>/dev/null || true)"
     log "ERROR: ${ERR}"
     echo "feature-to-tests: blocked -- ${ERR}"
     echo "AI_AGILE_STATUS: blocked"

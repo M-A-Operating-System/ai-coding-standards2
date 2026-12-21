@@ -349,3 +349,25 @@ class TestAdoptionCheck:
         assert rc == 0
         assert result["outcome"] == "complete"
         assert "not adopted" in result["summary"]
+
+    def test_no_steps_catalogue_exits_complete(self, tmp_path, capsys):
+        """scripts/test.sh and docs/features/ present but no _steps/ -> not adopted."""
+        import json
+        import sys
+        from validate_test_design import main
+
+        (tmp_path / "docs" / "features").mkdir(parents=True)
+        (tmp_path / "scripts").mkdir()
+        (tmp_path / "scripts" / "test.sh").write_text("#!/bin/bash\n")
+
+        old_argv = sys.argv
+        sys.argv = ["validate_test_design.py", "--repo-root", str(tmp_path)]
+        try:
+            rc = main()
+        finally:
+            sys.argv = old_argv
+
+        result = json.loads(capsys.readouterr().out)
+        assert rc == 0
+        assert result["outcome"] == "complete"
+        assert "not adopted" in result["summary"]

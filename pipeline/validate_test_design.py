@@ -497,6 +497,17 @@ def main() -> int:
         )
         return 0
 
+    if not (features_root / "_steps").is_dir():
+        print(
+            json.dumps(
+                {
+                    "outcome": "complete",
+                    "summary": "docs/features/_steps/ absent -- testing process not adopted",
+                }
+            )
+        )
+        return 0
+
     # 1. Discover all cases in the feature files.
     feature_files = find_feature_files(features_root)
     if not feature_files:

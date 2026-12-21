@@ -52,14 +52,16 @@ fi
 # Run the Python validation module.
 RESULT_JSON=""
 EXIT_CODE=0
+ERR_FILE="$(mktemp "${AI_AGILE_SCRATCH:-${TMPDIR:-/tmp}}/vtd-err.XXXXXX")"
+trap 'rm -f "${ERR_FILE}"' EXIT
 if ! RESULT_JSON=$(python3 -I "${PIPELINE_DIR}/validate_test_design.py" \
     --repo-root "${REPO_ROOT}" \
     "${CASE_ID_ARGS[@]}" \
-    2>/tmp/vtd-err.txt); then
+    2>"${ERR_FILE}"); then
     EXIT_CODE=$?
 fi
 
-ERR="$(cat /tmp/vtd-err.txt 2>/dev/null || true)"
+ERR="$(cat "${ERR_FILE}" 2>/dev/null || true)"
 
 case "$EXIT_CODE" in
     0)
