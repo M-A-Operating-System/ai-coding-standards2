@@ -262,6 +262,18 @@ def _classify_failure(case_id: str, output: str) -> BaselineResult:
     """Classify a test failure as assertion_failure, setup_failure, etc."""
     lower = output.lower()
 
+    # An explicit AssertionError is an assertion failure even when the output also
+    # mentions setup or an error elsewhere (a test name, a log line).
+    if "AssertionError" in output:
+        observed, expected = _extract_assertion_values(output)
+        return BaselineResult(
+            case_id,
+            BaselineResult.ASSERTION_FAILURE,
+            observed=observed,
+            expected=expected,
+            raw_output=output,
+        )
+
     # Setup / fixture failures appear as ERROR in pytest output.
     if re.search(r"\bERROR\b.*setup|setup.*\bERROR\b", output) or \
             re.search(r"fixture.*error|error.*fixture", lower):

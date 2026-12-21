@@ -422,3 +422,16 @@ class TestBaselineWorktree:
         script.chmod(0o755)
         results = run_cases_on_baseline(["a/b/c"], tmp_path)
         assert results[0].result_type == "pass"
+
+
+class TestClassifyFailureOrder:
+    def test_assertion_error_wins_over_setup_wording(self):
+        from validate_test_design import BaselineResult, _classify_failure
+        output = "ERROR in test_setup_helpers\nAssertionError: assert 1 == 2\n"
+        r = _classify_failure("a/b/c", output)
+        assert r.result_type == BaselineResult.ASSERTION_FAILURE
+
+    def test_setup_error_without_assertion_is_still_a_setup_failure(self):
+        from validate_test_design import BaselineResult, _classify_failure
+        r = _classify_failure("a/b/c", "ERROR at setup of test_x\nfixture 'db' error\n")
+        assert r.result_type == BaselineResult.SETUP_FAILURE
