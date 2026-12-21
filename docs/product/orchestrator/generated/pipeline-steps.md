@@ -44,7 +44,9 @@ authoritative and these tables are a view of it.
 | `01_product_docs/prd-docs-updater` | agent | `item` | `create-docs-pr:complete` | `01_product_docs/create-docs-pr` | `prd-docs-updater:approved` |
 | `01_product_docs/merge-docs-pr` | script | `item` | `prd-docs-updater:complete` | `01_product_docs/prd-docs-updater` | -- |
 | `01_product_docs/create-pr` | script | `item` | `merge-docs-pr:complete` | `01_product_docs/merge-docs-pr` | -- |
-| `03_execute/coder` | agent | `item` | `create-pr:complete` | `01_product_docs/create-pr` | -- |
+| `03_execute/feature-to-tests` | script | `item` | `create-pr:complete` | `01_product_docs/create-pr` | -- |
+| `03_execute/validate-test-design` | script | `item` | `feature-to-tests:complete` | `03_execute/feature-to-tests` | -- |
+| `03_execute/coder` | agent | `item` | `validate-test-design:complete` | `03_execute/validate-test-design` | -- |
 | `03_execute/ci-gate` | script | `item` | `coder:complete` | `03_execute/coder` | -- |
 | `03_execute/merge-conflict` | agent | `item` | `ci-gate:complete` | `03_execute/ci-gate` | `merge-conflict:approved` |
 | `03_execute/pr-reviewer` | agent | `item` | `merge-conflict:complete` | `03_execute/merge-conflict` | -- |
@@ -61,6 +63,8 @@ authoritative and these tables are a view of it.
 | `01_product_docs/prd-docs-updater` | `spike` | `epic`, `blocked` | `2` |
 | `01_product_docs/merge-docs-pr` | `spike` | `epic`, `blocked` | -- |
 | `01_product_docs/create-pr` | `spike` | `epic`, `blocked` | -- |
+| `03_execute/feature-to-tests` | `spike` | `epic`, `blocked` | `1` |
+| `03_execute/validate-test-design` | `spike` | `epic`, `blocked` | `1` |
 | `03_execute/coder` | `spike` | `epic`, `blocked` | `1` |
 | `03_execute/ci-gate` | `spike` | `epic`, `blocked` | `1` |
 | `03_execute/merge-conflict` | `spike` | `epic`, `blocked` | `1` |
@@ -78,6 +82,8 @@ authoritative and these tables are a view of it.
 | `01_product_docs/prd-docs-updater` | `Bash(git add *)`, `Bash(git commit *)`, `Bash(git status *)` | -- | `commit_after=true`, `commits_to="docs"` |
 | `01_product_docs/merge-docs-pr` | -- | -- | `commit_after=false`, `commits_to="docs"` |
 | `01_product_docs/create-pr` | -- | -- | `commit_after=false`, `commits_to="code"` |
+| `03_execute/feature-to-tests` | -- | -- | `commit_after=false`, `commits_to="code"` |
+| `03_execute/validate-test-design` | -- | -- | `commit_after=true`, `commits_to="code"` |
 | `03_execute/coder` | `Bash` | `destructive-git-operations`, `repository-safety-bypass`, `sensitive-host-access` | `commit_after=true`, `commits_to="code"` |
 | `03_execute/ci-gate` | -- | -- | -- |
 | `03_execute/merge-conflict` | `Bash(gh api *)`, `Bash(gh pr checks *)`, `Bash(gh pr comment *)`, `Bash(gh run view *)`, `Bash(gh run list *)`, `Bash(git fetch *)` _(+8 more)_ | -- | -- |

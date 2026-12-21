@@ -66,7 +66,7 @@ def test_the_flag_logs_nothing_when_the_dependencies_were_met_anyway(pipeline, c
     """It is a run-anyway escape hatch, not a marker on every run that has it."""
     with caplog.at_level(logging.WARNING):
         result = _run(pipeline, "03_execute/coder",
-                      {"coder:requested", "create-pr:complete"},
+                      {"coder:requested", "validate-test-design:complete"},
                       skip_dependency_check=True)
     assert result is True
     assert BYPASS_WARNING not in caplog.text

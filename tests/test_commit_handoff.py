@@ -220,8 +220,9 @@ class TestWhatTheStepIsAndIsNotToldItMayDo:
         and the bare 'Bash' grant are accepted here.
         """
         agents, defaults = po.load_pipeline(po.PIPELINE_PATH)
-        committing = [a for a in agents if a.commit_after]
-        assert committing, "no step declares git_ops.commit_after"
+        # Script steps commit via shell commands, not via tool grants; skip them.
+        committing = [a for a in agents if a.commit_after and a.step_type == "agent"]
+        assert committing, "no agent step declares git_ops.commit_after"
         for agent_def in committing:
             granted = set(defaults) | set(agent_def.extra_allowedTools)
             has_bare_bash = "Bash" in granted
@@ -256,7 +257,8 @@ class TestWhatTheStepIsAndIsNotToldItMayDo:
         """
         agents, _ = po.load_pipeline(po.PIPELINE_PATH)
         prompts = Path(po.__file__).parent.parent / ".claude" / "agents"
-        for agent_def in (a for a in agents if a.commit_after):
+        # Script steps commit via their shell script, not via a prompt; skip them.
+        for agent_def in (a for a in agents if a.commit_after and a.step_type == "agent"):
             path = prompts / f"{agent_def.agent}.md"
             assert path.is_file(), f"{agent_def.agent} has no prompt at {path}"
             text = " ".join(path.read_text().split())
@@ -317,7 +319,8 @@ class TestWhatTheStepIsAndIsNotToldItMayDo:
         """
         agents, _ = po.load_pipeline(po.PIPELINE_PATH)
         prompts = Path(po.__file__).parent.parent / ".claude" / "agents"
-        for agent_def in (a for a in agents if a.commit_after):
+        # Script steps commit via their shell script, not via a prompt; skip them.
+        for agent_def in (a for a in agents if a.commit_after and a.step_type == "agent"):
             text = " ".join((prompts / f"{agent_def.agent}.md").read_text().split())
             found = [
                 pat for pat in self._CONTRADICTIONS

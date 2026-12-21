@@ -13,6 +13,8 @@ flowchart TD
         gate__n_01_product_docs__prd_docs_updater{"prd-docs-updater:approved"}
     end
     subgraph 03_execute["03 Execute"]
+        n_03_execute__feature_to_tests("feature-to-tests")
+        n_03_execute__validate_test_design("validate-test-design")
         n_03_execute__coder["coder"]
         n_03_execute__ci_gate("ci-gate")
         n_03_execute__merge_conflict["merge-conflict"]
@@ -78,7 +80,9 @@ flowchart TD
     n_01_product_docs__create_docs_pr --> n_01_product_docs__prd_docs_updater
     gate__n_01_product_docs__prd_docs_updater --> n_01_product_docs__merge_docs_pr
     n_01_product_docs__merge_docs_pr --> n_01_product_docs__create_pr
-    n_01_product_docs__create_pr --> n_03_execute__coder
+    n_01_product_docs__create_pr --> n_03_execute__feature_to_tests
+    n_03_execute__feature_to_tests --> n_03_execute__validate_test_design
+    n_03_execute__validate_test_design --> n_03_execute__coder
     n_03_execute__coder --> n_03_execute__ci_gate
     n_03_execute__ci_gate --> n_03_execute__merge_conflict
     gate__n_03_execute__merge_conflict --> n_03_execute__pr_reviewer
