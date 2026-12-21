@@ -297,14 +297,56 @@
         },
 
         {
-          "agent": "03_execute/coder",
+          "agent": "03_execute/feature-to-tests",
+          "type": "script",
+          "script": "scripts/feature-to-tests.sh",
+          "skip_if": "scripts/not-adopted.sh",
           "phase": "03_execute",
           "trigger": {
             "label": "create-pr:complete"
           },
           "human_gate_after": false,
-          "resolve_pr_number": true,
           "dependencies": ["01_product_docs/create-pr"],
+          "max_retries": 1,
+          "exclude_classifications": ["spike"],
+          "exclude_labels": ["epic", "blocked"],
+          "git_ops": { "commit_after": false, "commits_to": "code" },
+          "stopOnLevel": 2,
+          "expected_effect": { "commits": false },
+          "value_add": "NEVER",
+          "description": "Scripted step (issue #896, step 3.1): compiles the approved feature files for the change and publishes the concrete case inventory as a structured artefact on the driving issue. Reports source paths, case IDs, and the approved revision. Blocks on invalid Gherkin or case-identity errors. Completes with a note when the issue delivers no pending scenario. Repositories that have not adopted the testing process (no scripts/test.sh or no docs/features/_steps/) complete cleanly with no action."
+        },
+
+        {
+          "agent": "03_execute/validate-test-design",
+          "type": "script",
+          "script": "scripts/validate-test-design.sh",
+          "skip_if": "scripts/not-adopted.sh",
+          "phase": "03_execute",
+          "trigger": {
+            "label": "feature-to-tests:complete"
+          },
+          "human_gate_after": false,
+          "dependencies": ["03_execute/feature-to-tests"],
+          "max_retries": 1,
+          "exclude_classifications": ["spike"],
+          "exclude_labels": ["epic", "blocked"],
+          "git_ops": { "commit_after": true, "commits_to": "code" },
+          "stopOnLevel": 2,
+          "expected_effect": { "commits": true },
+          "value_add": "NEVER",
+          "description": "Scripted step (issue #896, step 3.4): verifies every delivered case is present in the feature files, every step resolves to exactly one catalogue entry, and runs the cases on the baseline by case ID overriding the @pending exclusion. Classifies each result: assertion_failure, setup_failure, unreadable_response, error. A setup failure, unreadable response, error, or a new-behaviour case that does not fail with an assertion failure returns to test-writer. On success, removes @pending from exactly the delivered cases and commits; refuses if the diff touches non-@pending lines. Repositories that have not adopted the testing process complete cleanly with no action."
+        },
+
+        {
+          "agent": "03_execute/coder",
+          "phase": "03_execute",
+          "trigger": {
+            "label": "validate-test-design:complete"
+          },
+          "human_gate_after": false,
+          "resolve_pr_number": true,
+          "dependencies": ["03_execute/validate-test-design"],
           "max_retries": 1,
           "session": { "scope": "per_issue" },
           "extra_allowedTools": ["Bash"],

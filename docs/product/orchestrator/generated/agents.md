@@ -76,6 +76,22 @@ Scripted step (two-phase design->build, issue #247): merges the design PR (issue
 
 Scripted step: creates the CODE branch (issue-{N}) and opens a draft PR with 'Closes #{N}' in the body, establishing the GitHub Development sidebar link. Runs after merge-docs-pr publishes the approved design to main (two-phase design->build, issue #247), so the code branch is cut from a main that already carries the latest design. Applies source-issue:{N} label via link-pr-to-issue.sh. Coder commits accumulate in this PR. Idempotent -- exits cleanly if branch and PR already exist. Deterministic; does not invoke Claude CLI. Skipped for spike issues (spikes produce no code to ship). Skipped for epic/blocked issues.
 
+### `03_execute/feature-to-tests`
+
+- **Kind:** script
+- **Phase:** `03_execute`
+- **Script:** `scripts/feature-to-tests.sh`
+
+Scripted step (issue #896, step 3.1): compiles the approved feature files for the change and publishes the concrete case inventory as a structured artefact on the driving issue. Reports source paths, case IDs, and the approved revision. Blocks on invalid Gherkin or case-identity errors. Completes with a note when the issue delivers no pending scenario. Repositories that have not adopted the testing process (no scripts/test.sh or no docs/features/_steps/) complete cleanly with no action.
+
+### `03_execute/validate-test-design`
+
+- **Kind:** script
+- **Phase:** `03_execute`
+- **Script:** `scripts/validate-test-design.sh`
+
+Scripted step (issue #896, step 3.4): verifies every delivered case is present in the feature files, every step resolves to exactly one catalogue entry, and runs the cases on the baseline by case ID overriding the @pending exclusion. Classifies each result: assertion_failure, setup_failure, unreadable_response, error. A setup failure, unreadable response, error, or a new-behaviour case that does not fail with an assertion failure returns to test-writer. On success, removes @pending from exactly the delivered cases and commits; refuses if the diff touches non-@pending lines. Repositories that have not adopted the testing process complete cleanly with no action.
+
 ### `03_execute/coder`
 
 - **Kind:** agent
