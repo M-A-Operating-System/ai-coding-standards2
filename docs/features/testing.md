@@ -423,11 +423,13 @@ Note: an assertion failure is reported as its own named kind and is distinguishe
 | workflow-match | workflow | matches the actual observation | pass |
 | workflow-mismatch | workflow | does not match the actual observation | assertion failure |
 
-## Scenario Outline: Each behaviour-assertion kind reports a named reason when the observation is absent
+## Scenario Outline: Each behaviour-assertion kind reports a named reason when the observation is unreadable
 
 **Given** a workflow test running in the test world with a step that checks the `<kind>` observable
-**When** the observation is empty or missing
+**When** the observation cannot be read, for example a missing file, issue, step or world state
 **Then** the executor reports a named failure reason and not a pass
+
+An empty collection is a readable observation: a count of 0 or an absent check passes, and any other oracle fails as an assertion failure.
 
 | row | kind |
 | --- | --- |

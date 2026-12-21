@@ -1,0 +1,37 @@
+# Supported gh commands and options for orchestrator workflow regression testing.
+# Every command, option, and path pattern the fake gh accepts is listed here.
+# Any call not matching one of these exits non-zero with a named reason.
+# GraphQL calls (path "graphql" or flag --graphql) always fail with a named reason.
+
+# Subcommand: auth
+auth token
+
+# Subcommand: api
+# Supported options (may appear on any api call in any combination):
+#   --jq <expr>         filter output with a jq expression (run by the system jq,
+#                       so any filter the orchestrator uses works; a bad filter or a
+#                       missing jq is rejected with a named reason)
+#   --paginate          return all pages
+#   --method <METHOD>   HTTP method (GET POST PATCH PUT DELETE)
+#   --input <file>      read request body from a file
+api --jq
+api --paginate
+api --method GET
+api --method POST
+api --method PATCH
+api --method PUT
+api --method DELETE
+api --input
+
+# Supported API paths (REST endpoints only, not GraphQL):
+api user
+api repos/{owner}/{repo}/issues
+api repos/{owner}/{repo}/issues/{n}
+api repos/{owner}/{repo}/issues/{n}/comments
+api repos/{owner}/{repo}/issues/{n}/labels
+api repos/{owner}/{repo}/issues/{n}/labels/{name}
+api repos/{owner}/{repo}/issues/{n}/sub_issues
+api repos/{owner}/{repo}/issues/comments/{id}
+api repos/{owner}/{repo}/pulls
+api repos/{owner}/{repo}/pulls/{n}
+api repos/{owner}/{repo}/pulls/{n}/reviews
