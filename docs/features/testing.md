@@ -459,3 +459,45 @@ An empty collection is a readable observation: a count of 0 or an absent check p
 **Given** a workflow test running in the test world with the stub claude on the executable path
 **When** an agent step executes and the stub claude runs
 **Then** the only file the stub claude created is the result.json at the declared path, no other file exists at the end of the run, and the result.json passes the orchestrator's result-schema validation
+
+## Scenario: Drift detected when non-pending scenario has no passing result
+
+**Given** a product test run where a scenario not marked `@pending` has no passing test result recorded
+**When** `check_drift.py` is run against those results
+**Then** `check_drift.py` exits non-zero and names the drifted scenario in its output
+
+## Scenario: Failing test result for a non-pending scenario is reported as drift
+
+**Given** a product test run where a non-pending scenario has a test result recorded as a failure
+**When** `check_drift.py` is run against those results
+**Then** `check_drift.py` exits non-zero and names the drifted scenario in its output
+
+## Scenario: Orphan test detected when product test realizes no scenario
+
+**Given** a product test run where at least one test has no corresponding known scenario
+**When** `check_drift.py` is run against those results
+**Then** `check_drift.py` exits non-zero and names the orphaned test in its output
+
+## Scenario: Unit tests are excluded from drift and orphan checks
+
+**Given** a test run that includes both unit tests and product tests, where a unit test has no scenario mapping
+**When** `check_drift.py` is run against those results
+**Then** `check_drift.py` does not report the unit test as an orphan and exits zero when no product-test drift exists
+
+## Scenario: No drift when all non-pending scenarios have passing results and all tests map to scenarios
+
+**Given** a product test run where every non-pending scenario has at least one passing result and every product test maps to a known scenario
+**When** `check_drift.py` is run against those results
+**Then** `check_drift.py` exits zero
+
+## Scenario: CI job fails when check_drift.py exits non-zero
+
+**Given** a CI workflow that includes `check_drift.py` as a required (failing) job
+**When** `check_drift.py` exits non-zero
+**Then** the CI job reports failure
+
+## Scenario: STD-PROC-032 is removed from the interim ADR exception list
+
+**Given** `adrs/adrs.json` contains an ADR with STD-PROC-032 listed in its authorises_exception_to field
+**When** the implementation of this issue is merged to main
+**Then** no ADR in `adrs/adrs.json` lists STD-PROC-032 in its authorises_exception_to field
