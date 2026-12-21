@@ -501,3 +501,106 @@ An empty collection is a readable observation: a count of 0 or an absent check p
 **Given** `adrs/adrs.json` contains an ADR with STD-PROC-032 listed in its authorises_exception_to field
 **When** the implementation of this issue is merged to main
 **Then** no ADR in `adrs/adrs.json` lists STD-PROC-032 in its authorises_exception_to field
+
+## Scenario: adoption check skips the step in a repository with no test script
+
+**Given** a repository with no `scripts/test.sh`
+**When** `not-adopted.sh` runs
+**Then** it exits with code 0
+
+## Scenario: adoption check skips the step in a repository with no step catalogue
+
+**Given** a repository with no `docs/features/_steps/` directory
+**When** `not-adopted.sh` runs
+**Then** it exits with code 0
+
+## Scenario: adoption check signals the step to run in an adopted repository
+
+**Given** a repository with both `scripts/test.sh` and `docs/features/_steps/`
+**When** `not-adopted.sh` runs
+**Then** it exits with code 1
+
+## Scenario: feature-to-tests publishes the case inventory for valid approved feature files
+
+**Given** an issue whose approved feature files contain valid Gherkin with valid case identities
+**When** `feature-to-tests` runs
+**Then** the step artefact contains the source file paths, case IDs, and approved revision
+
+## Scenario: feature-to-tests blocks on invalid Gherkin
+
+**Given** an issue whose approved feature files contain invalid Gherkin
+**When** `feature-to-tests` runs
+**Then** the step outcome is blocked with a named reason
+
+## Scenario: feature-to-tests blocks on a case-identity error
+
+**Given** an issue whose approved feature files contain a duplicate case ID
+**When** `feature-to-tests` runs
+**Then** the step outcome is blocked with a named reason
+
+## Scenario: feature-to-tests completes with a note when the issue delivers no case
+
+**Given** an issue whose change adds or changes no scenarios
+**When** `feature-to-tests` runs
+**Then** the step completes with a note and changes nothing
+
+## Scenario: validate-test-design blocks when a delivered case is missing from the feature files
+
+**Given** an issue whose build plan names a case that does not appear in the feature files
+**When** `validate-test-design` runs
+**Then** the step outcome is blocked with a named reason
+
+## Scenario: validate-test-design blocks when a step resolves to no catalogue entry
+
+**Given** a delivered case contains a step that matches no catalogue entry
+**When** `validate-test-design` runs
+**Then** the step outcome is blocked with a named reason
+
+## Scenario: validate-test-design blocks when a step matches more than one catalogue entry
+
+**Given** a delivered case contains a step that matches more than one catalogue entry
+**When** `validate-test-design` runs
+**Then** the step outcome is blocked with a named reason
+
+## Scenario: validate-test-design runs pending cases on the baseline when selected by case ID
+
+**Given** an issue whose delivered cases are tagged `@pending` in the feature files
+**When** `validate-test-design` runs the cases by case ID on the baseline
+**Then** each case executes despite its `@pending` tag
+
+## Scenario: validate-test-design returns to test-writer on a baseline setup failure
+
+**Given** a baseline run in which one of the delivered cases encounters a setup failure
+**When** `validate-test-design` evaluates the baseline results
+**Then** the step returns to `test-writer` with the reason
+
+## Scenario: validate-test-design returns to test-writer when a new-behaviour case does not fail with an assertion failure
+
+**Given** a baseline run in which a delivered new-behaviour case does not produce an assertion failure
+**When** `validate-test-design` evaluates the baseline results
+**Then** the step returns to `test-writer` with the reason
+
+## Scenario: validate-test-design returns to test-writer on an unreadable response, fixture failure, or unavailable environment
+
+**Given** a baseline run in which one of the delivered cases encounters an unreadable response, a fixture failure, or an unavailable environment
+**When** `validate-test-design` evaluates the baseline results
+**Then** the step returns to `test-writer` with the reason
+
+## Scenario: validate-test-design records observed and expected values for failing assertions
+
+**Given** a baseline run in which a delivered case fails with an assertion failure
+**When** `validate-test-design` evaluates the baseline results
+**Then** the step records the observed value and the expected value for each failing assertion
+
+## Scenario: validate-test-design removes pending from exactly the delivered cases on success
+
+**Given** all delivered cases have met their baseline expectation, with each new-behaviour case having failed on the baseline with an assertion failure
+**When** `validate-test-design` succeeds
+**Then** `@pending` is removed from exactly the cases the issue delivered
+
+## Scenario: validate-test-design refuses to commit when its diff touches non-pending lines
+
+**Given** `validate-test-design` has completed baseline validation
+**And** its proposed diff to the feature files includes a change to a line other than a `@pending` tag
+**When** `validate-test-design` attempts to commit the feature file changes
+**Then** it refuses with a named reason and makes no commit
