@@ -96,16 +96,16 @@ If the generator exits non-zero, capture its output and write
 After the generator succeeds, inspect which files changed:
 
 ```bash
-git -C "$AI_AGILE_ROOT" status --short tests/product/"$TARGET"/steps/generated/
+git status --short tests/product/"$TARGET"/steps/generated/
 ```
 
 Stage and commit the generated files. If the generator produced no changes (all
 definitions were already up to date), skip the commit and log that.
 
 ```bash
-git -C "$AI_AGILE_ROOT" add tests/product/"$TARGET"/steps/generated/
-git -C "$AI_AGILE_ROOT" diff --cached --stat
-git -C "$AI_AGILE_ROOT" commit -m "test(#$ISSUE_NUMBER): run $TARGET generator for pending cases"
+git add tests/product/"$TARGET"/steps/generated/
+git diff --cached --stat
+git commit -m "test(#$ISSUE_NUMBER): run $TARGET generator for pending cases"
 ```
 
 ## Step 4 -- Add fixtures and executors for new kinds
@@ -133,9 +133,9 @@ Commit any new or changed executor and fixture files as a separate checkpoint
 after the generator commit:
 
 ```bash
-git -C "$AI_AGILE_ROOT" add tests/product/"$TARGET"/fixtures/
-git -C "$AI_AGILE_ROOT" diff --cached --stat
-git -C "$AI_AGILE_ROOT" commit -m "test(#$ISSUE_NUMBER): add fixtures and executors for pending cases"
+git add tests/product/"$TARGET"/fixtures/
+git diff --cached --stat
+git commit -m "test(#$ISSUE_NUMBER): add fixtures and executors for pending cases"
 ```
 
 ## Step 5 -- Add code-backed step functions
@@ -158,9 +158,9 @@ then stop.
 Commit code-backed functions:
 
 ```bash
-git -C "$AI_AGILE_ROOT" add tests/product/"$TARGET"/steps/code_backed/
-git -C "$AI_AGILE_ROOT" diff --cached --stat
-git -C "$AI_AGILE_ROOT" commit -m "test(#$ISSUE_NUMBER): add code-backed step functions"
+git add tests/product/"$TARGET"/steps/code_backed/
+git diff --cached --stat
+git commit -m "test(#$ISSUE_NUMBER): add code-backed step functions"
 ```
 
 ## Step 6 -- Validate and confirm a clean working tree
@@ -178,7 +178,7 @@ current catalogue. Stage and commit any difference before proceeding.
 Confirm the working tree is clean:
 
 ```bash
-git -C "$AI_AGILE_ROOT" status --short
+git status --short
 ```
 
 If any tracked file is modified or untracked files exist under the product test

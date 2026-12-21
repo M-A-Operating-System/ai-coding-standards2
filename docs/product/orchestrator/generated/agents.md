@@ -84,6 +84,13 @@ Scripted step: creates the CODE branch (issue-{N}) and opens a draft PR with 'Cl
 
 Scripted step (issue #896, step 3.1): compiles the approved feature files for the change and publishes the concrete case inventory as a structured artefact on the driving issue. Reports source paths, case IDs, and the approved revision. Blocks on invalid Gherkin or case-identity errors. Completes with a note when the issue delivers no pending scenario. Repositories that have not adopted the testing process (no scripts/test.sh or no docs/features/_steps/) complete cleanly with no action.
 
+### `03_execute/test-writer`
+
+- **Kind:** agent
+- **Phase:** `03_execute`
+
+Agent step (issue #938, req 3.2): runs the repository's configured generator for the pending cases, adds fixtures, executors for new kinds, and code-backed step functions, then commits to the build branch. The target and generator come from this step's parameters block. Blocks with a named reason when a required product decision is absent. Skipped when the repository has not adopted the testing process.
+
 ### `03_execute/validate-test-design`
 
 - **Kind:** script
