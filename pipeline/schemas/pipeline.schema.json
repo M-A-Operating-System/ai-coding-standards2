@@ -583,7 +583,7 @@
 
         "parameters": {
           "type": "object",
-          "description": "Step-level configuration the orchestrator passes to the step as environment variables. Values are opaque strings; the orchestrator gives them no meaning. Used by test-writer (target, generator) and testing (test_scope, test_level, test command).",
+          "description": "Step-level configuration the orchestrator passes to the step as environment variables. Values are opaque strings; the orchestrator gives them no meaning. Used by test-writer (target, generator).",
           "additionalProperties": { "type": "string" }
         },
 

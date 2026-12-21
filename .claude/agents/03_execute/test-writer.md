@@ -192,7 +192,14 @@ git status --short
 ```
 
 If any tracked file is modified or untracked files exist under the product test
-paths, stage and commit them. The working tree must be clean when you return.
+paths, stage them by explicit path and commit only when something is staged:
+
+```bash
+git add tests/product/"$TARGET"/steps/ tests/product/"$TARGET"/fixtures/ tests/product/"$TARGET"/support/
+git diff --cached --quiet || git commit -m "test-writer: add remaining product test support files (#${ISSUE_NUMBER})"
+```
+
+The working tree must be clean when you return.
 
 ## Step 7 -- Write result
 
