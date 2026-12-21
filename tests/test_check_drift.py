@@ -140,6 +140,25 @@ class TestDrift:
         failures = check_drift(features_dir, junit)
         assert not any("drift" in f for f in failures)
 
+    def test_pending_outline_rows_are_not_drift(self, tmp_path):
+        """Rows of a @pending Scenario Outline are excluded from drift (feature_files.py:112)."""
+        features_dir = tmp_path / "features"
+        _write_feature(features_dir, "auth", "login", """\
+            Feature: Login
+              @id:modes
+              @pending
+              Scenario Outline: Access mode
+                Given a <mode> user
+
+                Examples:
+                  | row   | mode  |
+                  | basic | basic |
+                  | admin | admin |
+        """)
+        junit = _write_junit(tmp_path, [])  # no results at all
+        failures = check_drift(features_dir, junit)
+        assert not any("drift" in f for f in failures)
+
 
 class TestOrphan:
     def test_product_test_with_no_scenario_is_orphan(self, tmp_path):
