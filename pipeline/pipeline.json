@@ -300,6 +300,7 @@
           "agent": "03_execute/feature-to-tests",
           "type": "script",
           "script": "scripts/feature-to-tests.sh",
+          "skip_if": "scripts/not-adopted.sh",
           "phase": "03_execute",
           "trigger": {
             "label": "create-pr:complete"
@@ -320,6 +321,7 @@
           "agent": "03_execute/validate-test-design",
           "type": "script",
           "script": "scripts/validate-test-design.sh",
+          "skip_if": "scripts/not-adopted.sh",
           "phase": "03_execute",
           "trigger": {
             "label": "feature-to-tests:complete"
