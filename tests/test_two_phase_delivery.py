@@ -51,14 +51,18 @@ class TestTwoPhaseChain:
         assert a["01_product_docs/merge-docs-pr"].trigger["label"] == "prd-docs-updater:complete"
         # build phase
         assert a["01_product_docs/create-pr"].trigger["label"] == "merge-docs-pr:complete"
-        assert a["03_execute/coder"].trigger["label"] == "create-pr:complete"
+        assert a["03_execute/feature-to-tests"].trigger["label"] == "create-pr:complete"
+        assert a["03_execute/validate-test-design"].trigger["label"] == "feature-to-tests:complete"
+        assert a["03_execute/coder"].trigger["label"] == "validate-test-design:complete"
 
     def test_dependencies_track_the_chain(self):
         a = _agents_by_name()
         assert a["01_product_docs/prd-docs-updater"].dependencies == ["01_product_docs/create-docs-pr"]
         assert a["01_product_docs/merge-docs-pr"].dependencies == ["01_product_docs/prd-docs-updater"]
         assert a["01_product_docs/create-pr"].dependencies == ["01_product_docs/merge-docs-pr"]
-        assert a["03_execute/coder"].dependencies == ["01_product_docs/create-pr"]
+        assert a["03_execute/feature-to-tests"].dependencies == ["01_product_docs/create-pr"]
+        assert a["03_execute/validate-test-design"].dependencies == ["03_execute/feature-to-tests"]
+        assert a["03_execute/coder"].dependencies == ["03_execute/validate-test-design"]
 
     def test_new_steps_are_scripts_pointing_at_real_files(self):
         a = _agents_by_name()
