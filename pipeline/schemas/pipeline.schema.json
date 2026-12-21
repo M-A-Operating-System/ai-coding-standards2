@@ -349,10 +349,6 @@
           "type": "string",
           "description": "Repo-relative path. Required when type is 'script'."
         },
-        "skip_if": {
-          "type": "string",
-          "description": "Repo-relative path to a script whose exit code gates this step: 0 means skip (step is a no-op for this work item), non-zero means run. Wired by the orchestrator once issue #888 ships the skip_if execution support."
-        },
         "model": {
           "type": "string",
           "description": "Which model this step runs on, chosen when the step was declared -- a step does not choose its own model, any more than it chooses its own permissions (AS-1). Agent-type steps only."
