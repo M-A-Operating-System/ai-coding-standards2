@@ -92,8 +92,9 @@ def parse_feature_file(path, root=None):
         scenario_id = _extract_id_tag(tags, path, line)
         examples = scenario.get("examples", [])
 
+        pending = any(t.get("name") == "@pending" for t in tags)
         if not examples:
-            cases.append({"id": f"{prefix}/{scenario_id}"})
+            cases.append({"id": f"{prefix}/{scenario_id}", "pending": pending})
         else:
             for block in examples:
                 header_cells = block.get("tableHeader", {}).get("cells", [])
@@ -111,7 +112,7 @@ def parse_feature_file(path, root=None):
                         raise FeatureFileError(
                             f"{path}:{row_line}: 'row' column value must not be empty"
                         )
-                    cases.append({"id": f"{prefix}/{scenario_id}/{row_value}"})
+                    cases.append({"id": f"{prefix}/{scenario_id}/{row_value}", "pending": pending})
 
     return cases
 

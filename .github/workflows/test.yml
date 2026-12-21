@@ -59,6 +59,10 @@ jobs:
         run: bash scripts/test.sh
       - name: Run integration tests
         run: bash scripts/test.sh tests/integration/
+      - name: Check drift
+        run: |
+          pytest -m "not pending" tests/ --junitxml=test-results.xml -q --tb=no || true
+          python pipeline/check_drift.py --junit test-results.xml --features docs/features/
       - name: Run shell tests
         run: |
           set -euo pipefail
