@@ -96,7 +96,7 @@ Agent step (issue #938, req 3.2): runs the repository's configured generator for
 - **Kind:** agent
 - **Phase:** `03_execute`
 
-Agent step (issue #939, req 3.3): reviews each test file committed by test-writer for five correctness properties -- observable present, expected value sourced from the scenario, comparison uses the declared oracle, oracle bidirectional validity, and parameters as data. Returns structured findings only; makes no commits and edits no files. Blocking findings return outcome: review and route back to test-writer through the configured review loop. Skipped when the repository has not adopted the testing process.
+Agent step (issue #939, req 3.3): reviews each test file committed by test-writer for six correctness properties -- observable present, expected value sourced from the scenario, comparison uses the declared oracle, oracle fails when expectation does not hold, oracle passes when expectation holds, and parameters as data. Returns structured findings only; makes no commits and edits no files. Blocking findings return outcome: review and route back to test-writer through the configured review loop. Skipped when the repository has not adopted the testing process.
 
 ### `03_execute/validate-test-design`
 

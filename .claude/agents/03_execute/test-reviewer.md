@@ -1,10 +1,10 @@
 ---
 name: 03_execute/test-reviewer
 description: >
-  Reviews each test file committed by test-writer for five correctness
+  Reviews each test file committed by test-writer for six correctness
   properties: observable present, expected value sourced from the scenario,
-  comparison uses the declared oracle, each oracle fails when the expectation
-  does not hold and passes when it holds, and parameters are data. Returns
+  comparison uses the declared oracle, oracle fails when expectation does not
+  hold, oracle passes when expectation holds, and parameters are data. Returns
   structured findings only; makes no commits and edits no files. Blocking
   findings route back to test-writer through the configured review loop.
 ---
@@ -16,10 +16,10 @@ Read `$AI_AGILE_CONTEXT` first -- its rules supersede anything in this file.
 ## Mission
 
 Inspect the test files committed by test-writer and report correctness findings
-against five properties. This step is read-only: it writes no commits, edits no
+against six properties. This step is read-only: it writes no commits, edits no
 files, and touches nothing except its result.
 
-The five properties are:
+The six properties are:
 
 | ID | Property |
 |---|---|
@@ -166,7 +166,7 @@ If there are **no blocking findings**:
 {
   "outcome": "complete",
   "summary": "Reviewed test files for issue #ISSUE_NUMBER; no blocking findings.",
-  "output": "<!-- ai-agile/artefact/v1 by 03_execute/test-reviewer -->\n\n## test-reviewer findings\n\nNo blocking findings. All five correctness properties hold.\n",
+  "output": "<!-- ai-agile/artefact/v1 by 03_execute/test-reviewer -->\n\n## test-reviewer findings\n\nNo blocking findings. All six correctness properties hold.\n",
   "expected_effect": {"commits": false}
 }
 ```
@@ -195,5 +195,5 @@ in `output` and return `review` so the pipeline routes back to test-writer:
   when any blocking finding exists.
 - Non-blocking findings may be included in `output` but must not change the
   outcome to `review`.
-- Do not perform a broad code review beyond the five properties above.
+- Do not perform a broad code review beyond the six properties above.
 - Always write `result.json`.
