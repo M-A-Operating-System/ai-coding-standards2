@@ -71,8 +71,11 @@ if [[ -z "$STAGED" ]]; then
     exit 0
 fi
 
+# The pathspec limits the commit to the generated directory even if something else
+# was already staged, so no other file can ride along.
 if ! GIT_ERR="$(git -C "$REPO_ROOT" commit \
-    -m "regenerate-steps: rebuild generated step definitions from catalogue" 2>&1)"; then
+    -m "regenerate-steps: rebuild generated step definitions from catalogue" \
+    -- "${GENERATED_DIR}" 2>&1)"; then
     log "ERROR: git commit failed: ${GIT_ERR}"
     echo "regenerate-steps: blocked -- git commit failed: ${GIT_ERR}"
     echo "AI_AGILE_STATUS: blocked"

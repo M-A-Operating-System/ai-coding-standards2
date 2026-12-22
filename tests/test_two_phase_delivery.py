@@ -588,3 +588,11 @@ def test_regenerate_steps_reports_blocked_when_git_fails():
     assert "git add failed" in text
     assert "git commit failed" in text
     assert text.count("AI_AGILE_STATUS: blocked") >= 3
+
+
+def test_regenerate_steps_commit_is_limited_to_the_generated_directory():
+    """The commit carries a pathspec, so a previously staged file cannot ride along."""
+    from pathlib import Path
+
+    text = (Path(__file__).parent.parent / "scripts" / "regenerate-steps.sh").read_text()
+    assert '-- "${GENERATED_DIR}" 2>&1' in text
