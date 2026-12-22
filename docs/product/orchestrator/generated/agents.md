@@ -126,7 +126,15 @@ Scripted CI gate: polls the GitHub check-runs for the issue PR until all checks 
 - **Kind:** agent
 - **Phase:** `03_execute`
 
-Checks for merge conflicts on the issue PR after CI passes. If the branch is clean, immediately emits complete; self_gates (issue #425) lets that :complete stand as-is with no gate label ever applied, so the pipeline advances to pr-reviewer uninterrupted. If conflicts are found, emits review -- the pipeline pauses at the merge-conflict:approved gate until a human approves the resolution plan, then the coder is re-invoked to apply the agreed resolutions. Skipped for epic/blocked issues.
+Checks for merge conflicts on the issue PR after CI passes. Has write access to product code only; has read access to the product test paths and feature files. If the branch is clean, immediately emits complete; self_gates (issue #425) lets that :complete stand as-is with no gate label ever applied, so the pipeline advances to regenerate-steps and then pr-reviewer uninterrupted. If conflicts are found in generated step definition files, routes to regenerate-steps. Conflicts in a fixture, executor or code-backed step return to test-writer; conflicts in a feature file return to the design gate. All other conflicts emit review -- the pipeline pauses at the merge-conflict:approved gate until a human approves the resolution plan, then the coder is re-invoked to apply the agreed resolutions. Skipped for epic/blocked issues.
+
+### `03_execute/regenerate-steps`
+
+- **Kind:** script
+- **Phase:** `03_execute`
+- **Script:** `scripts/regenerate-steps.sh`
+
+Scripted step (issue #940, req 3.6): triggered by generated step definition conflicts after merge-conflict completes. Runs the step-definition generator for the repository's configured target, regenerates from the current catalogue state, and commits only the generated-steps directory. Completes with a note and commits nothing when the generated files are already up to date. Repositories that have not adopted the testing process (no scripts/test.sh or no docs/features/_steps/) are skipped via skip_if.
 
 ### `03_execute/pr-reviewer`
 

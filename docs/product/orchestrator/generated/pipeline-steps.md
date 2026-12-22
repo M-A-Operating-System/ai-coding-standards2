@@ -51,7 +51,8 @@ authoritative and these tables are a view of it.
 | `03_execute/coder` | agent | `item` | `validate-test-design:complete` | `03_execute/validate-test-design` | -- |
 | `03_execute/ci-gate` | script | `item` | `coder:complete` | `03_execute/coder` | -- |
 | `03_execute/merge-conflict` | agent | `item` | `ci-gate:complete` | `03_execute/ci-gate` | `merge-conflict:approved` |
-| `03_execute/pr-reviewer` | agent | `item` | `merge-conflict:complete` | `03_execute/merge-conflict` | -- |
+| `03_execute/regenerate-steps` | script | `item` | `merge-conflict:complete` | `03_execute/merge-conflict` | -- |
+| `03_execute/pr-reviewer` | agent | `item` | `merge-conflict:complete` | `03_execute/merge-conflict`, `03_execute/regenerate-steps` | -- |
 
 ### Exclusions and retries
 
@@ -72,6 +73,7 @@ authoritative and these tables are a view of it.
 | `03_execute/coder` | `spike` | `epic`, `blocked` | `1` |
 | `03_execute/ci-gate` | `spike` | `epic`, `blocked` | `1` |
 | `03_execute/merge-conflict` | `spike` | `epic`, `blocked` | `1` |
+| `03_execute/regenerate-steps` | `spike` | `epic`, `blocked` | `1` |
 | `03_execute/pr-reviewer` | `spike` | `epic`, `blocked` | `1` |
 
 ### Entitled activities
@@ -93,6 +95,7 @@ authoritative and these tables are a view of it.
 | `03_execute/coder` | `Bash` | `destructive-git-operations`, `repository-safety-bypass`, `sensitive-host-access` | `commit_after=true`, `commits_to="code"` |
 | `03_execute/ci-gate` | -- | -- | -- |
 | `03_execute/merge-conflict` | `Bash(gh api *)`, `Bash(gh pr checks *)`, `Bash(gh pr comment *)`, `Bash(gh run view *)`, `Bash(gh run list *)`, `Bash(git fetch *)` _(+8 more)_ | -- | -- |
+| `03_execute/regenerate-steps` | -- | -- | `commit_after=true`, `commits_to="code"` |
 | `03_execute/pr-reviewer` | `github-read-access` | `github-write-operations` | `commit_after=false` |
 
 ### Deny rule groups: `03_execute/coder`
