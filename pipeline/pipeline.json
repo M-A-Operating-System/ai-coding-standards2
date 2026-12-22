@@ -351,16 +351,41 @@
         },
 
         {
-          "agent": "03_execute/validate-test-design",
-          "type": "script",
-          "script": "scripts/validate-test-design.sh",
-          "skip_if": "scripts/not-adopted.sh",
+          "agent": "03_execute/test-reviewer",
           "phase": "03_execute",
           "trigger": {
             "label": "test-writer:complete"
           },
           "human_gate_after": false,
           "dependencies": ["03_execute/test-writer"],
+          "max_retries": 1,
+          "skip_if": "scripts/not-adopted.sh",
+          "session": { "scope": "per_issue" },
+          "review_loop": {
+            "re_invoke": "03_execute/test-writer",
+            "max_cycles": 2
+          },
+          "exclude_classifications": ["spike"],
+          "exclude_labels": ["epic", "blocked"],
+          "model": "claude-sonnet-4-6",
+          "budgets": { "max_turns": 40 },
+          "stopOnLevel": 1,
+          "expected_effect": { "commits": false },
+          "value_add": "FIRST",
+          "description": "Agent step (issue #939, req 3.3): reviews each test file committed by test-writer for six correctness properties -- observable present, expected value sourced from the scenario, comparison uses the declared oracle, oracle fails when expectation does not hold, oracle passes when expectation holds, and parameters as data. Returns structured findings only; makes no commits and edits no files. Blocking findings return outcome: review and route back to test-writer through the configured review loop. Skipped when the repository has not adopted the testing process."
+        },
+
+        {
+          "agent": "03_execute/validate-test-design",
+          "type": "script",
+          "script": "scripts/validate-test-design.sh",
+          "skip_if": "scripts/not-adopted.sh",
+          "phase": "03_execute",
+          "trigger": {
+            "label": "test-reviewer:complete"
+          },
+          "human_gate_after": false,
+          "dependencies": ["03_execute/test-reviewer"],
           "max_retries": 1,
           "review_loop": {
             "re_invoke": "03_execute/test-writer",

@@ -53,7 +53,8 @@ class TestTwoPhaseChain:
         assert a["01_product_docs/create-pr"].trigger["label"] == "merge-docs-pr:complete"
         assert a["03_execute/feature-to-tests"].trigger["label"] == "create-pr:complete"
         assert a["03_execute/test-writer"].trigger["label"] == "feature-to-tests:complete"
-        assert a["03_execute/validate-test-design"].trigger["label"] == "test-writer:complete"
+        assert a["03_execute/test-reviewer"].trigger["label"] == "test-writer:complete"
+        assert a["03_execute/validate-test-design"].trigger["label"] == "test-reviewer:complete"
         assert a["03_execute/coder"].trigger["label"] == "validate-test-design:complete"
 
     def test_dependencies_track_the_chain(self):
@@ -63,7 +64,8 @@ class TestTwoPhaseChain:
         assert a["01_product_docs/create-pr"].dependencies == ["01_product_docs/merge-docs-pr"]
         assert a["03_execute/feature-to-tests"].dependencies == ["01_product_docs/create-pr"]
         assert a["03_execute/test-writer"].dependencies == ["03_execute/feature-to-tests"]
-        assert a["03_execute/validate-test-design"].dependencies == ["03_execute/test-writer"]
+        assert a["03_execute/test-reviewer"].dependencies == ["03_execute/test-writer"]
+        assert a["03_execute/validate-test-design"].dependencies == ["03_execute/test-reviewer"]
         assert a["03_execute/coder"].dependencies == ["03_execute/validate-test-design"]
 
     def test_validate_test_design_review_loop_reinvokes_test_writer(self):
@@ -524,3 +526,25 @@ def test_test_writer_stages_only_existing_target_directories_and_keeps_check_out
     assert "for d in steps fixtures support; do" in text
     assert '--check 2>&1)"' in text
     assert "2>&1 >/dev/null" not in text
+
+
+def test_test_reviewer_lists_changed_executor_files_when_scoping():
+    """Step 1 shows how to find changed executor files, not only code_backed entries."""
+    from pathlib import Path
+
+    text = (
+        Path(__file__).parent.parent / ".claude" / "agents" / "03_execute" / "test-reviewer.md"
+    ).read_text()
+    assert 'pulls/$PR_NUMBER/files' in text
+    assert "executor|support" in text
+    assert "inconclusive" in text
+
+
+def test_test_reviewer_does_not_depend_on_undeclared_parameters():
+    """The step declares no parameters, so its prompt must not read parameters.TARGET."""
+    from pathlib import Path
+
+    text = (
+        Path(__file__).parent.parent / ".claude" / "agents" / "03_execute" / "test-reviewer.md"
+    ).read_text()
+    assert "parameters.TARGET" not in text
