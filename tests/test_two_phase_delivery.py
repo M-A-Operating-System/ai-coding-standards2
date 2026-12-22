@@ -548,3 +548,51 @@ def test_test_reviewer_does_not_depend_on_undeclared_parameters():
         Path(__file__).parent.parent / ".claude" / "agents" / "03_execute" / "test-reviewer.md"
     ).read_text()
     assert "parameters.TARGET" not in text
+
+
+def test_merge_conflict_prompt_handles_mixed_generated_and_product_conflicts():
+    """Generated-file conflicts alone complete; mixed with product code they go to review."""
+    from pathlib import Path
+
+    text = " ".join((
+        Path(__file__).parent.parent / ".claude" / "agents" / "03_execute" / "merge-conflict.md"
+    ).read_text().split())
+    assert "regenerate-steps" in text
+    assert "see the branching rules below" in text
+    assert "both** generated step definition files and product code files" in text
+    assert "need no hand resolution" in text
+
+
+def test_regenerate_steps_runs_the_generator_under_a_restricted_environment():
+    """The script gives the generator only PATH, not the ambient environment (STD-SEC-022)."""
+    from pathlib import Path
+
+    text = (Path(__file__).parent.parent / "scripts" / "regenerate-steps.sh").read_text()
+    assert text.count('env -i PATH="${PATH}" python3 -I') == 2
+
+
+def test_regenerate_steps_handles_a_missing_generated_directory():
+    """A repository with no generated directory completes instead of failing on git add."""
+    from pathlib import Path
+
+    text = (Path(__file__).parent.parent / "scripts" / "regenerate-steps.sh").read_text()
+    guard = text.index('if [[ ! -d "${GENERATED_DIR}" ]]')
+    assert guard < text.index('git -C "$REPO_ROOT" add "${GENERATED_DIR}"')
+
+
+def test_regenerate_steps_reports_blocked_when_git_fails():
+    """A failing git add or git commit is a named blocked outcome, not a silent exit."""
+    from pathlib import Path
+
+    text = (Path(__file__).parent.parent / "scripts" / "regenerate-steps.sh").read_text()
+    assert "git add failed" in text
+    assert "git commit failed" in text
+    assert text.count("AI_AGILE_STATUS: blocked") >= 3
+
+
+def test_regenerate_steps_commit_is_limited_to_the_generated_directory():
+    """The commit carries a pathspec, so a previously staged file cannot ride along."""
+    from pathlib import Path
+
+    text = (Path(__file__).parent.parent / "scripts" / "regenerate-steps.sh").read_text()
+    assert '-- "${GENERATED_DIR}" 2>&1' in text

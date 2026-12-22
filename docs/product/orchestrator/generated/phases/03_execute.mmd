@@ -7,6 +7,7 @@ flowchart TD
     n_03_execute__coder["coder"]
     n_03_execute__ci_gate("ci-gate")
     n_03_execute__merge_conflict["merge-conflict"]
+    n_03_execute__regenerate_steps("regenerate-steps")
     n_03_execute__pr_reviewer["pr-reviewer"]
     gate__n_03_execute__merge_conflict{"merge-conflict:approved"}
     n_03_execute__merge_conflict --> gate__n_03_execute__merge_conflict
@@ -17,7 +18,9 @@ flowchart TD
     n_03_execute__validate_test_design --> n_03_execute__coder
     n_03_execute__coder --> n_03_execute__ci_gate
     n_03_execute__ci_gate --> n_03_execute__merge_conflict
+    gate__n_03_execute__merge_conflict --> n_03_execute__regenerate_steps
     gate__n_03_execute__merge_conflict --> n_03_execute__pr_reviewer
+    n_03_execute__regenerate_steps --> n_03_execute__pr_reviewer
     n_03_execute__test_reviewer -. review ≤2 .-> n_03_execute__test_writer
     n_03_execute__validate_test_design -. review ≤2 .-> n_03_execute__test_writer
     n_03_execute__ci_gate -. review ≤3 .-> n_03_execute__coder
