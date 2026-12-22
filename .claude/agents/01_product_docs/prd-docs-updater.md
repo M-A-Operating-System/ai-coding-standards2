@@ -98,14 +98,33 @@ already-approved text into its durable, versioned home, not deciding
 whether to approve it.
 
 **Extract the approved scenarios.** Scan the whole PRD (issue body) read in
-Step 1 for every `#### Scenario: {name}` block (its Given/When/Then lines),
-in document order. Do not bound the scan to a single `### Acceptance
-criteria (Gherkin)` heading — prd-writer's Step 6d backfill can place
-scenarios under a heading with that exact title more than once (original
-content plus a later-derived batch), and every occurrence belongs in the
-copy. If the PRD has no `#### Scenario:` blocks at all — e.g. a
-bug/tech-debt/spike PRD with no user-observable scenario — skip the rest of
-this step; there is nothing to copy.
+Step 1 for every scenario, in document order. A scenario is either a
+`#### Scenario: {name}` block (its Given/When/Then lines) or a `Scenario:`
+(or `Scenario Outline:`) inside a fenced code block whose info string is
+`gherkin`, which is how prd-writer writes them now; a PRD may hold both.
+Do not bound the scan to a single `### Acceptance criteria (Gherkin)`
+heading — prd-writer's Step 6d backfill can place scenarios under a heading
+with that exact title more than once (original content plus a later-derived
+batch), and every occurrence belongs in the copy. If the PRD has no
+scenarios at all — e.g. a bug/tech-debt/spike PRD with no user-observable
+scenario — skip the rest of this step; there is nothing to copy.
+
+**Write the scenarios in the feature file's current form.** The feature files
+are still Markdown until they are migrated to `.feature` files, so a scenario
+taken from a `gherkin` block is written as the older form, with the step text
+unchanged: `Scenario: {name}` becomes `## Scenario: {name}`; each
+`Given`, `When`, `Then`, `And` and `But` line becomes a line starting with the
+keyword in bold (`**Given** ...`); a requirement tag such as `@R1` above the
+scenario becomes a trailing `<!-- R1 -->` comment; the `Feature:` line, other
+comments and blank lines are dropped. Do not otherwise change a scenario. A
+scenario already in the older form is copied as it is. This paragraph is
+removed when the migration lands.
+
+**Tag added or changed scenarios `@pending`.** For each scenario that this run
+creates or replaces, add a `<!-- @pending -->` marker line immediately after
+its `## Scenario: {name}` heading. This marks it as designed but not yet
+built, so the build runner can exclude it. Do not add or remove the marker
+on scenarios that already exist and are unchanged by this run.
 
 **Determine the feature slug.** If the issue carries an explicit `feature:`
 label (only present when the project has nominated a label vocabulary per
@@ -136,6 +155,31 @@ have added it. This step only creates, appends, or replaces by slug.
 
 Note which case applied for each scenario (created file / appended /
 replaced) — include it in the summary comment in Steps 4 and 5.
+
+**Merge catalogue entries.** If the PRD contains a `### Step catalogue entries`
+section with a `yaml` fenced block, merge its entries into the catalogue.
+For each entry in the block, search the capability's
+`docs/features/<capability>/_steps/<kind>.yaml` and the shared
+`docs/features/_steps/<kind>.yaml` for a phrase that means the same thing.
+
+- **Phrase not found:** add the entry to the capability's
+  `_steps/<kind>.yaml` (or the shared library for a phrase multiple
+  capabilities will use). Create the directory and file when absent.
+- **Phrase found, unchanged:** leave it; do not write.
+- **Phrase found, changed:** replace the existing entry in place. This is a
+  design change — record it in the summary with the scenario names that use
+  the phrase.
+
+**Re-validate before committing.** After writing the feature file and merging
+catalogue entries, run the step catalogue validator on the written feature file:
+
+```bash
+python pipeline/validate_catalogue.py docs/features/{capability}/{feature-slug}.md
+```
+
+If the validator fails, write `$AI_AGILE_SCRATCH/result.json` with
+`outcome: "blocked"` and a `message` naming the failing phrase and reason.
+Do not commit while the validator fails.
 
 ---
 

@@ -265,10 +265,56 @@ describing it in the abstract:
   it when the issue names one, rather than describing "secure behaviour"
   in the abstract.
 
-#### Scenario: {short imperative name}
-**Given** {precondition as fact about system state}
-**When** {single user action or event, present tense}
-**Then** {observable outcome, present tense, falsifiable}
+Write the scenarios as one fenced code block whose info string is `gherkin`,
+containing a valid Gherkin document, so the approved scenarios can be copied
+verbatim into a `.feature` file. Put the requirement a scenario covers in a
+tag on the line above it (`@R1`). Give every scenario exactly one `@id:` tag
+(kebab-case, unique within the feature), placed on the line above `Scenario:`:
+
+```gherkin
+Feature: {short feature name}
+
+  @R1
+  @id:{scenario-id-kebab-case}
+  Scenario: {short imperative name}
+    Given {precondition as fact about system state}
+    When {single user action or event, present tense}
+    Then {observable outcome, present tense, falsifiable}
+```
+
+Use `And` or `But` for further steps. Use `Scenario Outline:` with an
+`Examples:` table only when the same behaviour is checked with several inputs;
+the `Examples:` table must include a `row` column whose value identifies each
+row uniquely in kebab-case.
+
+After the gherkin block, add a `### Step catalogue entries` section with a
+second fenced block whose info string is `yaml`. For each step in the scenarios,
+search the capability's `docs/features/<capability>/_steps/` and the shared
+`docs/features/_steps/` for an existing phrase that means the same thing. Write
+only entries for phrases that are genuinely new or changed; omit entries for
+existing phrases already in the catalogue. Each new entry follows the format in
+`docs/product/_process/07_step-catalogue.md` section 2.2:
+
+```yaml
+- phrase: {step text with typed parameters}
+  role: precondition | action | observation
+  kind: {observable kind}
+  parameters:
+    {name}: {type}
+  oracle: { observable: {path}, compare: {equals|contains|matches|absent|count|exists}, expected: "{param}" }
+  description: {one sentence in the product's own language}
+```
+
+A `Then` step must map to `role: observation` with a declared oracle. A step
+whose kind has no executor for the repository's targets is a code-backed entry;
+give it a `code_backed` field with the named function and a reason.
+
+**Run the step catalogue validator** (`python pipeline/validate_catalogue.py`)
+on both blocks before signalling review. If the validator reports an unknown
+phrase, an ambiguous match, a missing oracle, or a kind with no executor,
+write `$AI_AGILE_SCRATCH/result.json` with `outcome: "blocked"` and a `message`
+naming the specific phrase, file, and line that failed. Do not request approval
+while the validator fails.
 
 ### Out of scope
 
@@ -397,50 +443,57 @@ Assess existing scenarios against every distinct behavioral requirement. Generat
    split a single behaviour into multiple scenarios to pad the count.
 3. Preserve structural and technical requirements as explicit testable contracts. Do not discard them or force them into artificial user-visible scenarios; validate them with suitable structural, integration, or contract checks.
 4. For each remaining candidate not already covered by an existing scenario,
-   write one `#### Scenario:` block with Given/When/Then. The Then-clause
-   must be falsifiable. Tag each scenario with a trailing comment citing the
-   source requirement for traceability (e.g. `<!-- R24 -->`). When the
-   source states only a behaviour with no explicit precondition, infer the
-   Given from surrounding context using the same technique Step 6 uses when
-   drafting from a looser problem statement.
+   write one `Scenario:` with Given/When/Then, inside the section's
+   `gherkin` block (Step 6 format). The Then-clause must be falsifiable.
+   Give each scenario an `@id:` tag (kebab-case, unique within the feature)
+   and tag it with a Gherkin tag citing the source requirement for
+   traceability (e.g. `@R24`). When the source states only a behaviour with
+   no explicit precondition, infer the Given from surrounding context using
+   the same technique Step 6 uses when drafting from a looser problem
+   statement.
 5. Derive only the smallest set of scenarios that covers supported behavioral requirements. Do not target a minimum or maximum count; never invent requirements to fill a quota.
 6. Record any requirements that require structural or contract checks rather than Gherkin; do not fabricate behavioral scenarios.
 
 **Place the derived scenarios in one section, never a second heading with the
 same title.** If the body already contains a literal `### Acceptance
 criteria (Gherkin)` heading (from a prior prd-writer pass), append the
-derived scenarios inside that same section, after its last existing
-`#### Scenario:` block and before the next `##`/`###` heading — do not
-interleave with, renumber, or open a second `### Acceptance criteria
-(Gherkin)` heading. A duplicate heading would make the PRD's Gherkin
-coverage span two identically-titled sections, and prd-docs-updater's copy
-step reads the PRD as one such section per body.
+derived scenarios inside that same section — inside its `gherkin` block,
+after the last existing scenario and before the closing fence; if the section
+holds only the older `#### Scenario:` blocks, add them in that form, after the
+last one and before the next `##`/`###` heading. An approved or human-authored
+spec is never rewritten into the new form. Do not interleave with, renumber, or
+open a second `### Acceptance criteria (Gherkin)` heading. A duplicate heading
+would make the PRD's Gherkin coverage span two identically-titled sections, and
+prd-docs-updater's copy step reads the PRD as one such section per body.
 
 If the body has no `### Acceptance criteria (Gherkin)` heading yet (the
 stakeholder's existing criteria use a different heading or format), create
-the section fresh at the point in the body immediately following that
-existing acceptance-criteria content.
+the section fresh, in the Step 6 `gherkin` format, at the point in the body
+immediately following that existing acceptance-criteria content.
 
-Mark the derived scenarios with the label below so they stay distinguishable
+Mark the derived scenarios with the comment below so they stay distinguishable
 from human-authored ones sharing the same section:
 
-```markdown
-*Derived by prd-writer from requirements above.*
+```gherkin
+  # Derived by prd-writer from requirements above.
 
-#### Scenario: {short imperative name}
-**Given** {precondition as fact about system state}
-**When** {single user action or event, present tense}
-**Then** {observable outcome, present tense, falsifiable}
-<!-- R1 -->
+  @R1
+  @id:{scenario-id-kebab-case}
+  Scenario: {short imperative name}
+    Given {precondition as fact about system state}
+    When {single user action or event, present tense}
+    Then {observable outcome, present tense, falsifiable}
 ```
 
-The section label ("Derived by prd-writer") distinguishes machine-derived
-scenarios from human-authored content.
+The comment ("Derived by prd-writer") distinguishes machine-derived
+scenarios from human-authored content. In a section that holds only the older
+`#### Scenario:` blocks, use the italic line `*Derived by prd-writer from
+requirements above.*` before them and a trailing `<!-- R1 -->` comment on each.
 
 **Coverage self-check (mandatory, before Step 9 — run unconditionally, regardless of the existing scenario count):** List every
 requirement tag enumerated in step 1 above, and against each one, check
-explicitly whether it is actually cited across *all* `#### Scenario:` blocks
-in the body — pre-existing and just-derived alike. Do this tag by tag; do
+explicitly whether it is actually cited across *all* scenarios
+in the body (`@R` tags and older `<!-- R -->` comments alike) — pre-existing and just-derived alike. Do this tag by tag; do
 not conclude coverage is complete without having checked every tag
 individually. A behavioral requirement enumerated but cited by no scenario is a gap. Technical or structural requirements may instead be covered by explicit contract/structural checks and must remain in the issue.
 For each gap:
