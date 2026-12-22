@@ -179,11 +179,11 @@ CHECK_ERR="$(python3 -I "$AI_AGILE_ROOT/$GENERATOR" --target "$TARGET" --check 2
   command`), the generator does not implement `--check`. Log a warning
   that the idempotency check was skipped for this generator, and continue
   without attempting a recovery commit.
-- Otherwise the committed generated files do not match the current catalogue.
-  Stage the generated step definitions explicitly with
-  `git add tests/product/"$TARGET"/steps/generated/` and commit only if
-  `git diff --cached --quiet` reports staged changes; when nothing is staged
-  the tree is already in sync, so log that and continue.
+- Otherwise `--check` failed for a reason other than a missing flag. Step 3
+  already ran the generator and committed its output, so the generated files
+  should match the catalogue. Write `outcome: "blocked"` with a message that
+  includes `CHECK_ERR`, so a person can see whether the generator crashed or the
+  files really diverge, then stop. Do not stage or commit anything to recover.
 
 Confirm the working tree is clean:
 

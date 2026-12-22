@@ -500,3 +500,15 @@ def test_test_writer_commit_snippets_skip_an_empty_index():
     commits = [ln for ln in text.splitlines() if "git commit -m" in ln]
     assert len(commits) == 4
     assert all("git diff --cached --quiet ||" in ln for ln in commits), commits
+
+
+def test_test_writer_blocks_on_an_unexplained_check_failure():
+    """A --check failure that is not a missing flag blocks with the error text."""
+    from pathlib import Path
+
+    text = " ".join((
+        Path(__file__).parent.parent / ".claude" / "agents" / "03_execute" / "test-writer.md"
+    ).read_text().split())
+    assert "failed for a reason other than a missing flag" in text
+    assert "includes `CHECK_ERR`" in text
+    assert "Do not stage or commit anything to recover" in text
