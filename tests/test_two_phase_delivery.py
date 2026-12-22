@@ -578,3 +578,13 @@ def test_regenerate_steps_handles_a_missing_generated_directory():
     text = (Path(__file__).parent.parent / "scripts" / "regenerate-steps.sh").read_text()
     guard = text.index('if [[ ! -d "${GENERATED_DIR}" ]]')
     assert guard < text.index('git -C "$REPO_ROOT" add "${GENERATED_DIR}"')
+
+
+def test_regenerate_steps_reports_blocked_when_git_fails():
+    """A failing git add or git commit is a named blocked outcome, not a silent exit."""
+    from pathlib import Path
+
+    text = (Path(__file__).parent.parent / "scripts" / "regenerate-steps.sh").read_text()
+    assert "git add failed" in text
+    assert "git commit failed" in text
+    assert text.count("AI_AGILE_STATUS: blocked") >= 3

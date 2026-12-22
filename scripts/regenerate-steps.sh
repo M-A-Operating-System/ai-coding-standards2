@@ -56,7 +56,12 @@ if [[ ! -d "${GENERATED_DIR}" ]]; then
     echo "AI_AGILE_STATUS: complete"
     exit 0
 fi
-git -C "$REPO_ROOT" add "${GENERATED_DIR}"
+if ! GIT_ERR="$(git -C "$REPO_ROOT" add "${GENERATED_DIR}" 2>&1)"; then
+    log "ERROR: git add failed: ${GIT_ERR}"
+    echo "regenerate-steps: blocked -- git add failed: ${GIT_ERR}"
+    echo "AI_AGILE_STATUS: blocked"
+    exit 0
+fi
 STAGED=$(git -C "$REPO_ROOT" diff --cached --name-only 2>/dev/null || true)
 
 if [[ -z "$STAGED" ]]; then
@@ -66,7 +71,12 @@ if [[ -z "$STAGED" ]]; then
     exit 0
 fi
 
-git -C "$REPO_ROOT" commit \
-    -m "regenerate-steps: rebuild generated step definitions from catalogue"
+if ! GIT_ERR="$(git -C "$REPO_ROOT" commit \
+    -m "regenerate-steps: rebuild generated step definitions from catalogue" 2>&1)"; then
+    log "ERROR: git commit failed: ${GIT_ERR}"
+    echo "regenerate-steps: blocked -- git commit failed: ${GIT_ERR}"
+    echo "AI_AGILE_STATUS: blocked"
+    exit 0
+fi
 log "committed regenerated step definitions"
 echo "AI_AGILE_STATUS: complete"
