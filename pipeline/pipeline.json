@@ -509,7 +509,7 @@
           "stopOnLevel": 2,
           "expected_effect": { "commits": true },
           "value_add": "NEVER",
-          "description": "Scripted step (issue #940, req 3.6): triggered by generated step definition conflicts after merge-conflict completes. Runs the step-definition generator for the repository's configured target, regenerates from the current catalogue state, and commits only the generated-steps directory. Completes with a note and commits nothing when the generated files are already up to date. Repositories that have not adopted the testing process (no scripts/test.sh or no docs/features/_steps/) are skipped via skip_if."
+          "description": "Scripted step (issue #940, req 3.6): runs after merge-conflict:complete; exits without committing when the generated step definitions are already up to date, and rebuilds them from the catalogue when they are stale. Runs the step-definition generator for the repository's configured target, regenerates from the current catalogue state, and commits only the generated-steps directory. Completes with a note and commits nothing when the generated files are already up to date. Repositories that have not adopted the testing process (no scripts/test.sh or no docs/features/_steps/) are skipped via skip_if."
         },
 
         {

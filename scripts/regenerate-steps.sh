@@ -20,9 +20,12 @@ GENERATED_DIR="${REPO_ROOT}/tests/product/python/steps/generated"
 
 log() { echo "regenerate-steps: $*" >&2; }
 
+# STD-SEC-022: generate_steps.py is local file I/O and reads no credentials, so it
+# runs under an empty environment with only PATH (to find python3).
+
 # Check whether regeneration is needed; generator exits non-zero when stale.
 EXIT_CODE=0
-python3 -I "${SCRIPT_DIR}/generate_steps.py" --target python --check >/dev/null 2>&1 \
+env -i PATH="${PATH}" python3 -I "${SCRIPT_DIR}/generate_steps.py" --target python --check >/dev/null 2>&1 \
     || EXIT_CODE=$?
 
 if [[ "$EXIT_CODE" -eq 0 ]]; then
@@ -37,7 +40,7 @@ log "regenerating step definitions from catalogue"
 ERR_FILE="$(mktemp "${AI_AGILE_SCRATCH:-${TMPDIR:-/tmp}}/regenerate-steps-err.XXXXXX")"
 trap 'rm -f "${ERR_FILE}"' EXIT
 
-if ! python3 -I "${SCRIPT_DIR}/generate_steps.py" --target python 2>"${ERR_FILE}"; then
+if ! env -i PATH="${PATH}" python3 -I "${SCRIPT_DIR}/generate_steps.py" --target python 2>"${ERR_FILE}"; then
     ERR="$(cat "${ERR_FILE}" 2>/dev/null || true)"
     log "ERROR: generator failed: ${ERR}"
     echo "regenerate-steps: blocked -- generator failed: ${ERR}"

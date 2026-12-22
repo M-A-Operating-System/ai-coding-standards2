@@ -557,6 +557,15 @@ def test_merge_conflict_prompt_handles_mixed_generated_and_product_conflicts():
     text = " ".join((
         Path(__file__).parent.parent / ".claude" / "agents" / "03_execute" / "merge-conflict.md"
     ).read_text().split())
+    assert "regenerate-steps" in text
     assert "see the branching rules below" in text
     assert "both** generated step definition files and product code files" in text
     assert "need no hand resolution" in text
+
+
+def test_regenerate_steps_runs_the_generator_under_a_restricted_environment():
+    """The script gives the generator only PATH, not the ambient environment (STD-SEC-022)."""
+    from pathlib import Path
+
+    text = (Path(__file__).parent.parent / "scripts" / "regenerate-steps.sh").read_text()
+    assert text.count('env -i PATH="${PATH}" python3 -I') == 2
