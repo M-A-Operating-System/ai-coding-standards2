@@ -488,3 +488,15 @@ def test_test_writer_states_its_write_boundary_and_pdd_gate_return():
     assert "Write only to the product test paths" in text
     assert "Never write to product code" in text
     assert "the work to the PDD gate" in " ".join(text.split())
+
+
+def test_test_writer_commit_snippets_skip_an_empty_index():
+    """Each commit snippet is guarded so a no-op generator run does not fail the commit."""
+    from pathlib import Path
+
+    text = (
+        Path(__file__).parent.parent / ".claude" / "agents" / "03_execute" / "test-writer.md"
+    ).read_text()
+    commits = [ln for ln in text.splitlines() if "git commit -m" in ln]
+    assert len(commits) == 4
+    assert all("git diff --cached --quiet ||" in ln for ln in commits), commits

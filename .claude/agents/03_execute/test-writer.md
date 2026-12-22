@@ -105,7 +105,7 @@ definitions were already up to date), skip the commit and log that.
 ```bash
 git add tests/product/"$TARGET"/steps/generated/
 git diff --cached --stat
-git commit -m "test(#$ISSUE_NUMBER): run $TARGET generator for pending cases"
+git diff --cached --quiet || git commit -m "test(#$ISSUE_NUMBER): run $TARGET generator for pending cases"
 ```
 
 ## Step 4 -- Add fixtures and executors for new kinds
@@ -136,7 +136,7 @@ after the generator commit:
 ```bash
 git add tests/product/"$TARGET"/fixtures/
 git diff --cached --stat
-git commit -m "test(#$ISSUE_NUMBER): add fixtures and executors for pending cases"
+git diff --cached --quiet || git commit -m "test(#$ISSUE_NUMBER): add fixtures and executors for pending cases"
 ```
 
 ## Step 5 -- Add code-backed step functions
@@ -161,7 +161,7 @@ Commit code-backed functions:
 ```bash
 git add tests/product/"$TARGET"/steps/code_backed/
 git diff --cached --stat
-git commit -m "test(#$ISSUE_NUMBER): add code-backed step functions"
+git diff --cached --quiet || git commit -m "test(#$ISSUE_NUMBER): add code-backed step functions"
 ```
 
 ## Step 6 -- Validate and confirm a clean working tree
@@ -174,8 +174,9 @@ CHECK_ERR="$(python3 -I "$AI_AGILE_ROOT/$GENERATOR" --target "$TARGET" --check 2
 ```
 
 - If `CHECK_RC` is 0, the generated files match the catalogue.
-- If it is non-zero and `CHECK_ERR` mentions `unrecognized arguments` or
-  `invalid choice`, the generator does not implement `--check`. Log a warning
+- If it is non-zero and `CHECK_ERR` mentions an unknown flag (`unrecognized
+  arguments`, `invalid choice`, `No such option`, `Unknown option` or `Unknown
+  command`), the generator does not implement `--check`. Log a warning
   that the idempotency check was skipped for this generator, and continue
   without attempting a recovery commit.
 - Otherwise the committed generated files do not match the current catalogue.
