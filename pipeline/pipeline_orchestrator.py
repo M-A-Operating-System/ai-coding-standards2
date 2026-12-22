@@ -268,6 +268,7 @@ class AgentDef:
     expected_effect: dict = field(default_factory=dict)  # {"commits": bool, "creates_issues": bool} — what this step is supposed to change (MI-6)
     allowed_labels: dict = field(default_factory=dict)    # {"add": [...], "remove": [...]} — label patterns this step may request
     stop_on_level: int = 1  # halt eligibility when the active stop level >= this value (pipeline.json: stopOnLevel); default 1 when omitted
+    parameters: dict = field(default_factory=dict)  # step-level key-value pairs injected as env vars into the agent subprocess (issue #938)
 
     @property
     def label_key(self) -> str:
@@ -660,6 +661,7 @@ def _steps_from_flows(raw: dict) -> list[AgentDef]:
                 allowed_labels=dict(entry.get("allowed_labels") or {}),
                 stop_on_level=int(entry.get("stopOnLevel", 1)),
                 epic_integration_after=bool(entry.get("epic_integration_after", False)),
+                parameters=dict(entry.get("parameters") or {}),
             ))
     return agents
 
@@ -4758,6 +4760,9 @@ def invoke_agent(
         ai_agile_root=cwd,
         flow_env=flow_env if flow_env is not None else _flow_context_env(agent_def, work_item),
     )
+    # Declared parameters never replace a variable the orchestrator set itself.
+    for _key, _value in agent_def.parameters.items():
+        agent_env.setdefault(_key, _value)
 
     # Run the declared "before" scripts. Inside invoke_agent, so each retry gets
     # its own setup -- an attempt must never read the previous attempt's files.
@@ -9112,12 +9117,16 @@ def _run_print_prompt(args) -> None:
             **_related_work_item_env(gh, agent_def, work_item),
         },
     )
+    for _key, _value in agent_def.parameters.items():
+        env.setdefault(_key, _value)
     env["AI_AGILE_EXECUTION_MODE"] = "interactive"
 
     # Export only the named keys -- see PRINT_PROMPT_ENV_KEYS. The names of the
     # keys left out are still reported so a consumer can tell the difference
     # between "not needed" and "not shown"; only their values are withheld.
-    printable_env = {k: env[k] for k in PRINT_PROMPT_ENV_KEYS if k in env}
+    printable_env = {
+        k: env[k] for k in (*PRINT_PROMPT_ENV_KEYS, *agent_def.parameters) if k in env
+    }
     omitted = sorted(k for k in env if k not in printable_env)
 
     output = {

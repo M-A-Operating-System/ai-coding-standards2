@@ -52,7 +52,8 @@ class TestTwoPhaseChain:
         # build phase
         assert a["01_product_docs/create-pr"].trigger["label"] == "merge-docs-pr:complete"
         assert a["03_execute/feature-to-tests"].trigger["label"] == "create-pr:complete"
-        assert a["03_execute/validate-test-design"].trigger["label"] == "feature-to-tests:complete"
+        assert a["03_execute/test-writer"].trigger["label"] == "feature-to-tests:complete"
+        assert a["03_execute/validate-test-design"].trigger["label"] == "test-writer:complete"
         assert a["03_execute/coder"].trigger["label"] == "validate-test-design:complete"
 
     def test_dependencies_track_the_chain(self):
@@ -61,8 +62,23 @@ class TestTwoPhaseChain:
         assert a["01_product_docs/merge-docs-pr"].dependencies == ["01_product_docs/prd-docs-updater"]
         assert a["01_product_docs/create-pr"].dependencies == ["01_product_docs/merge-docs-pr"]
         assert a["03_execute/feature-to-tests"].dependencies == ["01_product_docs/create-pr"]
-        assert a["03_execute/validate-test-design"].dependencies == ["03_execute/feature-to-tests"]
+        assert a["03_execute/test-writer"].dependencies == ["03_execute/feature-to-tests"]
+        assert a["03_execute/validate-test-design"].dependencies == ["03_execute/test-writer"]
         assert a["03_execute/coder"].dependencies == ["03_execute/validate-test-design"]
+
+    def test_validate_test_design_review_loop_reinvokes_test_writer(self):
+        a = _agents_by_name()
+        assert a["03_execute/validate-test-design"].review_loop == {
+            "re_invoke": "03_execute/test-writer",
+            "max_cycles": 2,
+        }
+
+    def test_test_writer_parameters_are_parsed(self):
+        a = _agents_by_name()
+        assert a["03_execute/test-writer"].parameters == {
+            "TARGET": "python",
+            "GENERATOR": "scripts/generate_steps.py",
+        }
 
     def test_new_steps_are_scripts_pointing_at_real_files(self):
         a = _agents_by_name()
@@ -446,3 +462,65 @@ class TestSubIssueBaseBranch:
         wi = WorkItem(number=200, kind="issue", title="t",
                       labels={"parent-issue:100"}, url="u")
         assert po.flow_base_branch(self._coder_def(), wi) == "issue-100"
+
+
+def test_test_writer_instructions_stage_explicit_paths_only():
+    """The agent's own steps never tell it to run `git add -A`, which its rules forbid."""
+    import re
+    from pathlib import Path
+
+    text = (
+        Path(__file__).parent.parent / ".claude" / "agents" / "03_execute" / "test-writer.md"
+    ).read_text()
+    stage_commands = re.findall(r"`?git add [^`\n]*", text)
+    offenders = [c for c in stage_commands if re.search(r"git add (-A|\.)(\s|`|$)", c)
+                 and "never use" not in text[max(0, text.find(c) - 60): text.find(c)]]
+    assert offenders == [], offenders
+
+
+def test_test_writer_states_its_write_boundary_and_pdd_gate_return():
+    """The agent says where it may write and where a missing decision goes."""
+    from pathlib import Path
+
+    text = (
+        Path(__file__).parent.parent / ".claude" / "agents" / "03_execute" / "test-writer.md"
+    ).read_text()
+    assert "Write only to the product test paths" in text
+    assert "Never write to product code" in text
+    assert "the work to the PDD gate" in " ".join(text.split())
+
+
+def test_test_writer_commit_snippets_skip_an_empty_index():
+    """Each commit snippet is guarded so a no-op generator run does not fail the commit."""
+    from pathlib import Path
+
+    text = (
+        Path(__file__).parent.parent / ".claude" / "agents" / "03_execute" / "test-writer.md"
+    ).read_text()
+    commits = [ln for ln in text.splitlines() if "git commit -m" in ln]
+    assert all("git diff --cached --quiet ||" in ln for ln in commits), commits
+
+
+def test_test_writer_blocks_on_an_unexplained_check_failure():
+    """A --check failure that is not a missing flag blocks with the error text."""
+    from pathlib import Path
+
+    text = " ".join((
+        Path(__file__).parent.parent / ".claude" / "agents" / "03_execute" / "test-writer.md"
+    ).read_text().split())
+    assert "failed for a reason other than a missing flag" in text
+    assert "includes `CHECK_ERR`" in text
+    assert "Do not stage or commit anything to recover" in text
+
+
+def test_test_writer_stages_only_existing_target_directories_and_keeps_check_output():
+    """support/ is staged with fixtures when present, and --check output is not discarded."""
+    from pathlib import Path
+
+    text = (
+        Path(__file__).parent.parent / ".claude" / "agents" / "03_execute" / "test-writer.md"
+    ).read_text()
+    assert "for d in fixtures support; do" in text
+    assert "for d in steps fixtures support; do" in text
+    assert '--check 2>&1)"' in text
+    assert "2>&1 >/dev/null" not in text

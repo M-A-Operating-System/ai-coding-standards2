@@ -318,10 +318,7 @@
         },
 
         {
-          "agent": "03_execute/validate-test-design",
-          "type": "script",
-          "script": "scripts/validate-test-design.sh",
-          "skip_if": "scripts/not-adopted.sh",
+          "agent": "03_execute/test-writer",
           "phase": "03_execute",
           "trigger": {
             "label": "feature-to-tests:complete"
@@ -329,6 +326,46 @@
           "human_gate_after": false,
           "dependencies": ["03_execute/feature-to-tests"],
           "max_retries": 1,
+          "skip_if": "scripts/not-adopted.sh",
+          "parameters": {
+            "TARGET": "python",
+            "GENERATOR": "scripts/generate_steps.py"
+          },
+          "session": { "scope": "per_issue" },
+          "extra_allowedTools": [
+            "Bash(git add *)",
+            "Bash(git commit *)",
+            "Bash(git status *)",
+            "Bash(git diff *)",
+            "Bash(python3 *)"
+          ],
+          "git_ops": { "commit_after": true, "commits_to": "code" },
+          "exclude_classifications": ["spike"],
+          "exclude_labels": ["epic", "blocked"],
+          "model": "claude-sonnet-4-6",
+          "budgets": { "max_turns": 60 },
+          "stopOnLevel": 1,
+          "expected_effect": { "commits": true },
+          "value_add": "FIRST",
+          "description": "Agent step (issue #938, req 3.2): runs the repository's configured generator for the pending cases, adds fixtures, executors for new kinds, and code-backed step functions, then commits to the build branch. The target and generator come from this step's parameters block. Blocks with a named reason when a required product decision is absent. Skipped when the repository has not adopted the testing process."
+        },
+
+        {
+          "agent": "03_execute/validate-test-design",
+          "type": "script",
+          "script": "scripts/validate-test-design.sh",
+          "skip_if": "scripts/not-adopted.sh",
+          "phase": "03_execute",
+          "trigger": {
+            "label": "test-writer:complete"
+          },
+          "human_gate_after": false,
+          "dependencies": ["03_execute/test-writer"],
+          "max_retries": 1,
+          "review_loop": {
+            "re_invoke": "03_execute/test-writer",
+            "max_cycles": 2
+          },
           "exclude_classifications": ["spike"],
           "exclude_labels": ["epic", "blocked"],
           "git_ops": { "commit_after": true, "commits_to": "code" },
