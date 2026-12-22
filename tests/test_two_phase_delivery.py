@@ -548,3 +548,15 @@ def test_test_reviewer_does_not_depend_on_undeclared_parameters():
         Path(__file__).parent.parent / ".claude" / "agents" / "03_execute" / "test-reviewer.md"
     ).read_text()
     assert "parameters.TARGET" not in text
+
+
+def test_merge_conflict_prompt_handles_mixed_generated_and_product_conflicts():
+    """Generated-file conflicts alone complete; mixed with product code they go to review."""
+    from pathlib import Path
+
+    text = " ".join((
+        Path(__file__).parent.parent / ".claude" / "agents" / "03_execute" / "merge-conflict.md"
+    ).read_text().split())
+    assert "see the branching rules below" in text
+    assert "both** generated step definition files and product code files" in text
+    assert "need no hand resolution" in text

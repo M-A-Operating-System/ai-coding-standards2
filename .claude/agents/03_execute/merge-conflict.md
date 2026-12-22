@@ -259,7 +259,7 @@ gate respectively.
 
 | Conflicting file type | Route |
 |-----------------------|-------|
-| Generated step definition (`tests/product/python/steps/generated/*.py`, first line is the generated-file marker) | Route to `regenerate-steps` — do not resolve by hand; flag this in the output and emit `complete` via self_gates so the pipeline advances automatically to the `regenerate-steps` script step |
+| Generated step definition (`tests/product/python/steps/generated/*.py`, first line is the generated-file marker) | Route to `regenerate-steps` — do not resolve by hand; flag this in the output. Whether to emit `complete` depends on the other conflicts: see the branching rules below |
 | Fixture, executor, or code-backed step (`tests/product/python/steps/`, `tests/support/`) | Route to `test-writer` — flag in the output that the conflict must be resolved by re-invoking `test-writer` |
 | Feature file (`docs/features/`) | Route to the design gate — flag in the output that the conflict must go through the design review gate |
 | Product code (all other paths) | Assess below and provide a resolution recommendation |
@@ -267,6 +267,12 @@ gate respectively.
 If **all** conflicts are in generated step definition files: emit `complete`
 (self_gates allows this) with an output note describing the generated-file
 conflicts and stating that `regenerate-steps` will rebuild them automatically.
+
+If conflicts include **both** generated step definition files and product code
+files, and none in a fixture, executor, code-backed step, or feature file: emit
+`review` with a resolution plan for the product code conflicts, and note in the
+output that the generated step definition conflicts will be rebuilt
+automatically by `regenerate-steps` and need no hand resolution.
 
 If **any** conflict is in a fixture, executor, code-backed step, or feature
 file: emit `review` with the resolution plan describing the routing. Do not
