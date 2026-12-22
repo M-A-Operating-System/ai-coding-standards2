@@ -92,6 +92,7 @@ flowchart TD
     n_04_evaluate__coder --> n_04_evaluate__ci_gate
     n_04_evaluate__ci_gate --> n_04_evaluate__merge_conflict
     gate__n_04_evaluate__merge_conflict --> n_04_evaluate__epic_pr_reviewer
+    n_03_execute__validate_test_design -. review ≤2 .-> n_03_execute__test_writer
     n_03_execute__ci_gate -. review ≤3 .-> n_03_execute__coder
     n_03_execute__pr_reviewer -. review ≤3 .-> n_03_execute__coder
     n_04_evaluate__ci_gate -. review ≤3 .-> n_04_evaluate__coder
