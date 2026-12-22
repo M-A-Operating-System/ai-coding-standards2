@@ -119,7 +119,8 @@ If a required executor is missing:
 1. Check whether the issue's design explains what the new kind does and what
    its observable is. If the design is absent or ambiguous, write
    `outcome: "blocked"` with a message that names the missing kind and the
-   catalogue entry that requires it, then stop.
+   catalogue entry that requires it, then stop. A blocked outcome here returns
+   the work to the PDD gate, where the missing or ambiguous decision is settled.
 2. If the design is clear, implement the executor for the new kind following the
    existing executor library's conventions: one executor per kind, observe
    through the real interface, distinguish assertion failure from setup failure
@@ -228,6 +229,9 @@ needed), write:
 ## Rules
 
 - Never edit generated files by hand. Run the generator; let it write them.
+- Write only to the product test paths: generated and code-backed step
+  definitions, fixtures, and executor support under `tests/product/$TARGET/`.
+  Never write to product code.
 - Never change product source code, feature files, or the catalogue.
 - Stage explicit paths only; never use `git add .` or `git add -A`.
 - Inspect `git diff --cached` before every commit.

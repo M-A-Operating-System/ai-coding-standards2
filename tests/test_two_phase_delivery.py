@@ -476,3 +476,15 @@ def test_test_writer_instructions_stage_explicit_paths_only():
     offenders = [c for c in stage_commands if re.search(r"git add (-A|\.)(\s|`|$)", c)
                  and "never use" not in text[max(0, text.find(c) - 60): text.find(c)]]
     assert offenders == [], offenders
+
+
+def test_test_writer_states_its_write_boundary_and_pdd_gate_return():
+    """The agent says where it may write and where a missing decision goes."""
+    from pathlib import Path
+
+    text = (
+        Path(__file__).parent.parent / ".claude" / "agents" / "03_execute" / "test-writer.md"
+    ).read_text()
+    assert "Write only to the product test paths" in text
+    assert "Never write to product code" in text
+    assert "the work to the PDD gate" in " ".join(text.split())
