@@ -83,8 +83,8 @@ Identify the product test files committed by test-writer. Focus on:
 - `tests/product/<target>/steps/generated/` (generated step definitions)
 - `tests/product/<target>/steps/code_backed/` (code-backed step functions)
 
-Determine the target from the step's `parameters.TARGET` environment variable
-or by inspecting which paths exist under `tests/product/`.
+Determine the target by inspecting which directories exist under
+`tests/product/`; this step declares no `parameters` of its own.
 
 Read the relevant test files and the matching catalogue entries under
 `docs/features/_steps/`.

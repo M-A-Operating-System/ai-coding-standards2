@@ -538,3 +538,13 @@ def test_test_reviewer_lists_changed_executor_files_when_scoping():
     assert 'pulls/$PR_NUMBER/files' in text
     assert "executor|support" in text
     assert "inconclusive" in text
+
+
+def test_test_reviewer_does_not_depend_on_undeclared_parameters():
+    """The step declares no parameters, so its prompt must not read parameters.TARGET."""
+    from pathlib import Path
+
+    text = (
+        Path(__file__).parent.parent / ".claude" / "agents" / "03_execute" / "test-reviewer.md"
+    ).read_text()
+    assert "parameters.TARGET" not in text
