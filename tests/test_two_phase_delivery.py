@@ -511,3 +511,16 @@ def test_test_writer_blocks_on_an_unexplained_check_failure():
     assert "failed for a reason other than a missing flag" in text
     assert "includes `CHECK_ERR`" in text
     assert "Do not stage or commit anything to recover" in text
+
+
+def test_test_writer_stages_only_existing_target_directories_and_keeps_check_output():
+    """support/ is staged with fixtures when present, and --check output is not discarded."""
+    from pathlib import Path
+
+    text = (
+        Path(__file__).parent.parent / ".claude" / "agents" / "03_execute" / "test-writer.md"
+    ).read_text()
+    assert "for d in fixtures support; do" in text
+    assert "for d in steps fixtures support; do" in text
+    assert '--check 2>&1)"' in text
+    assert "2>&1 >/dev/null" not in text

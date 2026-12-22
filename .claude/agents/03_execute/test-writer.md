@@ -134,7 +134,9 @@ Commit any new or changed executor and fixture files as a separate checkpoint
 after the generator commit:
 
 ```bash
-git add tests/product/"$TARGET"/fixtures/
+for d in fixtures support; do
+  if [ -d "tests/product/$TARGET/$d" ]; then git add "tests/product/$TARGET/$d/"; fi
+done
 git diff --cached --stat
 git diff --cached --quiet || git commit -m "test(#$ISSUE_NUMBER): add fixtures and executors for pending cases"
 ```
@@ -170,7 +172,7 @@ Confirm the generator output matches the current catalogue (CI will fail if
 they diverge):
 
 ```bash
-CHECK_ERR="$(python3 -I "$AI_AGILE_ROOT/$GENERATOR" --target "$TARGET" --check 2>&1 >/dev/null)" && CHECK_RC=0 || CHECK_RC=$?
+CHECK_ERR="$(python3 -I "$AI_AGILE_ROOT/$GENERATOR" --target "$TARGET" --check 2>&1)" && CHECK_RC=0 || CHECK_RC=$?
 ```
 
 - If `CHECK_RC` is 0, the generated files match the catalogue.
@@ -195,7 +197,9 @@ If any tracked file is modified or untracked files exist under the product test
 paths, stage them by explicit path and commit only when something is staged:
 
 ```bash
-git add tests/product/"$TARGET"/steps/ tests/product/"$TARGET"/fixtures/ tests/product/"$TARGET"/support/
+for d in steps fixtures support; do
+  if [ -d "tests/product/$TARGET/$d" ]; then git add "tests/product/$TARGET/$d/"; fi
+done
 git diff --cached --quiet || git commit -m "test-writer: add remaining product test support files (#${ISSUE_NUMBER})"
 ```
 
