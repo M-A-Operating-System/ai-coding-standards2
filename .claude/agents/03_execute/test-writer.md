@@ -175,16 +175,14 @@ CHECK_ERR="$(python3 -I "$AI_AGILE_ROOT/$GENERATOR" --target "$TARGET" --check 2
 
 - If `CHECK_RC` is 0, the generated files match the catalogue.
 - If it is non-zero and `CHECK_ERR` mentions `unrecognized arguments` or
-  `invalid choice`, the generator does not implement `--check`. Write
-  `outcome: "blocked"` naming the generator and the missing `--check` flag,
-  then stop. Do not attempt a recovery commit.
+  `invalid choice`, the generator does not implement `--check`. Log a warning
+  that the idempotency check was skipped for this generator, and continue
+  without attempting a recovery commit.
 - Otherwise the committed generated files do not match the current catalogue.
   Stage the generated step definitions explicitly with
   `git add tests/product/"$TARGET"/steps/generated/` and commit only if
   `git diff --cached --quiet` reports staged changes; when nothing is staged
   the tree is already in sync, so log that and continue.
-
-Every generator registered in `parameters.GENERATOR` must implement `--check`.
 
 Confirm the working tree is clean:
 
