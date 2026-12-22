@@ -54,7 +54,19 @@ gh api "repos/$REPO/issues/$ISSUE_NUMBER/comments" --paginate \
 
 Also check whether a code-backed step or executor is in scope by looking for
 `code_backed` entries in the case inventory or any executor file changed in
-the branch relative to its base.
+the branch relative to its base. List the changed files of the pull request:
+
+```bash
+PR_NUMBER="$(gh api "repos/$REPO/pulls?head=${REPO%%/*}:issue-$ISSUE_NUMBER&state=open&per_page=1" --jq '.[0].number // empty')"
+if [ -n "$PR_NUMBER" ]; then
+  gh api "repos/$REPO/pulls/$PR_NUMBER/files" --paginate \
+    --jq '.[] | select(.filename | test("^tests/product/.*(executor|support)")) | .filename'
+fi
+```
+
+Any file listed counts as a changed executor. When there is no pull request or
+the listing fails, treat the executor check as inconclusive and rely on the
+`code_backed` entries alone.
 
 If neither a code-backed step nor an executor is in scope for this issue,
 write `outcome: "complete"` with
