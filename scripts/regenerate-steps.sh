@@ -48,7 +48,14 @@ if ! env -i PATH="${PATH}" python3 -I "${SCRIPT_DIR}/generate_steps.py" --target
     exit 0
 fi
 
-# Stage only the generated-steps directory -- nothing else.
+# Stage only the generated-steps directory -- nothing else. An adopted repository
+# with no generated files yet has no such directory, so there is nothing to stage.
+if [[ ! -d "${GENERATED_DIR}" ]]; then
+    log "no generated step definitions directory after regeneration; nothing to commit"
+    echo "regenerate-steps: no generated step definitions directory; no commits needed"
+    echo "AI_AGILE_STATUS: complete"
+    exit 0
+fi
 git -C "$REPO_ROOT" add "${GENERATED_DIR}"
 STAGED=$(git -C "$REPO_ROOT" diff --cached --name-only 2>/dev/null || true)
 

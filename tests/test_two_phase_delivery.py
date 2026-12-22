@@ -569,3 +569,12 @@ def test_regenerate_steps_runs_the_generator_under_a_restricted_environment():
 
     text = (Path(__file__).parent.parent / "scripts" / "regenerate-steps.sh").read_text()
     assert text.count('env -i PATH="${PATH}" python3 -I') == 2
+
+
+def test_regenerate_steps_handles_a_missing_generated_directory():
+    """A repository with no generated directory completes instead of failing on git add."""
+    from pathlib import Path
+
+    text = (Path(__file__).parent.parent / "scripts" / "regenerate-steps.sh").read_text()
+    guard = text.index('if [[ ! -d "${GENERATED_DIR}" ]]')
+    assert guard < text.index('git -C "$REPO_ROOT" add "${GENERATED_DIR}"')
