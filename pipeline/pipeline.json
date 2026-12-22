@@ -362,10 +362,6 @@
           "human_gate_after": false,
           "dependencies": ["03_execute/test-writer"],
           "max_retries": 1,
-          "review_loop": {
-            "re_invoke": "03_execute/test-writer",
-            "max_cycles": 2
-          },
           "exclude_classifications": ["spike"],
           "exclude_labels": ["epic", "blocked"],
           "git_ops": { "commit_after": true, "commits_to": "code" },

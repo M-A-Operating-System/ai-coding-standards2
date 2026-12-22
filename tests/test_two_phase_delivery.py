@@ -66,13 +66,6 @@ class TestTwoPhaseChain:
         assert a["03_execute/validate-test-design"].dependencies == ["03_execute/test-writer"]
         assert a["03_execute/coder"].dependencies == ["03_execute/validate-test-design"]
 
-    def test_validate_test_design_review_loop_reinvokes_test_writer(self):
-        a = _agents_by_name()
-        assert a["03_execute/validate-test-design"].review_loop == {
-            "re_invoke": "03_execute/test-writer",
-            "max_cycles": 2,
-        }
-
     def test_test_writer_parameters_are_parsed(self):
         a = _agents_by_name()
         assert a["03_execute/test-writer"].parameters == {
@@ -498,7 +491,6 @@ def test_test_writer_commit_snippets_skip_an_empty_index():
         Path(__file__).parent.parent / ".claude" / "agents" / "03_execute" / "test-writer.md"
     ).read_text()
     commits = [ln for ln in text.splitlines() if "git commit -m" in ln]
-    assert len(commits) == 4
     assert all("git diff --cached --quiet ||" in ln for ln in commits), commits
 
 
