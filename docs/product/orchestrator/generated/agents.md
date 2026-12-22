@@ -91,6 +91,13 @@ Scripted step (issue #896, step 3.1): compiles the approved feature files for th
 
 Agent step (issue #938, req 3.2): runs the repository's configured generator for the pending cases, adds fixtures, executors for new kinds, and code-backed step functions, then commits to the build branch. The target and generator come from this step's parameters block. Blocks with a named reason when a required product decision is absent. Skipped when the repository has not adopted the testing process.
 
+### `03_execute/test-reviewer`
+
+- **Kind:** agent
+- **Phase:** `03_execute`
+
+Agent step (issue #939, req 3.3): reviews each test file committed by test-writer for five correctness properties -- observable present, expected value sourced from the scenario, comparison uses the declared oracle, oracle bidirectional validity, and parameters as data. Returns structured findings only; makes no commits and edits no files. Blocking findings return outcome: review and route back to test-writer through the configured review loop. Skipped when the repository has not adopted the testing process.
+
 ### `03_execute/validate-test-design`
 
 - **Kind:** script
