@@ -249,9 +249,32 @@ Parse the conflict hunks to extract:
 
 ## Step 4 — Assess each conflict
 
-For each conflicting file, read the full file content via the PR diff (or
-`gh api repos/$REPO/contents/{path}?ref=$HEAD_BRANCH` if more context is
-needed) and assess:
+**Access scope:** This agent resolves conflicts in product code only. It has
+read access to the product test paths (`tests/product/`) and feature files
+(`docs/features/`) for context, but must not resolve or rewrite conflicts in
+those protected paths — their resolution is owned by test-writer or the design
+gate respectively.
+
+**Route by file type before assessing anything else:**
+
+| Conflicting file type | Route |
+|-----------------------|-------|
+| Generated step definition (`tests/product/python/steps/generated/*.py`, first line is the generated-file marker) | Route to `regenerate-steps` — do not resolve by hand; flag this in the output and emit `complete` via self_gates so the pipeline advances automatically to the `regenerate-steps` script step |
+| Fixture, executor, or code-backed step (`tests/product/python/steps/`, `tests/support/`) | Route to `test-writer` — flag in the output that the conflict must be resolved by re-invoking `test-writer` |
+| Feature file (`docs/features/`) | Route to the design gate — flag in the output that the conflict must go through the design review gate |
+| Product code (all other paths) | Assess below and provide a resolution recommendation |
+
+If **all** conflicts are in generated step definition files: emit `complete`
+(self_gates allows this) with an output note describing the generated-file
+conflicts and stating that `regenerate-steps` will rebuild them automatically.
+
+If **any** conflict is in a fixture, executor, code-backed step, or feature
+file: emit `review` with the resolution plan describing the routing. Do not
+attempt to resolve those conflicts yourself.
+
+For each product code conflicting file, read the full file content via the PR
+diff (or `gh api repos/$REPO/contents/{path}?ref=$HEAD_BRANCH` if more context
+is needed) and assess:
 
 1. **What the ours side is trying to do** — infer from the PR's stated goal
    (issue title / body) and the surrounding code context.
@@ -265,8 +288,6 @@ needed) and assess:
      overwritten.
    - `Manual merge` — both sides contain intentional changes that must be
      reconciled line-by-line; provide a suggested merged form.
-   - `Delete (generated)` — the file is auto-generated; re-running the
-     generator after merge will produce the correct output.
 
 **Hard rule — never discard the primary deliverable:** If a file is central to
 what this PR was created to deliver (new functions, refactored logic, the core
@@ -274,7 +295,7 @@ change described in the issue), `Accept Theirs` on that file would silently
 erase the PR's work. In that case, always choose `Manual merge` — reconcile
 both sides line-by-line and provide the merged form explicitly.
 
-Assign a **priority** to each conflict:
+Assign a **priority** to each product code conflict:
 
 | Priority | When to use |
 |----------|-------------|
