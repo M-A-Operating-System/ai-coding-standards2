@@ -632,3 +632,27 @@ def test_prd_writer_blocks_a_design_with_no_falsifiable_then_clause():
     ).read_text().split())
     assert "Block when the design is untestable" in text
     assert "no falsifiable Then-clause can be derived" in text
+
+
+def test_pr_reviewer_cites_the_blocking_tests_classes_by_standard_id():
+    """The 06 s5.4 finding classes are in the prompt and cite real STD IDs."""
+    from pathlib import Path
+
+    text = " ".join((
+        Path(__file__).parent.parent / ".claude" / "agents" / "03_execute" / "pr-reviewer.md"
+    ).read_text().split())
+    assert "Blocking tests findings" in text
+    assert "Pending case not delivered** (`STD-PROC-035`)" in text
+    assert "Protected path modified by coder** (`STD-TEST-017`)" in text
+    assert "cite `06 s5.4` in `standard`" not in text
+
+
+def test_prd_writer_validator_call_names_a_feature_file():
+    """validate_catalogue.py needs a feature file, so the prompt writes the draft to scratch."""
+    from pathlib import Path
+
+    text = (
+        Path(__file__).parent.parent / ".claude" / "agents" / "01_product_docs" / "prd-writer.md"
+    ).read_text()
+    assert "validate_catalogue.py --root" in text
+    assert "draft.feature" in text

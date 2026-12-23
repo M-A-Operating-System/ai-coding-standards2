@@ -132,7 +132,7 @@ CAPABILITY="$(gh api "repos/$REPO/issues/$ISSUE_NUMBER/labels" --jq '[.[].name |
 
 If `CAPABILITY` is empty, write `$AI_AGILE_SCRATCH/result.json` with
 `outcome: "blocked"` and a `message` that names the missing `capability:` label,
-and stop without writing any file. Otherwise create the capability folder when
+and stop without writing any feature file or catalogue entry. Otherwise create the capability folder when
 absent (`mkdir -p docs/features/$CAPABILITY`). The target file is
 `docs/features/{capability}/{slug}.feature`.
 

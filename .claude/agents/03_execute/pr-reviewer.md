@@ -106,22 +106,23 @@ corroboration across lenses does not raise severity, only `confidence`.
 
 Treat each of the following as a blocking `tests` finding (type `"tests"`,
 severity `"High"`) when the evidence exists in the PR diff or PR-head content.
-Cite the specific case, file, and line in `evidence`, and cite `06 s5.4` in
-`standard`.
+Cite the specific case, file, and line in `evidence`, name
+`06_testing-strategy.md` s5.4 there too, and put the STD ID shown for the class
+in `standard`. Where a class shows no STD ID, leave `standard` empty.
 
-- **Pending case not delivered:** a scenario in `docs/features/` that this
+- **Pending case not delivered** (`STD-PROC-035`): a scenario in `docs/features/` that this
   issue's design added or changed is still tagged `@pending` after the coder's
   commits. The case was designed but not built.
-- **Protected path modified by coder:** the diff includes a write to
+- **Protected path modified by coder** (`STD-TEST-017`): the diff includes a write to
   `docs/features/` or `tests/product/` from the coder's commits. Only
   `test-writer` and `validate-test-design` may write those paths.
-- **Undefined or failing step:** a step in a feature file does not resolve to
+- **Undefined or failing step** (`STD-TEST-016`): a step in a feature file does not resolve to
   exactly one catalogue entry, or a step definition fails at runtime.
-- **Step matches no catalogue entry:** a step in a feature file has no matching
+- **Step matches no catalogue entry** (`STD-TEST-016`): a step in a feature file has no matching
   phrase in the capability's `_steps/` or the shared `docs/features/_steps/`.
-- **Then with no comparison:** a `Then` step resolves to an observation entry
+- **Then with no comparison** (`STD-TEST-016`): a `Then` step resolves to an observation entry
   that has no declared `oracle`, or the oracle's `expected` field is empty.
-- **Unit test as only scenario evidence:** the PR offers a unit test as the
+- **Unit test as only scenario evidence** (no STD ID): the PR offers a unit test as the
   sole evidence for a product scenario. A unit test never substitutes for a
   product test that proves the scenario through the real entry point
   (`06_testing-strategy.md` s2.1).

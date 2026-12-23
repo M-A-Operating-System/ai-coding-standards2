@@ -317,8 +317,22 @@ A `Then` step must map to `role: observation` with a declared oracle. A step
 whose kind has no executor for the repository's targets is a code-backed entry;
 give it a `code_backed` field with the named function and a reason.
 
-**Run the step catalogue validator** (`python pipeline/validate_catalogue.py`)
-on both blocks before signalling review. If the validator reports an unknown
+**Run the step catalogue validator** on both blocks before signalling review.
+The validator reads files, so write the drafts to scratch first, on top of a
+copy of the existing catalogue:
+
+```bash
+CAP="${CAPABILITY:-draft}"
+DRAFT="${AI_AGILE_SCRATCH:-/tmp}/catalogue-draft"
+python3 -c "import shutil, sys; shutil.copytree('docs/features', sys.argv[1], dirs_exist_ok=True)" "$DRAFT/docs/features"
+# Write the gherkin block to $DRAFT/docs/features/$CAP/draft.feature and each
+# new catalogue entry to $DRAFT/docs/features/$CAP/_steps/<kind>.yaml (the
+# Write tool creates the folders).
+python pipeline/validate_catalogue.py --root "$DRAFT/docs/features" \
+  "$DRAFT/docs/features/$CAP/draft.feature"
+```
+
+If the validator reports an unknown
 phrase, an ambiguous match, a missing oracle, or a kind with no executor,
 write `$AI_AGILE_SCRATCH/result.json` with `outcome: "blocked"` and a `message`
 naming the specific phrase, file, and line that failed. Do not request approval
