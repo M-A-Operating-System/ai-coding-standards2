@@ -604,3 +604,99 @@ An empty collection is a readable observation: a count of 0 or an absent check p
 **And** its proposed diff to the feature files includes a change to a line other than a `@pending` tag
 **When** `validate-test-design` attempts to commit the feature file changes
 **Then** it refuses with a named reason and makes no commit
+
+## Scenario: Report tested revision, case ID, runner, outcome, failure reason, case selection, case version, and both revisions
+
+**Given** a PR branch exists with the testing step configured with `test_scope` and `test_level` in `parameters`
+**When** the testing step executes
+**Then** the result contains the tested revision, the case IDs, the runner, the outcome for each case, and the failure reason for each failing case, and records the case selection, the case or pack version, and the baseline and candidate implementation revisions
+
+## Scenario: Pass configured parameters to scripts/test.sh
+
+**Given** the testing step has `test_scope` "pipeline" and `test_level` "lite" in `parameters`
+**When** the testing step executes
+**Then** `scripts/test.sh` is invoked with `test_scope` "pipeline" and `test_level` "lite"
+
+## Scenario: Return assertion failures to the coder
+
+**Given** the testing step runs and `scripts/test.sh` reports assertion failures
+**When** the testing step evaluates the exit
+**Then** the testing step returns a "review" outcome directed to the coder, with the failing case IDs and failure reasons
+
+## Scenario: Block on infrastructure errors
+
+**Given** the testing step runs and `scripts/test.sh` exits due to an infrastructure error
+**When** the testing step evaluates the exit
+**Then** the testing step returns a "blocked" outcome naming the infrastructure error
+
+## Scenario: Enhancement baseline all fail with assertion failure, candidate passes and regression stays green
+
+**Given** the PR is classified as an enhancement and the testing step runs the new behaviour cases on the baseline
+**When** the testing step evaluates the baseline and candidate results
+**Then** every new behaviour case fails with an assertion failure on the baseline, every new behaviour case passes on the candidate, and existing regression coverage remains green
+
+## Scenario: Enhancement case that passes on the baseline is sent back to the test-writer
+
+**Given** the PR is classified as an enhancement and a new behaviour case passes on the baseline
+**When** the testing step evaluates the baseline results
+**Then** the testing step returns a "review" outcome directing the case back to the test-writer
+
+## Scenario: Bug regression test fails on both baseline runs and passes on the candidate
+
+**Given** the PR is classified as a bug and the testing step runs the revert-the-fix check
+**When** the testing step evaluates the baseline and candidate results
+**Then** the regression test fails with an assertion failure on both the first and second baseline runs and passes on the candidate
+
+## Scenario: Bug test that does not reproduce on the second baseline run is sent back for review
+
+**Given** the PR is classified as a bug and the regression test fails on the first baseline run but not the second
+**When** the testing step evaluates the baseline results
+**Then** the testing step returns a "review" outcome directing the test back for review
+
+## Scenario: Security functional pack passes on both baseline and candidate
+
+**Given** the PR is classified as a security flaw and the testing step runs the functional pack on both revisions
+**When** the testing step evaluates the baseline and candidate results
+**Then** the functional pack passes on both the baseline and the candidate
+
+## Scenario: Baseline result records failure type
+
+**Given** the testing step runs baseline cases
+**When** a baseline case fails
+**Then** the step records the failure type as one of: assertion failure, setup failure, unreadable response, or execution error
+
+## Scenario: Non-assertion baseline failure blocks the step
+
+**Given** the testing step runs baseline cases and a case fails with a failure type other than assertion failure
+**When** the testing step evaluates the baseline result
+**Then** the step returns a "blocked" outcome naming the failure type
+
+## Scenario: Count scenarios in a native Gherkin fenced block
+
+**Given** a PDD body contains a fenced block with info string "gherkin" holding three scenarios
+**When** `calculate_pdd_measurements.py` processes the PDD
+**Then** it reports a scenario count of 3
+
+## Scenario: Fall back to the existing format when no fenced gherkin block is present
+
+**Given** a PDD body has no fenced "gherkin" block but has acceptance criteria in the existing Scenario format
+**When** `calculate_pdd_measurements.py` processes the PDD
+**Then** it reports a scenario count derived from the existing format
+
+## Scenario: Ignore a fenced block with a non-gherkin info string
+
+**Given** a PDD body contains a fenced block with info string "yaml" and a fenced block with info string "gherkin" holding two scenarios
+**When** `calculate_pdd_measurements.py` processes the PDD
+**Then** it counts only the scenarios from the "gherkin" block and reports a scenario count of 2
+
+## Scenario: A comment inside a gherkin fence does not end the section
+
+**Given** a PDD body contains a fenced "gherkin" block with a `#` comment between the first and second scenario
+**When** `calculate_pdd_measurements.py` processes the PDD
+**Then** it counts all scenarios in the block including those after the comment
+
+## Scenario: Count Given, When, Then, And, and But steps
+
+**Given** a PDD body contains a fenced "gherkin" block holding one scenario with a Given, a When, a Then, an And, and a But step
+**When** `calculate_pdd_measurements.py` processes the PDD
+**Then** it reports a step count of 5
