@@ -52,20 +52,22 @@ make_worktree() {
 
 # ── result classification ─────────────────────────────────────────────────────
 
-# Sets FAILURE_TYPE: pass | assertion_failure | setup_failure | execution_error
+# Sets FAILURE_TYPE: pass | assertion_failure | setup_failure | unreadable_response | execution_error
 classify_exit() {
     local exit_code="$1" output="$2"
     if [[ "$exit_code" -eq 0 ]]; then
         FAILURE_TYPE="pass"
     elif [[ "$exit_code" -eq 1 ]]; then
-        if echo "$output" | grep -qE "^(FAILED |tests/.*FAILED|ERROR )"; then
-            if echo "$output" | grep -qE "^FAILED "; then
-                FAILURE_TYPE="assertion_failure"
-            else
-                FAILURE_TYPE="setup_failure"
-            fi
-        else
+        if echo "$output" | grep -qE "^FAILED "; then
             FAILURE_TYPE="assertion_failure"
+        elif echo "$output" | grep -qE "^(ERROR |tests/.*ERROR)"; then
+            FAILURE_TYPE="setup_failure"
+        elif echo "$output" | grep -qE "passed|failed|error|PASSED|FAILED|ERROR"; then
+            # pytest produced recognisable summary output but no leading FAILED/ERROR lines
+            FAILURE_TYPE="assertion_failure"
+        else
+            # exit 1 with no recognisable test output -- cannot interpret results
+            FAILURE_TYPE="unreadable_response"
         fi
     else
         FAILURE_TYPE="execution_error"
@@ -262,14 +264,22 @@ gh api --method POST "repos/${REPO}/issues/${PR_NUMBER}/comments" \
 FINAL_STATUS="complete"
 STATUS_REASON=""
 
-if [[ "$CANDIDATE_FAILURE_TYPE" == "execution_error" ]]; then
+if [[ "$CANDIDATE_FAILURE_TYPE" == "execution_error" ||
+      "$CANDIDATE_FAILURE_TYPE" == "unreadable_response" ]]; then
     FINAL_STATUS="blocked"
-    STATUS_REASON="candidate infrastructure error (exit ${CANDIDATE_EXIT})"
+    STATUS_REASON="candidate infrastructure error: ${CANDIDATE_FAILURE_TYPE} (exit ${CANDIDATE_EXIT})"
 elif [[ "$BASELINE_STATUS" == "ran" &&
         ("$BASELINE_FAILURE_TYPE" == "execution_error" ||
-         "$BASELINE_FAILURE_TYPE" == "setup_failure") ]]; then
+         "$BASELINE_FAILURE_TYPE" == "setup_failure" ||
+         "$BASELINE_FAILURE_TYPE" == "unreadable_response") ]]; then
     FINAL_STATUS="blocked"
     STATUS_REASON="baseline infrastructure error: ${BASELINE_FAILURE_TYPE}"
+elif [[ "$BASELINE2_STATUS" == "ran" &&
+        ("$BASELINE2_FAILURE_TYPE" == "execution_error" ||
+         "$BASELINE2_FAILURE_TYPE" == "setup_failure" ||
+         "$BASELINE2_FAILURE_TYPE" == "unreadable_response") ]]; then
+    FINAL_STATUS="blocked"
+    STATUS_REASON="baseline-2 infrastructure error: ${BASELINE2_FAILURE_TYPE}"
 elif [[ "$CANDIDATE_FAILURE_TYPE" == "assertion_failure" ||
         "$CANDIDATE_FAILURE_TYPE" == "setup_failure" ]]; then
     FINAL_STATUS="review"
@@ -289,6 +299,9 @@ elif [[ "$CLASSIFICATION" == "bug" && "$BASELINE_STATUS" == "ran" ]]; then
     elif [[ "$BASELINE_FAILURE_TYPE" != "assertion_failure" ]]; then
         FINAL_STATUS="blocked"
         STATUS_REASON="baseline non-assertion failure: ${BASELINE_FAILURE_TYPE}"
+    elif [[ "$BASELINE2_STATUS" == "ran" && "$BASELINE2_FAILURE_TYPE" != "assertion_failure" ]]; then
+        FINAL_STATUS="blocked"
+        STATUS_REASON="baseline-2 non-assertion failure: ${BASELINE2_FAILURE_TYPE}"
     fi
 elif [[ "$CLASSIFICATION" == "security" && "$BASELINE_STATUS" == "ran" ]]; then
     if [[ "$BASELINE_FAILURE_TYPE" != "pass" ]]; then
