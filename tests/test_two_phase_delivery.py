@@ -717,3 +717,14 @@ def test_adr_005_still_excuses_the_standards_that_step_3_9_removes():
     adr = next(a for a in entries if a.get("id") == "ADR-005")
     assert "STD-PROC-035" in adr["authorises_exception_to"]
     assert "STD-TEST-017" in adr["authorises_exception_to"]
+
+
+def test_pr_reviewer_tests_section_handles_a_missing_artefact_and_adr_exceptions():
+    """No silent no-op without the artefact, and ADR exceptions downgrade a class."""
+    from pathlib import Path
+
+    text = " ".join((
+        Path(__file__).parent.parent / ".claude" / "agents" / "03_execute" / "pr-reviewer.md"
+    ).read_text().split())
+    assert "pending cases could not be scoped" in text
+    assert "downgrades that class to Informational" in text

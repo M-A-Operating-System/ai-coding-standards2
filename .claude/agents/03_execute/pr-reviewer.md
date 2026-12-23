@@ -109,6 +109,9 @@ severity `"High"`) when the evidence exists in the PR diff or PR-head content.
 Cite the specific case, file, and line in `evidence`, name
 `06_testing-strategy.md` s5.4 there too, and put the STD ID shown for the class
 in `standard`. Where a class shows no STD ID, leave `standard` empty.
+An ADR that lists a class's standard in `authorises_exception_to` (ADR-005 currently
+covers `STD-PROC-035` and `STD-TEST-017`) downgrades that class to Informational
+for as long as the exception stands.
 
 - **Pending case not delivered** (`STD-PROC-035`): a scenario in `docs/features/` that this
   issue's design added or changed is still tagged `@pending` after the coder's
@@ -116,7 +119,9 @@ in `standard`. Where a class shows no STD ID, leave `standard` empty.
   Identify the scenarios that belong to this issue from the artefact that
   `03_execute/feature-to-tests` posts on the issue (it lists the pending case IDs
   in scope), found among the issue comments you already retrieved; flag only those
-  that are still `@pending` at the PR head.
+  that are still `@pending` at the PR head. If no such artefact exists, say so in
+  an informational finding ("pending cases could not be scoped") rather than
+  skipping the check silently.
 - **Protected path modified by coder** (`STD-TEST-017`): the diff includes a write to
   `docs/features/` or `tests/product/` from the coder's commits. Only
   `test-writer` and `validate-test-design` may write those paths.
