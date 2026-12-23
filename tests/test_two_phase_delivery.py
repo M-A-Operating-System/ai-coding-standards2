@@ -680,7 +680,7 @@ def test_prd_docs_updater_keeps_its_tagging_merge_and_revalidation_contract():
     ).read_text().split())
     assert "Tag added or changed scenarios `@pending`" in text
     assert "Merge catalogue entries" in text
-    assert 'python pipeline/validate_catalogue.py "docs/features/$CAPABILITY/$FEATURE.feature"' in text
+    assert 'python3 pipeline/validate_catalogue.py "docs/features/$CAPABILITY/$FEATURE.feature"' in text
     assert "{feature-slug}" not in text
 
 

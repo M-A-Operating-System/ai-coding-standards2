@@ -343,7 +343,7 @@ python3 -c "import shutil, sys; shutil.copytree('docs/features', sys.argv[1], di
 # Write the gherkin block to $DRAFT/docs/features/$CAP/draft.feature and each
 # new catalogue entry to $DRAFT/docs/features/$CAP/_steps/<kind>.yaml (the
 # Write tool creates the folders).
-python pipeline/validate_catalogue.py --root "$DRAFT/docs/features" \
+python3 pipeline/validate_catalogue.py --root "$DRAFT/docs/features" \
   "$DRAFT/docs/features/$CAP/draft.feature"
 ```
 

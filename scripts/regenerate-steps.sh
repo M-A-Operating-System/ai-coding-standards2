@@ -24,8 +24,11 @@ log() { echo "regenerate-steps: $*" >&2; }
 # runs under an empty environment with only PATH (to find python3).
 
 # Check whether regeneration is needed; generator exits non-zero when stale.
+# Capture stderr only (stdout carries the stale-files list; stderr carries
+# flag-not-found errors from argparse or unexpected crashes).
+CHECK_ERR=""
 EXIT_CODE=0
-env -i PATH="${PATH}" python3 -I "${SCRIPT_DIR}/generate_steps.py" --target python --check >/dev/null 2>&1 \
+CHECK_ERR="$(env -i PATH="${PATH}" python3 -I "${SCRIPT_DIR}/generate_steps.py" --target python --check 2>&1 >/dev/null)" \
     || EXIT_CODE=$?
 
 if [[ "$EXIT_CODE" -eq 0 ]]; then
@@ -33,6 +36,20 @@ if [[ "$EXIT_CODE" -eq 0 ]]; then
     echo "regenerate-steps: generated step definitions are up to date; no commits needed"
     echo "AI_AGILE_STATUS: complete"
     exit 0
+fi
+
+# A non-zero exit from --check is normally "stale" (stderr empty, stale list on stdout).
+# If stderr is non-empty, disambiguate: unknown-flag means --check is not implemented
+# (warn and proceed); anything else is a generator crash (block with the error).
+if [[ -n "${CHECK_ERR}" ]]; then
+    if echo "${CHECK_ERR}" | grep -qiE "unrecognized arguments|invalid choice|No such option|Unknown option|Unknown command"; then
+        log "WARNING: generator does not support --check; skipping idempotency verification, proceeding to regeneration"
+    else
+        log "ERROR: --check failed: ${CHECK_ERR}"
+        echo "regenerate-steps: blocked -- --check failed: ${CHECK_ERR}"
+        echo "AI_AGILE_STATUS: blocked"
+        exit 0
+    fi
 fi
 
 # Regeneration needed -- rebuild from the current catalogue state.
