@@ -618,7 +618,8 @@ def test_prd_docs_updater_writes_into_the_capability_folder_and_blocks_without_a
         Path(__file__).parent.parent / ".claude" / "agents" / "01_product_docs"
         / "prd-docs-updater.md"
     ).read_text().split())
-    assert "docs/features/{capability}/{slug}.feature" in text
+    assert "docs/features/{capability}/{feature}.feature" in text
+    assert "{capability}/{slug}.feature" not in text
     assert "docs/features/{slug}.feature" not in text
     assert "names the missing `capability:` label" in text
 
@@ -656,3 +657,13 @@ def test_prd_writer_validator_call_names_a_feature_file():
     ).read_text()
     assert "validate_catalogue.py --root" in text
     assert "draft.feature" in text
+
+
+def test_pr_reviewer_says_how_to_scope_pending_cases_to_the_issue():
+    """The pending-case finding names how to tell this issue's scenarios from others."""
+    from pathlib import Path
+
+    text = " ".join((
+        Path(__file__).parent.parent / ".claude" / "agents" / "03_execute" / "pr-reviewer.md"
+    ).read_text().split())
+    assert "prd-docs-updater commits created or changed in the diff" in text

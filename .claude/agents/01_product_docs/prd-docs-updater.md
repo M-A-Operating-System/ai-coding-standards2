@@ -134,7 +134,7 @@ If `CAPABILITY` is empty, write `$AI_AGILE_SCRATCH/result.json` with
 `outcome: "blocked"` and a `message` that names the missing `capability:` label,
 and stop without writing any feature file or catalogue entry. Otherwise create the capability folder when
 absent (`mkdir -p docs/features/$CAPABILITY`). The target file is
-`docs/features/{capability}/{slug}.feature`.
+`docs/features/{capability}/{feature}.feature`.
 
 **Merge each scenario into the feature file.** Slugify each scenario's name
 the same way — this is the `{scenario_slug}` the coder agent later names
