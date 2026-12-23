@@ -596,3 +596,15 @@ def test_regenerate_steps_commit_is_limited_to_the_generated_directory():
 
     text = (Path(__file__).parent.parent / "scripts" / "regenerate-steps.sh").read_text()
     assert '-- "${GENERATED_DIR}" 2>&1' in text
+
+
+def test_coder_reports_a_disputed_test_as_a_blocked_outcome():
+    """Until the orchestrator can route a new outcome, a disputed test is `blocked`."""
+    from pathlib import Path
+
+    text = (
+        Path(__file__).parent.parent / ".claude" / "agents" / "03_execute" / "coder.md"
+    ).read_text()
+    assert '"outcome": "test disputed"' not in text
+    assert '"outcome": "blocked"' in text
+    assert "message starts with `test disputed:`" in " ".join(text.split())

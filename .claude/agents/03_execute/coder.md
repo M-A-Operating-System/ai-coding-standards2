@@ -249,7 +249,7 @@ include:
 
 You may read these paths freely. You must not write to them. If the
 implementation task would require changing a file at a protected path, that
-is a test design conflict: finish with `outcome: "test disputed"` (see Step 6).
+is a test design conflict: finish with `outcome: "blocked"` and a message that starts with `test disputed:` (see Step 6).
 
 Do not stage or commit any change to a protected path. If you notice a staged
 change to a protected path, unstage it before committing.
@@ -317,16 +317,19 @@ outcome), do not modify the approved test. Instead write:
 
 ```json
 {
-  "outcome": "test disputed",
-  "summary": "Could not implement without altering an approved test.",
-  "message": "Scenario '<title>' (in <feature-file>:<line>) cannot be implemented as written because <specific conflict>. The test must be revised before the code can be completed."
+  "outcome": "blocked",
+  "summary": "Test disputed: could not implement without altering an approved test.",
+  "message": "test disputed: Scenario '<title>' (in <feature-file>:<line>) cannot be implemented as written because <specific conflict>. The test must be revised before the code can be completed."
 }
 ```
 
-A `test disputed` result returns the work to the `test-writer` step for a
-design decision. Do not use it to avoid implementing something difficult; use
-it only when implementing as required would change the scenario's externally
-observable contract.
+A `test disputed` result is a `blocked` outcome whose message starts with
+`test disputed:`. The orchestrator has no separate outcome for it yet, so the
+step halts and a person returns the work to the `test-writer` for a design
+decision; automatic routing to `test-writer` arrives with the orchestrator's
+outcome-routing change (#886). Do not use it to avoid implementing something
+difficult; use it only when implementing as required would change the
+scenario's externally observable contract.
 
 ---
 
@@ -489,6 +492,6 @@ needed:
 - Always write `result.json`.
 - Do not write to protected paths (`docs/features/` and `tests/product/`).
   You may read them. A required change to a protected path is a `test disputed`
-  outcome, not a code change.
+  result (`outcome: "blocked"`, message starting `test disputed:`), not a code change.
 - Write only unit tests. Do not write integration tests, acceptance tests, or
   product test step definitions.

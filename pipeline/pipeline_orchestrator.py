@@ -103,15 +103,14 @@ log = logging.getLogger("orchestrator")
 # ---------------------------------------------------------------------------
 
 PIPELINE_PATH = Path(__file__).parent / "pipeline.json"
-STATUS_COMPLETE       = "complete"
-STATUS_WIP            = "wip"
-STATUS_REVIEW         = "review"
-STATUS_BLOCKED        = "blocked"
-STATUS_FAILED         = "failed"
-STATUS_EXHAUSTED      = "exhausted"
-STATUS_SKIPPED        = "skipped"
-STATUS_REQUESTED      = "requested"
-STATUS_TEST_DISPUTED  = "test disputed"
+STATUS_COMPLETE    = "complete"
+STATUS_WIP         = "wip"
+STATUS_REVIEW      = "review"
+STATUS_BLOCKED     = "blocked"
+STATUS_FAILED      = "failed"
+STATUS_EXHAUSTED   = "exhausted"
+STATUS_SKIPPED     = "skipped"
+STATUS_REQUESTED   = "requested"
 
 # Alias kept for internal use
 STATUS_IN_PROGRESS = STATUS_WIP
@@ -132,9 +131,9 @@ BLOCKS_LABEL_PREFIX = "blocks:"
 
 ALL_STATUSES: list[str] = [
     STATUS_COMPLETE, STATUS_FAILED, STATUS_EXHAUSTED, STATUS_SKIPPED,  # terminal — highest priority
-    STATUS_REVIEW, STATUS_BLOCKED, STATUS_TEST_DISPUTED,  # halt
-    STATUS_WIP,                                           # running
-    STATUS_REQUESTED,                                     # manual trigger
+    STATUS_REVIEW, STATUS_BLOCKED,                     # halt
+    STATUS_WIP,                                        # running
+    STATUS_REQUESTED,                                  # manual trigger
 ]
 
 # Statuses where the orchestrator takes no further action on this agent.
@@ -143,7 +142,7 @@ ALL_STATUSES: list[str] = [
 # the orchestrator never auto-retries any of the three (PRODUCT.md, "A step
 # returns exactly one of five outcomes" — exhausted is never retried because
 # the budget itself has not changed between runs).
-HALT_STATUSES    = {STATUS_REVIEW, STATUS_BLOCKED, STATUS_TEST_DISPUTED}
+HALT_STATUSES    = {STATUS_REVIEW, STATUS_BLOCKED}
 TERMINAL_STATUSES = {STATUS_COMPLETE, STATUS_FAILED, STATUS_EXHAUSTED, STATUS_SKIPPED}
 
 # Label applied by the orchestrator when the pr-reviewer APPROVE path detects
@@ -257,7 +256,6 @@ class AgentDef:
     exclude_classifications: list = field(default_factory=list)  # skip if issue classification matches
     exclude_labels: list = field(default_factory=list)           # skip if any of these labels is on the work item
     review_loop: Optional[dict] = None  # {"re_invoke": str, "max_cycles": int, "also_clear": [...]} — auto-retry on :review
-    test_disputed_re_invoke: Optional[dict] = None  # {"re_invoke": str, "also_clear": [...]} — re-trigger upstream test chain on test disputed outcome
     outcome_policy: Optional[dict] = None  # {"kind": "review_findings", "schema": str} -- the orchestrator computes this step's outcome from result.review, never trusts the model's own outcome field (issue #512 Part 2)
     script_timeout_seconds: int = SCRIPT_TIMEOUT_SECONDS  # override default timeout for script-type steps
     self_gates: bool = False  # if True, the agent's own AI_AGILE_STATUS (review vs complete) decides whether the gate fires -- :complete is NOT force-overridden to :review. human_gate_after/human_gate_label still apply for promotion when the agent itself emits :review.
@@ -645,7 +643,6 @@ def _steps_from_flows(raw: dict) -> list[AgentDef]:
                 exclude_classifications=list(entry.get("exclude_classifications", [])),
                 exclude_labels=list(entry.get("exclude_labels", [])),
                 review_loop=entry.get("review_loop"),
-                test_disputed_re_invoke=entry.get("test_disputed_re_invoke"),
                 outcome_policy=entry.get("outcome_policy"),
                 # A script step's wall-clock budget is budgets.max_wall_seconds,
                 # the same field an agent step uses (the schema: "for every step,
@@ -2625,89 +2622,6 @@ def _handle_review_loop(
     return labels
 
 
-def _handle_test_disputed_re_invoke(
-    gh: "GitHubClient",
-    agent_def: "AgentDef",
-    work_item: "WorkItem",
-    labels: set,
-    pipeline_map: dict,
-) -> set:
-    """Clear the coder's test-disputed label and reset the upstream test chain.
-
-    Clears the coder's own :test disputed label so it can re-trigger after the
-    chain re-runs. Clears the re_invoke target's :complete (and also_clear
-    targets), then posts a comment.
-
-    Returns the updated in-memory label set.
-    """
-    cfg = agent_def.test_disputed_re_invoke or {}
-    re_invoke_name = cfg.get("re_invoke", "")
-    target_def = pipeline_map.get(re_invoke_name)
-    if target_def is None:
-        log.error(
-            "test_disputed_re_invoke re_invoke '%s' not found in pipeline — leaving :test disputed",
-            re_invoke_name,
-        )
-        return labels
-
-    # Clear this agent's :test disputed label so it can re-trigger later.
-    own_label = agent_def.status_label(STATUS_TEST_DISPUTED)
-    if own_label in labels:
-        try:
-            gh.remove_label(work_item.number, own_label)
-            labels.discard(own_label)
-        except Exception as exc:
-            log.warning("could not remove %s on #%d: %s", own_label, work_item.number, exc)
-            return labels  # leave label intact; re-trigger prevented
-
-    # Clear the target's :complete (or :skipped) so it re-runs.
-    for lbl in (target_def.complete_label, target_def.skipped_label):
-        if lbl not in labels:
-            continue
-        try:
-            gh.remove_label(work_item.number, lbl)
-            labels.discard(lbl)
-        except Exception as exc:
-            log.warning("could not remove %s on #%d: %s", lbl, work_item.number, exc)
-
-    # Clear intermediate steps that must also re-run.
-    also_cleared: list[str] = []
-    for also_name in cfg.get("also_clear", []):
-        also_def = pipeline_map.get(also_name)
-        if also_def is None:
-            log.warning("test_disputed_re_invoke also_clear '%s' not found in pipeline — skipping", also_name)
-            continue
-        for lbl in (also_def.complete_label, also_def.skipped_label):
-            if lbl not in labels:
-                continue
-            try:
-                gh.remove_label(work_item.number, lbl)
-                labels.discard(lbl)
-                also_cleared.append(also_name)
-            except Exception as exc:
-                log.warning("could not remove %s on #%d: %s", lbl, work_item.number, exc)
-
-    also_suffix = (
-        f" (also cleared: {', '.join(f'`{n}`' for n in also_cleared)})" if also_cleared else ""
-    )
-    try:
-        gh.post_comment(
-            work_item.number,
-            (
-                f"**Test disputed:** `{agent_def.agent}` flagged a problem with the test design — "
-                f"re-invoking `{re_invoke_name}`.{also_suffix}"
-            ),
-        )
-    except Exception as exc:
-        log.warning("could not post test-disputed comment on #%d: %s", work_item.number, exc)
-
-    log.info(
-        "  TEST-DISPUTED  %-38s  re-invoking %s",
-        agent_def.agent, re_invoke_name,
-    )
-    return labels
-
-
 def _fetch_unresolved_human_review_requests(gh: "GitHubClient", pr_number: int) -> list[dict]:
     """Return reviews where the latest review from each human (non-bot) is CHANGES_REQUESTED.
 
@@ -3133,7 +3047,7 @@ def _parse_agent_sentinel(captured_tail: str) -> tuple[Optional[str], str]:
 # ---------------------------------------------------------------------------
 
 _RESULT_FILENAME = "result.json"
-_VALID_OUTCOMES = (STATUS_COMPLETE, STATUS_REVIEW, STATUS_BLOCKED, STATUS_TEST_DISPUTED)
+_VALID_OUTCOMES = (STATUS_COMPLETE, STATUS_REVIEW, STATUS_BLOCKED)
 
 
 @dataclass
@@ -3153,7 +3067,7 @@ class StepResult:
     section-scoped update inside the todos block (see _apply_todos_patch),
     retried on conflict by the orchestrator.
     """
-    outcome: str                    # complete | review | blocked | test disputed
+    outcome: str                    # complete | review | blocked
     summary: str                    # the step's own account, including "did nothing"
     undone: str = ""                # what's left; empty when nothing was left
     message: str = ""               # short message for review/blocked (what a person must act on)
@@ -7691,11 +7605,10 @@ def _emit_terminal_audit(
     if not (session_id and applied_status):
         return
     _et_map = {
-        STATUS_COMPLETE:       "agent.complete",
-        STATUS_REVIEW:         "agent.review",
-        STATUS_BLOCKED:        "agent.blocked",
-        STATUS_SKIPPED:        "agent.skipped",
-        STATUS_TEST_DISPUTED:  "agent.test_disputed",
+        STATUS_COMPLETE: "agent.complete",
+        STATUS_REVIEW:   "agent.review",
+        STATUS_BLOCKED:  "agent.blocked",
+        STATUS_SKIPPED:  "agent.skipped",
     }
     _emit_audit_event(_make_audit_event(
         session_id, _et_map.get(applied_status, "agent.complete"), repo,
@@ -8404,18 +8317,13 @@ def _apply_result(
                     work_item.number, exc,
                 )
 
-    # Halt if blocked, awaiting review, test-disputed, or failed — stop dispatching further agents.
-    if applied_status in (STATUS_BLOCKED, STATUS_REVIEW, STATUS_TEST_DISPUTED, STATUS_FAILED):
+    # Halt if blocked, awaiting review, or failed — stop dispatching further agents.
+    if applied_status in (STATUS_BLOCKED, STATUS_REVIEW, STATUS_FAILED):
         if applied_status == STATUS_REVIEW and agent_def.review_loop:
             labels_refreshed = _handle_review_loop(
                 gh, agent_def, work_item, labels_refreshed, pipeline_map,
                 skip_cycle_increment=_human_review_override,
                 human_reviews=_human_review_list if _human_review_override else None,
-            )
-            work_item.labels = labels_refreshed
-        elif applied_status == STATUS_TEST_DISPUTED and agent_def.test_disputed_re_invoke:
-            labels_refreshed = _handle_test_disputed_re_invoke(
-                gh, agent_def, work_item, labels_refreshed, pipeline_map,
             )
             work_item.labels = labels_refreshed
         _remove_run_worktree(pre_agent_worktree)
