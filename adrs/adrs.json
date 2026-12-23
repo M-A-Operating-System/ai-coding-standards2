@@ -57,16 +57,14 @@
       "status": "accepted",
       "authorises_exception_to": [
         "STD-PROC-008",
-        "STD-PROC-035",
         "STD-DOC-004",
         "STD-TEST-010",
-        "STD-TEST-017",
         "STD-TEST-019"
       ],
       "rationale": "The end-to-end testing design (issue #885, delivered by PR #877) introduces STD-PROC-034, STD-PROC-035, STD-TEST-016, STD-TEST-017, STD-TEST-018, and STD-TEST-019, and updates the testable paths of STD-PROC-008, STD-PROC-032, STD-DOC-004, and STD-TEST-010. The repository cannot immediately comply with all of these: the required feature-file infrastructure, step catalogues, and behaviour-test harness do not yet exist. This ADR authorises pr-reviewer to treat violations of these standards as informational rather than blocking until each compliance mechanism lands. Each standard is removed from this ADR when its mechanism lands (the last step of each rollout phase says which). The ADR is deleted entirely in step 5.3 of the testing rollout.",
       "context": "Part of #885 (plan step 0.1). The new standards are enforced immediately on merge of PR #877 but the repository cannot yet comply: the feature-file directories, step catalogue, and behaviour-test harness required by STD-PROC-032, STD-PROC-034, STD-PROC-035, STD-TEST-016, STD-TEST-017, STD-TEST-018, and STD-TEST-019 do not yet exist; and the path changes in STD-PROC-008, STD-PROC-032, STD-DOC-004, and STD-TEST-010 point to Markdown-format feature files that will be introduced progressively. Without this ADR, every PR during the rollout period would be blocked by violations of standards the repository has intentionally not yet implemented.",
       "decision": "While the testing rollout is in progress, violations of STD-PROC-034, STD-PROC-035, STD-TEST-016, STD-TEST-017, STD-TEST-018, STD-TEST-019, and of the changed paths in STD-PROC-008, STD-PROC-032, STD-DOC-004, and STD-TEST-010, are informational rather than blocking. Each standard is removed from this list when its mechanism lands; this ADR is removed entirely in step 5.3.",
-      "consequences": "pr-reviewer should treat violations of the listed standards as informational during the rollout period. Each standard is removed from authorises_exception_to as the rollout proceeds, restoring full blocking enforcement for that standard. The ADR is deleted entirely in step 5.3; from that point all standards listed here are enforced normally. Removed from authorises_exception_to so far, as their mechanisms landed: STD-TEST-018 (issue #891, step 1.4), STD-PROC-034 (issue #904, step 1.2), STD-TEST-016 (issue #893, step 2.4) and STD-PROC-032 (issue #895, step 2.6); the rationale, context and decision above are the original record and still name them.",
+      "consequences": "pr-reviewer should treat violations of the listed standards as informational during the rollout period. Each standard is removed from authorises_exception_to as the rollout proceeds, restoring full blocking enforcement for that standard. The ADR is deleted entirely in step 5.3; from that point all standards listed here are enforced normally. Removed from authorises_exception_to so far, as their mechanisms landed: STD-TEST-018 (issue #891, step 1.4), STD-PROC-034 (issue #904, step 1.2), STD-TEST-016 (issue #893, step 2.4), STD-PROC-032 (issue #895, step 2.6), STD-PROC-035 (issue #941, step 3.7) and STD-TEST-017 (issue #941, step 3.7); the rationale, context and decision above are the original record and still name them.",
       "approved_by": "agbush2",
       "approved_at": "2026-12-15"
     },
