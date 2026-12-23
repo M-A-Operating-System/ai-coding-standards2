@@ -730,3 +730,14 @@ def test_pr_reviewer_tests_section_handles_a_missing_artefact_and_adr_exceptions
     assert "downgrades that class to Informational" in text
     assert "ADR-005 currently" not in text
     assert "read `adrs/adrs.json` for the current list" in text
+
+
+def test_pr_reviewer_omits_the_standard_field_when_a_class_has_no_std_id():
+    """The blocking-tests section follows the schema guidance: omit, do not leave empty."""
+    from pathlib import Path
+
+    text = " ".join((
+        Path(__file__).parent.parent / ".claude" / "agents" / "03_execute" / "pr-reviewer.md"
+    ).read_text().split())
+    assert "omit the `standard` field" in text
+    assert "leave `standard` empty" not in text
