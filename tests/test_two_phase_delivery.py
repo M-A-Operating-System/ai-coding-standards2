@@ -596,3 +596,148 @@ def test_regenerate_steps_commit_is_limited_to_the_generated_directory():
 
     text = (Path(__file__).parent.parent / "scripts" / "regenerate-steps.sh").read_text()
     assert '-- "${GENERATED_DIR}" 2>&1' in text
+
+
+def test_coder_reports_a_disputed_test_as_a_blocked_outcome():
+    """Until the orchestrator can route a new outcome, a disputed test is `blocked`."""
+    from pathlib import Path
+
+    text = (
+        Path(__file__).parent.parent / ".claude" / "agents" / "03_execute" / "coder.md"
+    ).read_text()
+    assert '"outcome": "test disputed"' not in text
+    assert '"outcome": "blocked"' in text
+    assert "message starts with `test disputed:`" in " ".join(text.split())
+
+
+def test_prd_docs_updater_writes_into_the_capability_folder_and_blocks_without_a_label():
+    """The feature file goes under docs/features/<capability>/ and a missing label blocks."""
+    from pathlib import Path
+
+    text = " ".join((
+        Path(__file__).parent.parent / ".claude" / "agents" / "01_product_docs"
+        / "prd-docs-updater.md"
+    ).read_text().split())
+    assert "docs/features/{capability}/{feature}.feature" in text
+    assert "{capability}/{slug}.feature" not in text
+    assert "docs/features/{slug}.feature" not in text
+    assert "names the missing `capability:` label" in text
+
+
+def test_prd_writer_blocks_a_design_with_no_falsifiable_then_clause():
+    """prd-writer has a design-level block, not only the validator-based one."""
+    from pathlib import Path
+
+    text = " ".join((
+        Path(__file__).parent.parent / ".claude" / "agents" / "01_product_docs" / "prd-writer.md"
+    ).read_text().split())
+    assert "Block when the design is untestable" in text
+    assert "no falsifiable Then-clause can be derived" in text
+
+
+def test_pr_reviewer_cites_the_blocking_tests_classes_by_standard_id():
+    """The 06 s5.4 finding classes are in the prompt and cite real STD IDs."""
+    from pathlib import Path
+
+    text = " ".join((
+        Path(__file__).parent.parent / ".claude" / "agents" / "03_execute" / "pr-reviewer.md"
+    ).read_text().split())
+    assert "Blocking tests findings" in text
+    assert "Pending case not delivered** (`STD-PROC-035`)" in text
+    assert "Protected path modified by coder** (`STD-TEST-017`)" in text
+    assert "cite `06 s5.4` in `standard`" not in text
+
+
+def test_prd_writer_validator_call_names_a_feature_file():
+    """validate_catalogue.py needs a feature file, so the prompt writes the draft to scratch."""
+    from pathlib import Path
+
+    text = (
+        Path(__file__).parent.parent / ".claude" / "agents" / "01_product_docs" / "prd-writer.md"
+    ).read_text()
+    assert "validate_catalogue.py --root" in text
+    assert "draft.feature" in text
+
+
+def test_pr_reviewer_says_how_to_scope_pending_cases_to_the_issue():
+    """The pending-case finding names how to tell this issue's scenarios from others."""
+    from pathlib import Path
+
+    text = " ".join((
+        Path(__file__).parent.parent / ".claude" / "agents" / "03_execute" / "pr-reviewer.md"
+    ).read_text().split())
+    assert "artefact that `03_execute/feature-to-tests` posts on the issue" in text
+    assert "prd-docs-updater commits" not in text
+
+
+def test_prd_docs_updater_keeps_its_tagging_merge_and_revalidation_contract():
+    """The pending tag, the catalogue merge and the re-validation are all in the prompt."""
+    from pathlib import Path
+
+    text = " ".join((
+        Path(__file__).parent.parent / ".claude" / "agents" / "01_product_docs"
+        / "prd-docs-updater.md"
+    ).read_text().split())
+    assert "Tag added or changed scenarios `@pending`" in text
+    assert "Merge catalogue entries" in text
+    assert 'python pipeline/validate_catalogue.py "docs/features/$CAPABILITY/$FEATURE.feature"' in text
+    assert "{feature-slug}" not in text
+
+
+def test_prd_writer_shows_a_scenario_outline_with_a_row_column():
+    """The format block includes an Examples table with a `row` column."""
+    from pathlib import Path
+
+    text = (
+        Path(__file__).parent.parent / ".claude" / "agents" / "01_product_docs" / "prd-writer.md"
+    ).read_text()
+    assert "Scenario Outline: {short imperative name}" in text
+    assert "| row " in text
+
+
+def test_prd_writer_reads_the_capability_label_before_validating():
+    """The validator draft goes under the issue's real capability, not only `draft`."""
+    from pathlib import Path
+
+    text = (
+        Path(__file__).parent.parent / ".claude" / "agents" / "01_product_docs" / "prd-writer.md"
+    ).read_text()
+    assert 'select(startswith("capability:"))' in text
+    assert 'CAP="${CAP:-draft}"' in text
+    assert 'CAP="${CAPABILITY:-draft}"' not in text
+
+
+def test_adr_005_still_excuses_the_standards_that_step_3_9_removes():
+    """Removing the interim exceptions for STD-PROC-035 and STD-TEST-017 is #899's job."""
+    import json
+    from pathlib import Path
+
+    adrs = json.loads((Path(__file__).parent.parent / "adrs" / "adrs.json").read_text())
+    entries = adrs if isinstance(adrs, list) else adrs.get("adrs", [])
+    adr = next(a for a in entries if a.get("id") == "ADR-005")
+    assert "STD-PROC-035" in adr["authorises_exception_to"]
+    assert "STD-TEST-017" in adr["authorises_exception_to"]
+
+
+def test_pr_reviewer_tests_section_handles_a_missing_artefact_and_adr_exceptions():
+    """No silent no-op without the artefact, and ADR exceptions downgrade a class."""
+    from pathlib import Path
+
+    text = " ".join((
+        Path(__file__).parent.parent / ".claude" / "agents" / "03_execute" / "pr-reviewer.md"
+    ).read_text().split())
+    assert "pending cases could not be scoped" in text
+    assert "downgrades that class to Informational" in text
+    assert "ADR-005 currently" not in text
+    assert "read `adrs/adrs.json` for the current list" in text
+
+
+def test_pr_reviewer_omits_the_standard_field_when_a_class_has_no_std_id():
+    """The blocking-tests section follows the schema guidance: omit, do not leave empty."""
+    from pathlib import Path
+
+    text = " ".join((
+        Path(__file__).parent.parent / ".claude" / "agents" / "03_execute" / "pr-reviewer.md"
+    ).read_text().split())
+    assert "omit the `standard` field" in text
+    assert "leave `standard` empty" not in text
