@@ -608,3 +608,27 @@ def test_coder_reports_a_disputed_test_as_a_blocked_outcome():
     assert '"outcome": "test disputed"' not in text
     assert '"outcome": "blocked"' in text
     assert "message starts with `test disputed:`" in " ".join(text.split())
+
+
+def test_prd_docs_updater_writes_into_the_capability_folder_and_blocks_without_a_label():
+    """The feature file goes under docs/features/<capability>/ and a missing label blocks."""
+    from pathlib import Path
+
+    text = " ".join((
+        Path(__file__).parent.parent / ".claude" / "agents" / "01_product_docs"
+        / "prd-docs-updater.md"
+    ).read_text().split())
+    assert "docs/features/{capability}/{slug}.feature" in text
+    assert "docs/features/{slug}.feature" not in text
+    assert "names the missing `capability:` label" in text
+
+
+def test_prd_writer_blocks_a_design_with_no_falsifiable_then_clause():
+    """prd-writer has a design-level block, not only the validator-based one."""
+    from pathlib import Path
+
+    text = " ".join((
+        Path(__file__).parent.parent / ".claude" / "agents" / "01_product_docs" / "prd-writer.md"
+    ).read_text().split())
+    assert "Block when the design is untestable" in text
+    assert "no falsifiable Then-clause can be derived" in text

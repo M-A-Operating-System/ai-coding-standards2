@@ -248,6 +248,14 @@ that covers the happy path plus any edge cases the issue body
 explicitly raises — **do not add scenarios to reach a perceived
 minimum.** If two scenarios share the same Then-clause, keep one.
 
+**Block when the design is untestable.** If the issue's requirements describe
+behaviour that a user or caller observes, but no falsifiable Then-clause can be
+derived from them, write `$AI_AGILE_SCRATCH/result.json` with
+`outcome: "blocked"` and a `message` that names which requirements cannot be
+tested and why. Do not write a scenario that asserts nothing to get past this
+check, and do not request approval. This does not apply to a `spike`,
+`tech-debt` or structural change, where no scenario is expected.
+
 State the outcome, not the change: if the system used to do X, a
 scenario's Then-clause states that it now does Y as a plain fact about
 the shipped system — never as confirmation that X was replaced,

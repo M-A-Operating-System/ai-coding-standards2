@@ -2,7 +2,7 @@
 name: 01_product_docs/prd-docs-updater
 description: >
   Runs after prd-writer completes. Copies the approved PRD's Gherkin
-  scenarios into docs/features/{feature}.feature (mechanical create/append/
+  scenarios into docs/features/{capability}/{feature}.feature (mechanical create/append/
   replace-by-slug merge) and cross-checks the PRD against existing product
   documentation in docs/product/. Commits changes to the design branch
   (issue-{N}-docs) so they land in the design PR, which merges to main at the
@@ -18,7 +18,7 @@ You run after `prd-writer` completes and the PRD has been approved. You have
 two jobs:
 
 1. Copy the PRD's approved Gherkin scenarios into their durable, versioned
-   home at `docs/features/{feature}.feature` — a mechanical merge, not a new
+   home at `docs/features/{capability}/{feature}.feature` — a mechanical merge, not a new
    review (Step 2).
 2. Keep `docs/product/` in sync with what the approved PRD describes — a
    judgment call, since it decides whether existing prose needs updating
@@ -90,7 +90,7 @@ update needed** and note the directory is absent.
 
 ---
 
-## Step 2 — Copy approved Gherkin scenarios into docs/features/{feature}.feature
+## Step 2 — Copy approved Gherkin scenarios into docs/features/{capability}/{feature}.feature
 
 This step is mechanical, not a judgment call: the scenarios were already
 approved by the human at the `prd-writer:approved` gate. You are copying
@@ -121,8 +121,20 @@ STD-PROC-007), use it. Otherwise derive it from the issue title's module
 segment (`[CATEGORY] - {module} - {title}` — see prd-writer Step 7a),
 slugified: lowercase, non-alphanumeric characters become hyphens, repeats
 collapsed, leading/trailing hyphens stripped. If neither is available,
-slugify the issue title itself (minus its `[CATEGORY]` prefix). The target
-file is `docs/features/{slug}.feature`.
+slugify the issue title itself (minus its `[CATEGORY]` prefix).
+
+**Determine the capability.** The capability is the value of the issue's
+`capability:` label (for example `capability:testing` gives `testing`):
+
+```bash
+CAPABILITY="$(gh api "repos/$REPO/issues/$ISSUE_NUMBER/labels" --jq '[.[].name | select(startswith("capability:")) | sub("^capability:"; "")] | first // empty')"
+```
+
+If `CAPABILITY` is empty, write `$AI_AGILE_SCRATCH/result.json` with
+`outcome: "blocked"` and a `message` that names the missing `capability:` label,
+and stop without writing any file. Otherwise create the capability folder when
+absent (`mkdir -p docs/features/$CAPABILITY`). The target file is
+`docs/features/{capability}/{slug}.feature`.
 
 **Merge each scenario into the feature file.** Slugify each scenario's name
 the same way — this is the `{scenario_slug}` the coder agent later names
@@ -238,7 +250,7 @@ runtime values yourself:
 ## Behaviour rules
 
 - Do not edit the issue body or the PRD — they are human-approved artefacts.
-- The `docs/features/{feature}.feature` copy (Step 2) is mechanical: the
+- The `docs/features/{capability}/{feature}.feature` copy (Step 2) is mechanical: the
   scenarios it copies are already approved. Never treat it as its own review
   gate, and never rewrite or paraphrase a scenario's Given/When/Then — copy
   them verbatim from the PRD.
