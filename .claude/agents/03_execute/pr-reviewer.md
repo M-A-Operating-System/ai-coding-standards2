@@ -113,9 +113,10 @@ in `standard`. Where a class shows no STD ID, leave `standard` empty.
 - **Pending case not delivered** (`STD-PROC-035`): a scenario in `docs/features/` that this
   issue's design added or changed is still tagged `@pending` after the coder's
   commits. The case was designed but not built.
-  Identify the scenarios that belong to this issue by checking which feature files
-  and scenario slugs the prd-docs-updater commits created or changed in the diff;
-  flag only those that are still `@pending` at the PR head.
+  Identify the scenarios that belong to this issue from the artefact that
+  `03_execute/feature-to-tests` posts on the issue (it lists the pending case IDs
+  in scope), found among the issue comments you already retrieved; flag only those
+  that are still `@pending` at the PR head.
 - **Protected path modified by coder** (`STD-TEST-017`): the diff includes a write to
   `docs/features/` or `tests/product/` from the coder's commits. Only
   `test-writer` and `validate-test-design` may write those paths.

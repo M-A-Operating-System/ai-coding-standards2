@@ -666,7 +666,8 @@ def test_pr_reviewer_says_how_to_scope_pending_cases_to_the_issue():
     text = " ".join((
         Path(__file__).parent.parent / ".claude" / "agents" / "03_execute" / "pr-reviewer.md"
     ).read_text().split())
-    assert "prd-docs-updater commits created or changed in the diff" in text
+    assert "artefact that `03_execute/feature-to-tests` posts on the issue" in text
+    assert "prd-docs-updater commits" not in text
 
 
 def test_prd_docs_updater_keeps_its_tagging_merge_and_revalidation_contract():
@@ -704,3 +705,15 @@ def test_prd_writer_reads_the_capability_label_before_validating():
     assert 'select(startswith("capability:"))' in text
     assert 'CAP="${CAP:-draft}"' in text
     assert 'CAP="${CAPABILITY:-draft}"' not in text
+
+
+def test_adr_005_still_excuses_the_standards_that_step_3_9_removes():
+    """Removing the interim exceptions for STD-PROC-035 and STD-TEST-017 is #899's job."""
+    import json
+    from pathlib import Path
+
+    adrs = json.loads((Path(__file__).parent.parent / "adrs" / "adrs.json").read_text())
+    entries = adrs if isinstance(adrs, list) else adrs.get("adrs", [])
+    adr = next(a for a in entries if a.get("id") == "ADR-005")
+    assert "STD-PROC-035" in adr["authorises_exception_to"]
+    assert "STD-TEST-017" in adr["authorises_exception_to"]
