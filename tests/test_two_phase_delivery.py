@@ -728,3 +728,5 @@ def test_pr_reviewer_tests_section_handles_a_missing_artefact_and_adr_exceptions
     ).read_text().split())
     assert "pending cases could not be scoped" in text
     assert "downgrades that class to Informational" in text
+    assert "ADR-005 currently" not in text
+    assert "read `adrs/adrs.json` for the current list" in text

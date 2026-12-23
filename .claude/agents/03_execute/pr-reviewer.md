@@ -109,9 +109,9 @@ severity `"High"`) when the evidence exists in the PR diff or PR-head content.
 Cite the specific case, file, and line in `evidence`, name
 `06_testing-strategy.md` s5.4 there too, and put the STD ID shown for the class
 in `standard`. Where a class shows no STD ID, leave `standard` empty.
-An ADR that lists a class's standard in `authorises_exception_to` (ADR-005 currently
-covers `STD-PROC-035`, `STD-TEST-016`, and `STD-TEST-017`) downgrades that class to Informational
-for as long as the exception stands.
+An ADR that lists a class's standard in `authorises_exception_to` downgrades that
+class to Informational for as long as the exception stands; read `adrs/adrs.json`
+for the current list rather than assuming one.
 
 - **Pending case not delivered** (`STD-PROC-035`): a scenario in `docs/features/` that this
   issue's design added or changed is still tagged `@pending` after the coder's
