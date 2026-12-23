@@ -336,7 +336,8 @@ The validator reads files, so write the drafts to scratch first, on top of a
 copy of the existing catalogue:
 
 ```bash
-CAP="${CAPABILITY:-draft}"
+CAP="$(gh api "repos/$REPO/issues/$ISSUE_NUMBER/labels" --jq '[.[].name | select(startswith("capability:")) | sub("^capability:"; "")] | first // empty')"
+CAP="${CAP:-draft}"
 DRAFT="${AI_AGILE_SCRATCH:-/tmp}/catalogue-draft"
 python3 -c "import shutil, sys; shutil.copytree('docs/features', sys.argv[1], dirs_exist_ok=True)" "$DRAFT/docs/features"
 # Write the gherkin block to $DRAFT/docs/features/$CAP/draft.feature and each

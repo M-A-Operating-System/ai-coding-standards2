@@ -692,3 +692,15 @@ def test_prd_writer_shows_a_scenario_outline_with_a_row_column():
     ).read_text()
     assert "Scenario Outline: {short imperative name}" in text
     assert "| row " in text
+
+
+def test_prd_writer_reads_the_capability_label_before_validating():
+    """The validator draft goes under the issue's real capability, not only `draft`."""
+    from pathlib import Path
+
+    text = (
+        Path(__file__).parent.parent / ".claude" / "agents" / "01_product_docs" / "prd-writer.md"
+    ).read_text()
+    assert 'select(startswith("capability:"))' in text
+    assert 'CAP="${CAP:-draft}"' in text
+    assert 'CAP="${CAPABILITY:-draft}"' not in text
