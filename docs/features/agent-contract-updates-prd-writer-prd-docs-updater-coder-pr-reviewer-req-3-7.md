@@ -35,7 +35,7 @@
 
 **Given** a coder invocation where an accepted Gherkin scenario cannot be implemented without altering its observable contract
 **When** the coder agent processes the task
-**Then** the coder returns `outcome: "test disputed"`
+**Then** the coder returns `outcome: "blocked"` with a message starting `test disputed:`
 **And** the result includes a reason identifying the specific scenario and the conflict
 
 ## Scenario: coder produces unit tests and no other test type

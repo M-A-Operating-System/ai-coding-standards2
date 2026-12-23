@@ -741,3 +741,37 @@ def test_pr_reviewer_omits_the_standard_field_when_a_class_has_no_std_id():
     ).read_text().split())
     assert "omit the `standard` field" in text
     assert "leave `standard` empty" not in text
+
+
+def test_prd_docs_updater_description_names_the_capability_label_requirement():
+    """Issue authors see in the step description that a capability: label is mandatory."""
+    import json
+    from pathlib import Path
+
+    data = json.loads((Path(__file__).parent.parent / "pipeline" / "pipeline.json").read_text())
+    found = []
+
+    def walk(o):
+        if isinstance(o, dict):
+            if o.get("agent") == "01_product_docs/prd-docs-updater":
+                found.append(o["description"])
+            for v in o.values():
+                walk(v)
+        elif isinstance(o, list):
+            for v in o:
+                walk(v)
+
+    walk(data)
+    assert found and all("capability: label" in d for d in found)
+
+
+def test_req_3_7_feature_file_matches_the_blocked_test_disputed_contract():
+    """The design scenario states the same outcome the coder prompt implements."""
+    from pathlib import Path
+
+    text = (
+        Path(__file__).parent.parent / "docs" / "features"
+        / "agent-contract-updates-prd-writer-prd-docs-updater-coder-pr-reviewer-req-3-7.md"
+    ).read_text()
+    assert 'outcome: "test disputed"' not in text
+    assert "message starting `test disputed:`" in text
