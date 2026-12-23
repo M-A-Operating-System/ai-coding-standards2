@@ -5,8 +5,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Release tag to mirror (e.g. v1.3.0)
-        required: true
+        description: Release tag to mirror (e.g. v1.3.0); blank = latest MINOR release
+        required: false
+        default: ''
       dry_run:
         description: Log intended actions without writing (true/false)
         required: false
@@ -16,7 +17,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: mirror-release-${{ github.event.release.tag_name || inputs.tag }}
+  group: mirror-release-${{ github.event.release.tag_name || inputs.tag || 'latest' }}
   cancel-in-progress: false
 
 jobs:
@@ -26,7 +27,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
-      - uses: actions/setup-python@0b93645e9fea7318ecaed2bfdb7836f79806b1d1  # v5.3.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5
         with:
           python-version: '3.12'
       - name: Mirror release to downstream repository

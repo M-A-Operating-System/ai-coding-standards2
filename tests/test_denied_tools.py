@@ -810,3 +810,11 @@ def test_render_steps_banner_is_additive_when_denied_tools_declared():
     # And the "Declared prohibitions" column must show both, not just deniedTools.
     assert "Bash(git push --force*)" in text
     assert "Bash(git reset --hard*)" in text
+
+
+def test_print_prompt_env_includes_the_step_parameters(capsys):
+    """The interactive path shows a step's declared parameters (TARGET, GENERATOR)."""
+    out = _print_prompt_output(capsys, agent="03_execute/test-writer")
+    env = out["env"]
+    assert env.get("TARGET") == "python"
+    assert env.get("GENERATOR") == "scripts/generate_steps.py"

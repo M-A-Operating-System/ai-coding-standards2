@@ -14,10 +14,13 @@ flowchart TD
     end
     subgraph 03_execute["03 Execute"]
         n_03_execute__feature_to_tests("feature-to-tests")
+        n_03_execute__test_writer["test-writer"]
+        n_03_execute__test_reviewer["test-reviewer"]
         n_03_execute__validate_test_design("validate-test-design")
         n_03_execute__coder["coder"]
         n_03_execute__ci_gate("ci-gate")
         n_03_execute__merge_conflict["merge-conflict"]
+        n_03_execute__regenerate_steps("regenerate-steps")
         n_03_execute__pr_reviewer["pr-reviewer"]
         gate__n_03_execute__merge_conflict{"merge-conflict:approved"}
     end
@@ -81,15 +84,21 @@ flowchart TD
     gate__n_01_product_docs__prd_docs_updater --> n_01_product_docs__merge_docs_pr
     n_01_product_docs__merge_docs_pr --> n_01_product_docs__create_pr
     n_01_product_docs__create_pr --> n_03_execute__feature_to_tests
-    n_03_execute__feature_to_tests --> n_03_execute__validate_test_design
+    n_03_execute__feature_to_tests --> n_03_execute__test_writer
+    n_03_execute__test_writer --> n_03_execute__test_reviewer
+    n_03_execute__test_reviewer --> n_03_execute__validate_test_design
     n_03_execute__validate_test_design --> n_03_execute__coder
     n_03_execute__coder --> n_03_execute__ci_gate
     n_03_execute__ci_gate --> n_03_execute__merge_conflict
+    gate__n_03_execute__merge_conflict --> n_03_execute__regenerate_steps
     gate__n_03_execute__merge_conflict --> n_03_execute__pr_reviewer
+    n_03_execute__regenerate_steps --> n_03_execute__pr_reviewer
     n_04_evaluate__create_pr --> n_04_evaluate__coder
     n_04_evaluate__coder --> n_04_evaluate__ci_gate
     n_04_evaluate__ci_gate --> n_04_evaluate__merge_conflict
     gate__n_04_evaluate__merge_conflict --> n_04_evaluate__epic_pr_reviewer
+    n_03_execute__test_reviewer -. review ≤2 .-> n_03_execute__test_writer
+    n_03_execute__validate_test_design -. review ≤2 .-> n_03_execute__test_writer
     n_03_execute__ci_gate -. review ≤3 .-> n_03_execute__coder
     n_03_execute__pr_reviewer -. review ≤3 .-> n_03_execute__coder
     n_04_evaluate__ci_gate -. review ≤3 .-> n_04_evaluate__coder

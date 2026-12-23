@@ -581,6 +581,12 @@
           "description": "Repo-relative path to a script the orchestrator runs before this step. Exit 0 means skip the step (repo not adopted); exit non-zero means run it. Wired by issue #888."
         },
 
+        "parameters": {
+          "type": "object",
+          "description": "Step-level configuration the orchestrator passes to the step as environment variables. Values are opaque strings; the orchestrator gives them no meaning. Used by test-writer (target, generator).",
+          "additionalProperties": { "type": "string" }
+        },
+
         "value_add": {
           "type": "string",
           "enum": ["NEVER", "FIRST", "ALL"],

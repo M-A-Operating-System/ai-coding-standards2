@@ -52,7 +52,9 @@ class TestTwoPhaseChain:
         # build phase
         assert a["01_product_docs/create-pr"].trigger["label"] == "merge-docs-pr:complete"
         assert a["03_execute/feature-to-tests"].trigger["label"] == "create-pr:complete"
-        assert a["03_execute/validate-test-design"].trigger["label"] == "feature-to-tests:complete"
+        assert a["03_execute/test-writer"].trigger["label"] == "feature-to-tests:complete"
+        assert a["03_execute/test-reviewer"].trigger["label"] == "test-writer:complete"
+        assert a["03_execute/validate-test-design"].trigger["label"] == "test-reviewer:complete"
         assert a["03_execute/coder"].trigger["label"] == "validate-test-design:complete"
 
     def test_dependencies_track_the_chain(self):
@@ -61,8 +63,31 @@ class TestTwoPhaseChain:
         assert a["01_product_docs/merge-docs-pr"].dependencies == ["01_product_docs/prd-docs-updater"]
         assert a["01_product_docs/create-pr"].dependencies == ["01_product_docs/merge-docs-pr"]
         assert a["03_execute/feature-to-tests"].dependencies == ["01_product_docs/create-pr"]
-        assert a["03_execute/validate-test-design"].dependencies == ["03_execute/feature-to-tests"]
+        assert a["03_execute/test-writer"].dependencies == ["03_execute/feature-to-tests"]
+        assert a["03_execute/test-reviewer"].dependencies == ["03_execute/test-writer"]
+        assert a["03_execute/validate-test-design"].dependencies == ["03_execute/test-reviewer"]
         assert a["03_execute/coder"].dependencies == ["03_execute/validate-test-design"]
+
+    def test_validate_test_design_review_loop_reinvokes_test_writer(self):
+        a = _agents_by_name()
+        assert a["03_execute/validate-test-design"].review_loop == {
+            "re_invoke": "03_execute/test-writer",
+            "max_cycles": 2,
+        }
+
+    def test_test_reviewer_review_loop_reinvokes_test_writer(self):
+        a = _agents_by_name()
+        assert a["03_execute/test-reviewer"].review_loop == {
+            "re_invoke": "03_execute/test-writer",
+            "max_cycles": 2,
+        }
+
+    def test_test_writer_parameters_are_parsed(self):
+        a = _agents_by_name()
+        assert a["03_execute/test-writer"].parameters == {
+            "TARGET": "python",
+            "GENERATOR": "scripts/generate_steps.py",
+        }
 
     def test_new_steps_are_scripts_pointing_at_real_files(self):
         a = _agents_by_name()
@@ -446,3 +471,314 @@ class TestSubIssueBaseBranch:
         wi = WorkItem(number=200, kind="issue", title="t",
                       labels={"parent-issue:100"}, url="u")
         assert po.flow_base_branch(self._coder_def(), wi) == "issue-100"
+
+
+def test_test_writer_instructions_stage_explicit_paths_only():
+    """The agent's own steps never tell it to run `git add -A`, which its rules forbid."""
+    import re
+    from pathlib import Path
+
+    text = (
+        Path(__file__).parent.parent / ".claude" / "agents" / "03_execute" / "test-writer.md"
+    ).read_text()
+    stage_commands = re.findall(r"`?git add [^`\n]*", text)
+    offenders = [c for c in stage_commands if re.search(r"git add (-A|\.)(\s|`|$)", c)
+                 and "never use" not in text[max(0, text.find(c) - 60): text.find(c)]]
+    assert offenders == [], offenders
+
+
+def test_test_writer_states_its_write_boundary_and_pdd_gate_return():
+    """The agent says where it may write and where a missing decision goes."""
+    from pathlib import Path
+
+    text = (
+        Path(__file__).parent.parent / ".claude" / "agents" / "03_execute" / "test-writer.md"
+    ).read_text()
+    assert "Write only to the product test paths" in text
+    assert "Never write to product code" in text
+    assert "the work to the PDD gate" in " ".join(text.split())
+
+
+def test_test_writer_commit_snippets_skip_an_empty_index():
+    """Each commit snippet is guarded so a no-op generator run does not fail the commit."""
+    from pathlib import Path
+
+    text = (
+        Path(__file__).parent.parent / ".claude" / "agents" / "03_execute" / "test-writer.md"
+    ).read_text()
+    commits = [ln for ln in text.splitlines() if "git commit -m" in ln]
+    assert all("git diff --cached --quiet ||" in ln for ln in commits), commits
+
+
+def test_test_writer_blocks_on_an_unexplained_check_failure():
+    """A --check failure that is not a missing flag blocks with the error text."""
+    from pathlib import Path
+
+    text = " ".join((
+        Path(__file__).parent.parent / ".claude" / "agents" / "03_execute" / "test-writer.md"
+    ).read_text().split())
+    assert "failed for a reason other than a missing flag" in text
+    assert "includes `CHECK_ERR`" in text
+    assert "Do not stage or commit anything to recover" in text
+
+
+def test_test_writer_stages_only_existing_target_directories_and_keeps_check_output():
+    """support/ is staged with fixtures when present, and --check output is not discarded."""
+    from pathlib import Path
+
+    text = (
+        Path(__file__).parent.parent / ".claude" / "agents" / "03_execute" / "test-writer.md"
+    ).read_text()
+    assert "for d in fixtures support; do" in text
+    assert "for d in steps fixtures support; do" in text
+    assert '--check 2>&1)"' in text
+    assert "2>&1 >/dev/null" not in text
+
+
+def test_test_reviewer_lists_changed_executor_files_when_scoping():
+    """Step 1 shows how to find changed executor files, not only code_backed entries."""
+    from pathlib import Path
+
+    text = (
+        Path(__file__).parent.parent / ".claude" / "agents" / "03_execute" / "test-reviewer.md"
+    ).read_text()
+    assert 'pulls/$PR_NUMBER/files' in text
+    assert "executor|support" in text
+    assert "inconclusive" in text
+
+
+def test_test_reviewer_does_not_depend_on_undeclared_parameters():
+    """The step declares no parameters, so its prompt must not read parameters.TARGET."""
+    from pathlib import Path
+
+    text = (
+        Path(__file__).parent.parent / ".claude" / "agents" / "03_execute" / "test-reviewer.md"
+    ).read_text()
+    assert "parameters.TARGET" not in text
+
+
+def test_merge_conflict_prompt_handles_mixed_generated_and_product_conflicts():
+    """Generated-file conflicts alone complete; mixed with product code they go to review."""
+    from pathlib import Path
+
+    text = " ".join((
+        Path(__file__).parent.parent / ".claude" / "agents" / "03_execute" / "merge-conflict.md"
+    ).read_text().split())
+    assert "regenerate-steps" in text
+    assert "see the branching rules below" in text
+    assert "both** generated step definition files and product code files" in text
+    assert "need no hand resolution" in text
+
+
+def test_regenerate_steps_runs_the_generator_under_a_restricted_environment():
+    """The script gives the generator only PATH, not the ambient environment (STD-SEC-022)."""
+    from pathlib import Path
+
+    text = (Path(__file__).parent.parent / "scripts" / "regenerate-steps.sh").read_text()
+    assert text.count('env -i PATH="${PATH}" python3 -I') == 2
+
+
+def test_regenerate_steps_handles_a_missing_generated_directory():
+    """A repository with no generated directory completes instead of failing on git add."""
+    from pathlib import Path
+
+    text = (Path(__file__).parent.parent / "scripts" / "regenerate-steps.sh").read_text()
+    guard = text.index('if [[ ! -d "${GENERATED_DIR}" ]]')
+    assert guard < text.index('git -C "$REPO_ROOT" add "${GENERATED_DIR}"')
+
+
+def test_regenerate_steps_reports_blocked_when_git_fails():
+    """A failing git add or git commit is a named blocked outcome, not a silent exit."""
+    from pathlib import Path
+
+    text = (Path(__file__).parent.parent / "scripts" / "regenerate-steps.sh").read_text()
+    assert "git add failed" in text
+    assert "git commit failed" in text
+    assert text.count("AI_AGILE_STATUS: blocked") >= 3
+
+
+def test_regenerate_steps_commit_is_limited_to_the_generated_directory():
+    """The commit carries a pathspec, so a previously staged file cannot ride along."""
+    from pathlib import Path
+
+    text = (Path(__file__).parent.parent / "scripts" / "regenerate-steps.sh").read_text()
+    assert '-- "${GENERATED_DIR}" 2>&1' in text
+
+
+def test_coder_reports_a_disputed_test_as_a_blocked_outcome():
+    """Until the orchestrator can route a new outcome, a disputed test is `blocked`."""
+    from pathlib import Path
+
+    text = (
+        Path(__file__).parent.parent / ".claude" / "agents" / "03_execute" / "coder.md"
+    ).read_text()
+    assert '"outcome": "test disputed"' not in text
+    assert '"outcome": "blocked"' in text
+    assert "message starts with `test disputed:`" in " ".join(text.split())
+
+
+def test_prd_docs_updater_writes_into_the_capability_folder_and_blocks_without_a_label():
+    """The feature file goes under docs/features/<capability>/ and a missing label blocks."""
+    from pathlib import Path
+
+    text = " ".join((
+        Path(__file__).parent.parent / ".claude" / "agents" / "01_product_docs"
+        / "prd-docs-updater.md"
+    ).read_text().split())
+    assert "docs/features/{capability}/{feature}.feature" in text
+    assert "{capability}/{slug}.feature" not in text
+    assert "docs/features/{slug}.feature" not in text
+    assert "names the missing `capability:` label" in text
+
+
+def test_prd_writer_blocks_a_design_with_no_falsifiable_then_clause():
+    """prd-writer has a design-level block, not only the validator-based one."""
+    from pathlib import Path
+
+    text = " ".join((
+        Path(__file__).parent.parent / ".claude" / "agents" / "01_product_docs" / "prd-writer.md"
+    ).read_text().split())
+    assert "Block when the design is untestable" in text
+    assert "no falsifiable Then-clause can be derived" in text
+
+
+def test_pr_reviewer_cites_the_blocking_tests_classes_by_standard_id():
+    """The 06 s5.4 finding classes are in the prompt and cite real STD IDs."""
+    from pathlib import Path
+
+    text = " ".join((
+        Path(__file__).parent.parent / ".claude" / "agents" / "03_execute" / "pr-reviewer.md"
+    ).read_text().split())
+    assert "Blocking tests findings" in text
+    assert "Pending case not delivered** (`STD-PROC-035`)" in text
+    assert "Protected path modified by coder** (`STD-TEST-017`)" in text
+    assert "cite `06 s5.4` in `standard`" not in text
+
+
+def test_prd_writer_validator_call_names_a_feature_file():
+    """validate_catalogue.py needs a feature file, so the prompt writes the draft to scratch."""
+    from pathlib import Path
+
+    text = (
+        Path(__file__).parent.parent / ".claude" / "agents" / "01_product_docs" / "prd-writer.md"
+    ).read_text()
+    assert "validate_catalogue.py --root" in text
+    assert "draft.feature" in text
+
+
+def test_pr_reviewer_says_how_to_scope_pending_cases_to_the_issue():
+    """The pending-case finding names how to tell this issue's scenarios from others."""
+    from pathlib import Path
+
+    text = " ".join((
+        Path(__file__).parent.parent / ".claude" / "agents" / "03_execute" / "pr-reviewer.md"
+    ).read_text().split())
+    assert "artefact that `03_execute/feature-to-tests` posts on the issue" in text
+    assert "prd-docs-updater commits" not in text
+
+
+def test_prd_docs_updater_keeps_its_tagging_merge_and_revalidation_contract():
+    """The pending tag, the catalogue merge and the re-validation are all in the prompt."""
+    from pathlib import Path
+
+    text = " ".join((
+        Path(__file__).parent.parent / ".claude" / "agents" / "01_product_docs"
+        / "prd-docs-updater.md"
+    ).read_text().split())
+    assert "Tag added or changed scenarios `@pending`" in text
+    assert "Merge catalogue entries" in text
+    assert 'python3 pipeline/validate_catalogue.py "docs/features/$CAPABILITY/$FEATURE.feature"' in text
+    assert "{feature-slug}" not in text
+
+
+def test_prd_writer_shows_a_scenario_outline_with_a_row_column():
+    """The format block includes an Examples table with a `row` column."""
+    from pathlib import Path
+
+    text = (
+        Path(__file__).parent.parent / ".claude" / "agents" / "01_product_docs" / "prd-writer.md"
+    ).read_text()
+    assert "Scenario Outline: {short imperative name}" in text
+    assert "| row " in text
+
+
+def test_prd_writer_reads_the_capability_label_before_validating():
+    """The validator draft goes under the issue's real capability, not only `draft`."""
+    from pathlib import Path
+
+    text = (
+        Path(__file__).parent.parent / ".claude" / "agents" / "01_product_docs" / "prd-writer.md"
+    ).read_text()
+    assert 'select(startswith("capability:"))' in text
+    assert 'CAP="${CAP:-draft}"' in text
+    assert 'CAP="${CAPABILITY:-draft}"' not in text
+
+
+def test_adr_005_still_excuses_the_standards_that_step_3_9_removes():
+    """Removing the interim exceptions for STD-PROC-035 and STD-TEST-017 is #899's job."""
+    import json
+    from pathlib import Path
+
+    adrs = json.loads((Path(__file__).parent.parent / "adrs" / "adrs.json").read_text())
+    entries = adrs if isinstance(adrs, list) else adrs.get("adrs", [])
+    adr = next(a for a in entries if a.get("id") == "ADR-005")
+    assert "STD-PROC-035" in adr["authorises_exception_to"]
+    assert "STD-TEST-017" in adr["authorises_exception_to"]
+
+
+def test_pr_reviewer_tests_section_handles_a_missing_artefact_and_adr_exceptions():
+    """No silent no-op without the artefact, and ADR exceptions downgrade a class."""
+    from pathlib import Path
+
+    text = " ".join((
+        Path(__file__).parent.parent / ".claude" / "agents" / "03_execute" / "pr-reviewer.md"
+    ).read_text().split())
+    assert "pending cases could not be scoped" in text
+    assert "downgrades that class to Informational" in text
+    assert "ADR-005 currently" not in text
+    assert "read `adrs/adrs.json` for the current list" in text
+
+
+def test_pr_reviewer_omits_the_standard_field_when_a_class_has_no_std_id():
+    """The blocking-tests section follows the schema guidance: omit, do not leave empty."""
+    from pathlib import Path
+
+    text = " ".join((
+        Path(__file__).parent.parent / ".claude" / "agents" / "03_execute" / "pr-reviewer.md"
+    ).read_text().split())
+    assert "omit the `standard` field" in text
+    assert "leave `standard` empty" not in text
+
+
+def test_prd_docs_updater_description_names_the_capability_label_requirement():
+    """Issue authors see in the step description that a capability: label is mandatory."""
+    import json
+    from pathlib import Path
+
+    data = json.loads((Path(__file__).parent.parent / "pipeline" / "pipeline.json").read_text())
+    found = []
+
+    def walk(o):
+        if isinstance(o, dict):
+            if o.get("agent") == "01_product_docs/prd-docs-updater":
+                found.append(o["description"])
+            for v in o.values():
+                walk(v)
+        elif isinstance(o, list):
+            for v in o:
+                walk(v)
+
+    walk(data)
+    assert found and all("capability: label" in d for d in found)
+
+
+def test_req_3_7_feature_file_matches_the_blocked_test_disputed_contract():
+    """The design scenario states the same outcome the coder prompt implements."""
+    from pathlib import Path
+
+    text = (
+        Path(__file__).parent.parent / "docs" / "features"
+        / "agent-contract-updates-prd-writer-prd-docs-updater-coder-pr-reviewer-req-3-7.md"
+    ).read_text()
+    assert 'outcome: "test disputed"' not in text
+    assert "message starting `test disputed:`" in text
