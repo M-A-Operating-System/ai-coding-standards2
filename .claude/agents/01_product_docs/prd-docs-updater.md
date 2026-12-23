@@ -122,6 +122,7 @@ segment (`[CATEGORY] - {module} - {title}` — see prd-writer Step 7a),
 slugified: lowercase, non-alphanumeric characters become hyphens, repeats
 collapsed, leading/trailing hyphens stripped. If neither is available,
 slugify the issue title itself (minus its `[CATEGORY]` prefix).
+Call the resulting value `FEATURE`; the commands below use it.
 
 **Determine the capability.** The capability is the value of the issue's
 `capability:` label (for example `capability:testing` gives `testing`):
@@ -174,7 +175,7 @@ For each entry in the block, search the capability's
 catalogue entries, run the step catalogue validator on the written feature file:
 
 ```bash
-python pipeline/validate_catalogue.py docs/features/{capability}/{feature}.feature
+python pipeline/validate_catalogue.py "docs/features/$CAPABILITY/$FEATURE.feature"
 ```
 
 If the validator fails, write `$AI_AGILE_SCRATCH/result.json` with
