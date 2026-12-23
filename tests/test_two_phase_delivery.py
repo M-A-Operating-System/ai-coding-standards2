@@ -75,6 +75,13 @@ class TestTwoPhaseChain:
             "max_cycles": 2,
         }
 
+    def test_test_reviewer_review_loop_reinvokes_test_writer(self):
+        a = _agents_by_name()
+        assert a["03_execute/test-reviewer"].review_loop == {
+            "re_invoke": "03_execute/test-writer",
+            "max_cycles": 2,
+        }
+
     def test_test_writer_parameters_are_parsed(self):
         a = _agents_by_name()
         assert a["03_execute/test-writer"].parameters == {
