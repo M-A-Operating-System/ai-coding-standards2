@@ -56,8 +56,8 @@ def _make_merge_conflict_agent(self_gates: bool = False) -> AgentDef:
         agent="03_execute/merge-conflict",
         phase="03_execute",
         objects=["issue"],
-        trigger={"label": "ci-gate:complete"},
-        dependencies=["03_execute/ci-gate"],
+        trigger={"label": "testing:complete"},
+        dependencies=["03_execute/ci-gate", "03_execute/testing"],
         human_gate_after=True,
         human_gate_label="merge-conflict:approved",
         description="Checks for merge conflicts on the issue PR after CI passes.",
@@ -156,28 +156,35 @@ class TestMergeConflictAgentTriggeredWhenPrHasConflicts:
         assert fixture.human_gate_label == real.human_gate_label
         assert fixture.exclude_classifications == real.exclude_classifications
 
-    def test_trigger_met_when_ci_gate_complete(self):
-        """Given ci-gate:complete is on the issue, the merge-conflict trigger is satisfied."""
+    def test_trigger_met_when_testing_complete(self):
+        """Given testing:complete is on the issue, the merge-conflict trigger is satisfied."""
         merge_conflict = _load_agent_from_pipeline("03_execute/merge-conflict")
-        assert trigger_label_present({"ci-gate:complete"}, merge_conflict) is True
+        assert trigger_label_present({"testing:complete"}, merge_conflict) is True
 
-    def test_trigger_not_met_without_ci_gate_complete(self):
-        """Without ci-gate:complete, the trigger is not satisfied."""
+    def test_trigger_not_met_without_testing_complete(self):
+        """Without testing:complete, the trigger is not satisfied."""
         merge_conflict = _load_agent_from_pipeline("03_execute/merge-conflict")
-        assert trigger_label_present({"coder:complete"}, merge_conflict) is False
+        assert trigger_label_present({"ci-gate:complete"}, merge_conflict) is False
 
     def test_trigger_not_met_with_empty_labels(self):
         """Empty label set yields no trigger."""
         merge_conflict = _load_agent_from_pipeline("03_execute/merge-conflict")
         assert trigger_label_present(set(), merge_conflict) is False
 
-    def test_dependencies_complete_when_ci_gate_done(self):
-        """dependencies_complete returns True when ci-gate:complete is present."""
+    def test_dependencies_complete_when_ci_gate_and_testing_done(self):
+        """dependencies_complete returns True when both ci-gate:complete and testing:complete are present."""
         agents, _ = load_pipeline(PIPELINE_JSON_PATH)
         pipeline_map = pipeline_by_name(agents)
         merge_conflict = pipeline_map["03_execute/merge-conflict"]
-        labels = {"ci-gate:complete"}
+        labels = {"ci-gate:complete", "testing:complete"}
         assert dependencies_complete(labels, merge_conflict, pipeline_map) is True
+
+    def test_dependencies_not_complete_without_testing(self):
+        """dependencies_complete returns False when testing:complete is absent."""
+        agents, _ = load_pipeline(PIPELINE_JSON_PATH)
+        pipeline_map = pipeline_by_name(agents)
+        merge_conflict = pipeline_map["03_execute/merge-conflict"]
+        assert dependencies_complete({"ci-gate:complete"}, merge_conflict, pipeline_map) is False
 
     def test_dependencies_not_complete_without_ci_gate(self):
         """dependencies_complete returns False when ci-gate:complete is absent."""
@@ -509,17 +516,18 @@ class TestSelfGatesDrivesProcessWorkItem:
         """Drive process_work_item for the merge-conflict agent on a clean PR.
 
         Loads the shipped pipeline so dependency resolution uses the real
-        config, makes the merge-conflict agent eligible (ci-gate:complete is
-        both its trigger and its sole dependency), and patches invoke_agent to
-        emit a complete sentinel. Returns the agent label_key for convenience.
+        config, makes the merge-conflict agent eligible (testing:complete is
+        its trigger; ci-gate:complete and testing:complete satisfy its
+        dependencies), and patches invoke_agent to emit a complete sentinel.
+        Returns the agent label_key for convenience.
         """
         agents, default_extra_tools = load_pipeline(PIPELINE_JSON_PATH)
         pipeline_map = pipeline_by_name(agents)
         merge_conflict = pipeline_map["03_execute/merge-conflict"]
 
-        # Only ci-gate:complete present → merge-conflict trigger satisfied and
-        # its single dependency (03_execute/ci-gate, no human gate) is complete.
-        work_item = _make_work_item(labels={"ci-gate:complete"})
+        # Both ci-gate:complete and testing:complete are required: testing:complete
+        # is the trigger, and both steps are listed as dependencies.
+        work_item = _make_work_item(labels={"ci-gate:complete", "testing:complete"})
 
         complete_result = AgentRunResult(success=True, returncode=0)
 

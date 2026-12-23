@@ -3282,20 +3282,20 @@ class TestCiGateReviewLoop:
         assert "review-cycle:1" in removed
 
     def test_ci_gate_failure_leaves_downstream_steps_ineligible(self):
-        """Structural proof against double-dispatch: merge-conflict and
-        pr-reviewer both require ci-gate:complete (per pipeline.json), which
-        ci-gate never reaches while it is on :review. So on any tick where
-        ci-gate's own review_loop is the one firing, pr-reviewer's review_loop
-        cannot also fire for the same work item -- the dependency chain, not
-        new code, is what prevents a double re-invoke of coder.
+        """Structural proof against double-dispatch: testing requires ci-gate:complete,
+        and merge-conflict requires testing:complete. ci-gate never reaches :complete
+        while it is on :review, so testing and merge-conflict remain ineligible.
+        pr-reviewer requires merge-conflict:complete. The dependency chain, not new
+        code, prevents a double re-invoke of coder.
         """
         pipeline_path = Path(__file__).parent.parent / "pipeline" / "pipeline.json"
         agents, _ = load_pipeline(pipeline_path)
         by_name = pipeline_by_name(agents)
         merge_conflict = by_name["03_execute/merge-conflict"]
         pr_reviewer = by_name["03_execute/pr-reviewer"]
-        assert merge_conflict.trigger.get("label") == "ci-gate:complete"
+        assert merge_conflict.trigger.get("label") == "testing:complete"
         assert "03_execute/ci-gate" in merge_conflict.dependencies
+        assert "03_execute/testing" in merge_conflict.dependencies
         assert "03_execute/merge-conflict" in pr_reviewer.dependencies
 
 

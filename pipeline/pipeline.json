@@ -453,16 +453,45 @@
         },
 
         {
-          "agent": "03_execute/merge-conflict",
+          "agent": "03_execute/testing",
+          "type": "script",
+          "script": "scripts/testing.sh",
+          "skip_if": "scripts/not-adopted.sh",
           "phase": "03_execute",
           "trigger": {
             "label": "ci-gate:complete"
+          },
+          "human_gate_after": false,
+          "dependencies": ["03_execute/ci-gate"],
+          "max_retries": 1,
+          "parameters": {
+            "TEST_SCOPE": "all",
+            "TEST_LEVEL": "lite"
+          },
+          "review_loop": {
+            "re_invoke": "03_execute/coder",
+            "max_cycles": 3
+          },
+          "exclude_classifications": ["spike"],
+          "exclude_labels": ["epic", "blocked"],
+          "budgets": { "max_wall_seconds": 600 },
+          "stopOnLevel": 2,
+          "expected_effect": { "commits": false },
+          "value_add": "NEVER",
+          "description": "Scripted step (issue #898, step 3.5): runs scripts/test.sh in a throwaway worktree of the PR head with the configured test_scope and test_level. Reports tested revision, case IDs, runner, outcome, and failure reason. Records baseline and candidate evidence for the change type (06 s7): for enhancements and bugs, runs delivered cases on the baseline to verify they fail with assertion failure before the fix; for security, runs the functional pack on both revisions. Assertion failures return to the coder; infrastructure errors block. Repositories that have not adopted the testing process (no scripts/test.sh or no docs/features/_steps/) complete cleanly with no action."
+        },
+
+        {
+          "agent": "03_execute/merge-conflict",
+          "phase": "03_execute",
+          "trigger": {
+            "label": "testing:complete"
           },
           "human_gate_after": true,
           "human_gate_label": "merge-conflict:approved",
           "self_gates": true,
           "resolve_pr_number": true,
-          "dependencies": ["03_execute/ci-gate"],
+          "dependencies": ["03_execute/ci-gate", "03_execute/testing"],
           "max_retries": 1,
           "session": { "scope": "per_issue", "resume": false },
           "extra_allowedTools": [
@@ -534,7 +563,7 @@
           "review_loop": {
             "re_invoke": "03_execute/coder",
             "max_cycles": 3,
-            "also_clear": ["03_execute/ci-gate", "03_execute/merge-conflict"]
+            "also_clear": ["03_execute/ci-gate", "03_execute/testing", "03_execute/merge-conflict"]
           },
           "git_ops": {
             "commit_after": false

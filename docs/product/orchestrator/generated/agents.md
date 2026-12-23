@@ -121,6 +121,14 @@ Implements one GitHub issue in the consuming repository as a defensive programme
 
 Scripted CI gate: polls the GitHub check-runs for the issue PR until all checks pass (emits complete), any check fails (emits review -- the orchestrator re-invokes the coder up to 3 cycles), or the 14-minute timeout expires (emits blocked for human intervention). Posts a summary comment listing check outcomes before signalling status. Skipped for epic/blocked issues.
 
+### `03_execute/testing`
+
+- **Kind:** script
+- **Phase:** `03_execute`
+- **Script:** `scripts/testing.sh`
+
+Scripted step (issue #898, step 3.5): runs scripts/test.sh in a throwaway worktree of the PR head with the configured test_scope and test_level. Reports tested revision, case IDs, runner, outcome, and failure reason. Records baseline and candidate evidence for the change type (06 s7): for enhancements and bugs, runs delivered cases on the baseline to verify they fail with assertion failure before the fix; for security, runs the functional pack on both revisions. Assertion failures return to the coder; infrastructure errors block. Repositories that have not adopted the testing process (no scripts/test.sh or no docs/features/_steps/) complete cleanly with no action.
+
 ### `03_execute/merge-conflict`
 
 - **Kind:** agent
