@@ -32,7 +32,15 @@ OWNER="$(cut -d/ -f1 <<< "$REPO")"
 
 log() { echo "testing: $*" >&2; }
 
-# ── worktree lifecycle ────────────────────────────────────────────────────────
+# Repositories that have not adopted the testing process complete cleanly.
+# The orchestrator does not yet honour skip_if (issue #888), so check here.
+if bash "$SCRIPT_DIR/not-adopted.sh"; then
+    log "testing process not adopted; nothing to do"
+    echo "AI_AGILE_STATUS: complete"
+    exit 0
+fi
+
+# --- worktree lifecycle ---
 
 WORKTREES_TO_REMOVE=()
 
@@ -50,7 +58,7 @@ make_worktree() {
     WORKTREES_TO_REMOVE+=("$dir")
 }
 
-# ── result classification ─────────────────────────────────────────────────────
+# --- result classification ---
 
 # Sets FAILURE_TYPE: pass | assertion_failure | setup_failure | unreadable_response | execution_error
 classify_exit() {
@@ -84,7 +92,7 @@ run_in_worktree() {
     RUN_EXIT=$exit_code
 }
 
-# ── fetch PR info ─────────────────────────────────────────────────────────────
+# --- fetch PR info ---
 
 log "fetching origin/${BRANCH}"
 git -C "$REPO_ROOT" fetch --quiet origin "$BRANCH"
@@ -109,7 +117,7 @@ BASE_REF=$(echo "$PR_JSON" | python3 -c "import sys,json; print(json.loads(sys.s
 
 log "PR #${PR_NUMBER}  base=${BASE_REF}  candidate=${CANDIDATE_SHA:0:8}"
 
-# ── candidate run ─────────────────────────────────────────────────────────────
+# --- candidate run ---
 
 CANDIDATE_DIR="${SCRATCH}/testing-candidate-${ISSUE_NUMBER}-$$"
 make_worktree "$CANDIDATE_DIR" "$CANDIDATE_SHA"
@@ -122,7 +130,7 @@ classify_exit "$CANDIDATE_EXIT" "$CANDIDATE_OUTPUT"
 CANDIDATE_FAILURE_TYPE=$FAILURE_TYPE
 log "candidate result: exit=${CANDIDATE_EXIT} type=${CANDIDATE_FAILURE_TYPE}"
 
-# ── issue classification and delivered cases ──────────────────────────────────
+# --- issue classification and delivered cases ---
 
 CLASSIFICATION=$(gh api "repos/${REPO}/issues/${ISSUE_NUMBER}" \
     --jq '[.labels[].name | select(startswith("classification:"))] | .[0] // "" | ltrimstr("classification:")' \
@@ -148,7 +156,7 @@ if m:
 " 2>/dev/null || true)
 fi
 
-# ── baseline evidence ─────────────────────────────────────────────────────────
+# --- baseline evidence ---
 
 BASELINE_STATUS="skipped"
 BASELINE_EXIT=0
@@ -175,7 +183,10 @@ if [[ "$needs_baseline" == "true" ]]; then
     make_worktree "$BASELINE_DIR" "$BASELINE_SHA"
 
     # Overlay test support from candidate: same test definitions, old implementation.
-    cp -a "$CANDIDATE_DIR/tests/." "$BASELINE_DIR/tests/"
+    if [[ -d "$CANDIDATE_DIR/tests" ]]; then
+        mkdir -p "$BASELINE_DIR/tests"
+        cp -a "$CANDIDATE_DIR/tests/." "$BASELINE_DIR/tests/"
+    fi
     if [[ -d "$CANDIDATE_DIR/docs/features" ]]; then
         cp -a "$CANDIDATE_DIR/docs/features/." "$BASELINE_DIR/docs/features/" 2>/dev/null || true
     fi
@@ -214,7 +225,7 @@ if [[ "$needs_baseline" == "true" ]]; then
     fi
 fi
 
-# ── post report comment ───────────────────────────────────────────────────────
+# --- post report comment ---
 
 REPORT="## Testing report (issue #${ISSUE_NUMBER})
 
@@ -259,7 +270,7 @@ fi
 gh api --method POST "repos/${REPO}/issues/${PR_NUMBER}/comments" \
     -f body="$REPORT" >/dev/null
 
-# ── determine and emit status ─────────────────────────────────────────────────
+# --- determine and emit status ---
 
 FINAL_STATUS="complete"
 STATUS_REASON=""
@@ -286,16 +297,16 @@ elif [[ "$CANDIDATE_FAILURE_TYPE" == "assertion_failure" ||
     STATUS_REASON="candidate test failures (scope=${TEST_SCOPE} level=${TEST_LEVEL})"
 elif [[ "$CLASSIFICATION" == "enhancement" && "$BASELINE_STATUS" == "ran" ]]; then
     if [[ "$BASELINE_FAILURE_TYPE" == "pass" ]]; then
-        FINAL_STATUS="review"
-        STATUS_REASON="enhancement case passes on baseline -- test design issue: send to test-writer"
+        FINAL_STATUS="blocked"
+        STATUS_REASON="test disputed: enhancement case passes on baseline -- send to test-writer"
     elif [[ "$BASELINE_FAILURE_TYPE" != "assertion_failure" ]]; then
         FINAL_STATUS="blocked"
         STATUS_REASON="baseline non-assertion failure: ${BASELINE_FAILURE_TYPE}"
     fi
 elif [[ "$CLASSIFICATION" == "bug" && "$BASELINE_STATUS" == "ran" ]]; then
     if [[ "$BASELINE_FAILURE_TYPE" == "pass" || "$BASELINE2_FAILURE_TYPE" == "pass" ]]; then
-        FINAL_STATUS="review"
-        STATUS_REASON="bug does not reproduce on baseline -- send to test-writer for review"
+        FINAL_STATUS="blocked"
+        STATUS_REASON="test disputed: bug does not reproduce on baseline -- send to test-writer for review"
     elif [[ "$BASELINE_FAILURE_TYPE" != "assertion_failure" ]]; then
         FINAL_STATUS="blocked"
         STATUS_REASON="baseline non-assertion failure: ${BASELINE_FAILURE_TYPE}"
