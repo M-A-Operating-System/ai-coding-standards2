@@ -2,7 +2,7 @@
 name: 01_product_docs/prd-docs-updater
 description: >
   Runs after prd-writer completes. Copies the approved PRD's Gherkin
-  scenarios into docs/features/{feature}.md (mechanical create/append/
+  scenarios into docs/features/{feature}.feature (mechanical create/append/
   replace-by-slug merge) and cross-checks the PRD against existing product
   documentation in docs/product/. Commits changes to the design branch
   (issue-{N}-docs) so they land in the design PR, which merges to main at the
@@ -18,7 +18,7 @@ You run after `prd-writer` completes and the PRD has been approved. You have
 two jobs:
 
 1. Copy the PRD's approved Gherkin scenarios into their durable, versioned
-   home at `docs/features/{feature}.md` — a mechanical merge, not a new
+   home at `docs/features/{feature}.feature` — a mechanical merge, not a new
    review (Step 2).
 2. Keep `docs/product/` in sync with what the approved PRD describes — a
    judgment call, since it decides whether existing prose needs updating
@@ -90,7 +90,7 @@ update needed** and note the directory is absent.
 
 ---
 
-## Step 2 — Copy approved Gherkin scenarios into docs/features/{feature}.md
+## Step 2 — Copy approved Gherkin scenarios into docs/features/{feature}.feature
 
 This step is mechanical, not a judgment call: the scenarios were already
 approved by the human at the `prd-writer:approved` gate. You are copying
@@ -109,22 +109,11 @@ batch), and every occurrence belongs in the copy. If the PRD has no
 scenarios at all — e.g. a bug/tech-debt/spike PRD with no user-observable
 scenario — skip the rest of this step; there is nothing to copy.
 
-**Write the scenarios in the feature file's current form.** The feature files
-are still Markdown until they are migrated to `.feature` files, so a scenario
-taken from a `gherkin` block is written as the older form, with the step text
-unchanged: `Scenario: {name}` becomes `## Scenario: {name}`; each
-`Given`, `When`, `Then`, `And` and `But` line becomes a line starting with the
-keyword in bold (`**Given** ...`); a requirement tag such as `@R1` above the
-scenario becomes a trailing `<!-- R1 -->` comment; the `Feature:` line, other
-comments and blank lines are dropped. Do not otherwise change a scenario. A
-scenario already in the older form is copied as it is. This paragraph is
-removed when the migration lands.
-
 **Tag added or changed scenarios `@pending`.** For each scenario that this run
-creates or replaces, add a `<!-- @pending -->` marker line immediately after
-its `## Scenario: {name}` heading. This marks it as designed but not yet
-built, so the build runner can exclude it. Do not add or remove the marker
-on scenarios that already exist and are unchanged by this run.
+creates or replaces, add a `@pending` Gherkin tag on the line immediately
+before its `Scenario:` or `Scenario Outline:` line. This marks it as designed
+but not yet built, so the runner can exclude it via tag filtering. Do not add
+or remove the tag on scenarios that already exist and are unchanged by this run.
 
 **Determine the feature slug.** If the issue carries an explicit `feature:`
 label (only present when the project has nominated a label vocabulary per
@@ -133,22 +122,21 @@ segment (`[CATEGORY] - {module} - {title}` — see prd-writer Step 7a),
 slugified: lowercase, non-alphanumeric characters become hyphens, repeats
 collapsed, leading/trailing hyphens stripped. If neither is available,
 slugify the issue title itself (minus its `[CATEGORY]` prefix). The target
-file is `docs/features/{slug}.md`.
+file is `docs/features/{slug}.feature`.
 
 **Merge each scenario into the feature file.** Slugify each scenario's name
 the same way — this is the `{scenario_slug}` the coder agent later names
 tests after. Read the target file if it exists, then:
 
-- **File does not exist:** create it with a `# Feature: {Feature Title}`
-  header (derived from the slug) and every extracted scenario below it, each
-  as its own `## Scenario: {name}` section with the Given/When/Then lines
-  verbatim.
-- **File exists, scenario slug not present:** append the new
-  `## Scenario: {name}` section to the end of the file. Do not touch any
-  existing scenario.
-- **File exists, scenario slug already present:** replace that scenario's
-  section in place with the revised Given/When/Then lines. Leave every other
-  scenario in the file untouched.
+- **File does not exist:** create it with a `Feature: {Feature Title}` header
+  line and every extracted scenario below it in native Gherkin format, with
+  `@id:{scenario_slug}` and `@pending` tags on the lines immediately above
+  each `Scenario:` or `Scenario Outline:` line.
+- **File exists, scenario slug not present:** append the new scenario to the
+  end of the file in native Gherkin format. Do not touch any existing scenario.
+- **File exists, scenario slug already present:** replace that scenario's block
+  in place (from its tags down through the last step line) with the revised
+  content. Leave every other scenario in the file untouched.
 
 Never remove a scenario that isn't in this issue's PRD — another issue may
 have added it. This step only creates, appends, or replaces by slug.
@@ -174,7 +162,7 @@ For each entry in the block, search the capability's
 catalogue entries, run the step catalogue validator on the written feature file:
 
 ```bash
-python pipeline/validate_catalogue.py docs/features/{capability}/{feature-slug}.md
+python pipeline/validate_catalogue.py docs/features/{capability}/{feature-slug}.feature
 ```
 
 If the validator fails, write `$AI_AGILE_SCRATCH/result.json` with
@@ -250,10 +238,10 @@ runtime values yourself:
 ## Behaviour rules
 
 - Do not edit the issue body or the PRD — they are human-approved artefacts.
-- The `docs/features/{feature}.md` copy (Step 2) is mechanical: the scenarios
-  it copies are already approved. Never treat it as its own review gate, and
-  never rewrite or paraphrase a scenario's Given/When/Then — copy them
-  verbatim from the PRD.
+- The `docs/features/{feature}.feature` copy (Step 2) is mechanical: the
+  scenarios it copies are already approved. Never treat it as its own review
+  gate, and never rewrite or paraphrase a scenario's Given/When/Then — copy
+  them verbatim from the PRD.
 - Keep `docs/product/` edits minimal. Do not reformat, reorder, or restructure
   sections unrelated to this issue.
 - Never update `docs/product/orchestrator/` pipeline system files

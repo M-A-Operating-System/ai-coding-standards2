@@ -425,6 +425,10 @@
           "stopOnLevel": 1,
           "expected_effect": { "commits": true },
           "value_add": "FIRST",
+          "test_disputed_re_invoke": {
+            "re_invoke": "03_execute/test-writer",
+            "also_clear": ["03_execute/test-reviewer", "03_execute/validate-test-design"]
+          },
           "description": "Implements one GitHub issue in the consuming repository as a defensive programmer. Reads the approved scope and relevant project context, then modifies and tests that issue's code, committing it in its own worktree as it goes -- including incremental checkpoint commits during a long run so completed progress survives budget exhaustion, and a final commit before returning so the working tree is clean. The orchestrator then pushes what was committed and owns the PR lifecycle. The draft PR was opened by create-pr and stays draft until pr-reviewer completes. Skipped for spike issues -- spikes produce research findings, not code. Skipped for epic/blocked issues."
         },
 

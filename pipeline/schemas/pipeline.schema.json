@@ -516,6 +516,24 @@
             }
           }
         },
+        "test_disputed_re_invoke": {
+          "type": "object",
+          "description": "When this step emits test disputed, the orchestrator clears the step's own test-disputed label and re-invokes the upstream test-writer chain so the test design can be revised before the coder re-runs.",
+          "additionalProperties": false,
+          "required": ["re_invoke"],
+          "properties": {
+            "re_invoke": {
+              "type": "string",
+              "description": "The step to re-invoke (the upstream test-writer)."
+            },
+            "also_clear": {
+              "type": "array",
+              "items": { "type": "string" },
+              "uniqueItems": true,
+              "description": "Intermediate steps whose complete label is also cleared so they re-run as part of the chain."
+            }
+          }
+        },
         "outcome_policy": {
           "type": "object",
           "description": "Declares that this step's outcome is code-computed from structured findings, not trusted from the model's own outcome field (issue #512 Part 2, AS-1/AS-2: the orchestrator keys off this declared field, never the agent name). Requires result.review (validated against `schema`); the computed verdict overrides the model's own outcome, which is advisory only.",
