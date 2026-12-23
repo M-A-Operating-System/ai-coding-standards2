@@ -293,7 +293,21 @@ Feature: {short feature name}
 Use `And` or `But` for further steps. Use `Scenario Outline:` with an
 `Examples:` table only when the same behaviour is checked with several inputs;
 the `Examples:` table must include a `row` column whose value identifies each
-row uniquely in kebab-case.
+row uniquely in kebab-case:
+
+```gherkin
+  @R2
+  @id:{scenario-id-kebab-case}
+  Scenario Outline: {short imperative name}
+    Given {precondition using <input>}
+    When {single user action or event, present tense}
+    Then {observable outcome using <expected>}
+
+    Examples:
+      | row           | input   | expected |
+      | {row-id-one}  | {value} | {value}  |
+      | {row-id-two}  | {value} | {value}  |
+```
 
 After the gherkin block, add a `### Step catalogue entries` section with a
 second fenced block whose info string is `yaml`. For each step in the scenarios,

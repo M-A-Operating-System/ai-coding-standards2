@@ -667,3 +667,28 @@ def test_pr_reviewer_says_how_to_scope_pending_cases_to_the_issue():
         Path(__file__).parent.parent / ".claude" / "agents" / "03_execute" / "pr-reviewer.md"
     ).read_text().split())
     assert "prd-docs-updater commits created or changed in the diff" in text
+
+
+def test_prd_docs_updater_keeps_its_tagging_merge_and_revalidation_contract():
+    """The pending tag, the catalogue merge and the re-validation are all in the prompt."""
+    from pathlib import Path
+
+    text = " ".join((
+        Path(__file__).parent.parent / ".claude" / "agents" / "01_product_docs"
+        / "prd-docs-updater.md"
+    ).read_text().split())
+    assert "Tag added or changed scenarios `@pending`" in text
+    assert "Merge catalogue entries" in text
+    assert "python pipeline/validate_catalogue.py docs/features/{capability}/{feature}.feature" in text
+    assert "{feature-slug}" not in text
+
+
+def test_prd_writer_shows_a_scenario_outline_with_a_row_column():
+    """The format block includes an Examples table with a `row` column."""
+    from pathlib import Path
+
+    text = (
+        Path(__file__).parent.parent / ".claude" / "agents" / "01_product_docs" / "prd-writer.md"
+    ).read_text()
+    assert "Scenario Outline: {short imperative name}" in text
+    assert "| row " in text

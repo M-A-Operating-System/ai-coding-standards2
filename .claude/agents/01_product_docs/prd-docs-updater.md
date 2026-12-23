@@ -174,7 +174,7 @@ For each entry in the block, search the capability's
 catalogue entries, run the step catalogue validator on the written feature file:
 
 ```bash
-python pipeline/validate_catalogue.py docs/features/{capability}/{feature-slug}.feature
+python pipeline/validate_catalogue.py docs/features/{capability}/{feature}.feature
 ```
 
 If the validator fails, write `$AI_AGILE_SCRATCH/result.json` with
