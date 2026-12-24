@@ -180,6 +180,36 @@ class TestEvaluateSkipIfScriptExits:
         assert "5" in reason
         assert "something went wrong" in reason
 
+    def test_git_fetch_failure_does_not_leak_stderr_into_reason(self):
+        """A failed fetch blocks the step without putting git's stderr in the reason."""
+        import subprocess as sp
+        agent = _make_agent_def(skip_if={"script": "scripts/check.sh"})
+        err = sp.CalledProcessError(128, "git", stderr="fatal: https://ghp_SECRET@host/repo")
+        with patch("subprocess.run", side_effect=err):
+            verdict, reason = _evaluate_skip_if(agent, _make_work_item(), "owner/repo", _make_gh())
+        assert verdict == "blocked"
+        assert "ghp_SECRET" not in reason and "fetch" in reason
+
+    def test_worktree_failure_does_not_leak_stderr_into_reason(self):
+        """A failed worktree add blocks the step without putting git's stderr in the reason."""
+        import subprocess as sp
+        agent = _make_agent_def(skip_if={"script": "scripts/check.sh"})
+        err = sp.CalledProcessError(128, "git", stderr="fatal: /srv/internal/path")
+        with (
+            patch("subprocess.run") as mock_run,
+            patch("tempfile.mkdtemp", return_value="/tmp/fake-skipif-wt"),
+            patch("shutil.rmtree"),
+        ):
+            mock_run.side_effect = [
+                MagicMock(returncode=0, stdout="", stderr=""),
+                MagicMock(returncode=0, stdout="abc\n", stderr=""),
+                err,
+                MagicMock(),
+            ]
+            verdict, reason = _evaluate_skip_if(agent, _make_work_item(), "owner/repo", _make_gh())
+        assert verdict == "blocked"
+        assert "/srv/internal" not in reason and "worktree" in reason
+
     def test_missing_script_returns_blocked_missing(self):
         """R4: script file not found blocks with 'missing' in reason."""
         agent = _make_agent_def(skip_if={"script": "scripts/missing.sh"})

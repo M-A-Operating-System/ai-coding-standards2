@@ -5617,7 +5617,8 @@ def _evaluate_skip_if(
                 check=True, capture_output=True, text=True, timeout=60,
             )
         except subprocess.CalledProcessError as exc:
-            return ("blocked", f"skip_if: could not fetch branch {issue_branch}: {exc.stderr.strip()}")
+            log.warning("skip_if: could not fetch branch %s: %s", issue_branch, exc.stderr.strip())
+            return ("blocked", f"skip_if: could not fetch branch {issue_branch} (see orchestrator log)")
         except subprocess.TimeoutExpired:
             return ("blocked", f"skip_if: fetch timed out for branch {issue_branch}")
 
@@ -5640,7 +5641,8 @@ def _evaluate_skip_if(
                 check=True, capture_output=True, text=True, timeout=60,
             )
         except subprocess.CalledProcessError as exc:
-            return ("blocked", f"skip_if: worktree setup failed: {exc.stderr.strip()}")
+            log.warning("skip_if: worktree setup failed: %s", exc.stderr.strip())
+            return ("blocked", "skip_if: worktree setup failed (see orchestrator log)")
         except subprocess.TimeoutExpired:
             return ("blocked", "skip_if: worktree setup timed out")
 
