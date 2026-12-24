@@ -310,6 +310,13 @@ class TestSkipIfScripts:
         assert len(errors) == 1
         assert "repo-relative" in errors[0]
 
+    def test_a_skip_if_path_that_escapes_the_repo_is_caught(self, tmp_path):
+        errors = validate_skip_if_scripts(
+            _step(skip_if={"script": "../../usr/bin/env"}), tmp_path,
+        )
+        assert len(errors) == 1
+        assert "repo-relative" in errors[0]
+
     def test_absent_repo_root_skips_the_check(self):
         errors = validate_skip_if_scripts(
             _step(skip_if={"script": "missing.sh"}), Path("/nonexistent"),
