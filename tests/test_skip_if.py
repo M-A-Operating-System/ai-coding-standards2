@@ -86,6 +86,22 @@ class TestEvaluateSkipIfNoSkipIf:
         assert reason == ""
 
 
+class TestEvaluateSkipIfPathValidation:
+    """Defense-in-depth path checks (RV-002)."""
+
+    def test_absolute_script_path_is_blocked(self):
+        agent = _make_agent_def(skip_if={"script": "/bin/true"})
+        verdict, reason = _evaluate_skip_if(agent, _make_work_item(), "owner/repo", _make_gh())
+        assert verdict == "blocked"
+        assert "repo-relative" in reason or "absolute" in reason or "traversal" in reason
+
+    def test_traversal_script_path_is_blocked(self):
+        agent = _make_agent_def(skip_if={"script": "../etc/passwd"})
+        verdict, reason = _evaluate_skip_if(agent, _make_work_item(), "owner/repo", _make_gh())
+        assert verdict == "blocked"
+        assert "traversal" in reason or "repo-relative" in reason
+
+
 class TestEvaluateSkipIfBranchResolution:
     def test_blocked_when_no_branch_resolves(self):
         agent = _make_agent_def(skip_if={"script": "scripts/check.sh"})
@@ -308,12 +324,10 @@ class TestSkipIfInProcessWorkItem:
         triggered, mock_apply, mock_run_agent, _ = self._run_process(
             agent, "skip", "already deployed"
         )
-        mock_apply.assert_called_once_with(
-            mock_apply.call_args[0][0],  # gh
-            agent,
-            mock_apply.call_args[0][2],  # work_item
-            STATUS_SKIPPED,
-        )
+        mock_apply.assert_called_once()
+        _apply_args = mock_apply.call_args[0]
+        assert _apply_args[1] is agent
+        assert _apply_args[3] == STATUS_SKIPPED
         mock_run_agent.assert_not_called()
         assert triggered == 1
 

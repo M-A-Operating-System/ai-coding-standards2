@@ -5599,6 +5599,12 @@ def _evaluate_skip_if(
     if not script_rel:
         return ("blocked", "skip_if.script is missing or empty")
 
+    # Defense-in-depth: reject absolute paths and traversal segments even when
+    # validate.py has already enforced these constraints at config load time.
+    _script_path_check = Path(script_rel)
+    if _script_path_check.is_absolute() or ".." in _script_path_check.parts:
+        return ("blocked", "skip_if.script must be a repo-relative path without traversal")
+
     issue_branch = step_branch(agent_def, work_item) if work_item.kind == "issue" else None
     if not issue_branch:
         return ("blocked", "skip_if: no branch resolved for this step")
