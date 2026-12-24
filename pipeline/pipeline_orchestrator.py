@@ -8666,8 +8666,8 @@ def process_work_item(
         if not should_run:
             continue
 
-        # Evaluate skip_if in headless mode before running the step (issue #955).
-        if _HEADLESS and not dry_run and agent_def.skip_if:
+        # Evaluate skip_if before running the step (issue #955, #956).
+        if not dry_run and agent_def.skip_if:
             _skip_verdict, _skip_reason = _evaluate_skip_if(
                 agent_def, work_item, repo, gh,
             )
@@ -9279,6 +9279,36 @@ def _run_print_prompt(args) -> None:
             agent_name, "/".join(agent_def.objects), work_item.kind,
             work_item.number, work_item.kind,
         )
+
+    # Evaluate skip_if before printing the step prompt (issue #956).
+    # This is resolve-only mode, so no GitHub labels or comments are written here.
+    # The main pipeline loop enforces skip_if again on --interactive-result.
+    if agent_def.skip_if:
+        _pp_verdict, _pp_reason = _evaluate_skip_if(agent_def, work_item, args.repo, gh)
+        if _pp_verdict == "skip":
+            log.info(
+                "  SKIP    %-38s  [skip_if exited 0: %s]",
+                agent_name, _pp_reason or "(no reason)",
+            )
+            # Compute session_id and scratch path so the caller's env extraction
+            # works without conditionals (issue #956). The scratch directory is
+            # set up and torn down by the caller but never used.
+            _skip_session_id = _compute_agent_session_id(agent_def, work_item, args.repo)
+            print(json.dumps({
+                "agent": agent_name,
+                "skipped": True,
+                "skip_reason": _pp_reason or "",
+                "session_id": _skip_session_id,
+                "env": {"AI_AGILE_SCRATCH": _scratch_path(_skip_session_id)},
+            }, indent=2))
+            return
+        elif _pp_verdict == "blocked":
+            log.error(
+                "  BLOCKED %-38s  [skip_if: %s]",
+                agent_name, _pp_reason,
+            )
+            sys.exit(1)
+        # verdict == "run": fall through to normal prompt resolution.
 
     resolved = _resolve_agent_invocation(
         agent_def, work_item, args.repo, default_extra_tools=default_extra_tools,

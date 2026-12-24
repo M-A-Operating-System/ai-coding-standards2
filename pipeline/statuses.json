@@ -117,13 +117,13 @@
       "label_suffix": "skipped",
       "colour": "BFD4F2",
       "colour_name": "light-blue",
-      "meaning": "Agent was intentionally bypassed by a human. Treated as equivalent to complete for the purposes of dependency resolution -- downstream agents will proceed. Use when the agent's work is not applicable to this ticket or has been done manually.",
-      "set_by": "human",
+      "meaning": "Agent was intentionally bypassed. Set by a human when the step does not apply to this item, or by the orchestrator when the step declares a skip_if script that exits 0. Treated as equivalent to complete for the purposes of dependency resolution -- downstream agents will proceed.",
+      "set_by": "human or orchestrator (via skip_if evaluation)",
       "cleared_by": "never",
       "blocks_pipeline": false,
       "terminal": true,
       "human_action_required": false,
-      "orchestrator_behaviour": "Treat as a satisfied dependency. Do not trigger this agent."
+      "orchestrator_behaviour": "Treat as a satisfied dependency. Do not trigger this agent. The orchestrator also sets this when a step's skip_if script exits 0; the script's last output line is recorded as the reason."
     },
 
     {

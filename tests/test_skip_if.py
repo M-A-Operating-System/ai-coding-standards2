@@ -412,13 +412,13 @@ class TestSkipIfInProcessWorkItem:
         assert args[-1] == STATUS_BLOCKED
         mock_run_agent.assert_not_called()
 
-    def test_skip_if_not_evaluated_in_non_headless_mode(self):
-        """skip_if is only evaluated in headless mode; interactive path ignores it."""
+    def test_skip_if_evaluated_in_non_headless_mode(self):
+        """skip_if is evaluated in both headless and interactive (non-headless) mode."""
         agent = _make_agent_def(skip_if={"script": "scripts/check.sh"})
         with (
             patch.object(orch, "_HEADLESS", False),
             patch.object(orch, "_should_run", return_value=True),
-            patch.object(orch, "_evaluate_skip_if") as mock_eval,
+            patch.object(orch, "_evaluate_skip_if", return_value=("run", "")) as mock_eval,
             patch.object(orch, "_run_agent") as mock_run_agent,
             patch.object(orch, "_apply_result", return_value=False),
             patch.object(orch, "promote_gated_agents", return_value=set()),
@@ -449,7 +449,7 @@ class TestSkipIfInProcessWorkItem:
                 default_extra_tools=[],
                 concurrency=None,
             )
-        mock_eval.assert_not_called()
+        mock_eval.assert_called_once()
 
 
 # ---------------------------------------------------------------------------

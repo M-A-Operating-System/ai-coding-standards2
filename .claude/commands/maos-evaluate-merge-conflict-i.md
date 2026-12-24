@@ -39,6 +39,10 @@ auto-detects a PR number too, when one is given instead.
    ```
    Export `AI_AGILE_SCRATCH` for the rest of this session so the step's own
    snippets resolve it rather than falling back to a shared `/tmp`.
+   If `RESOLVED` contains `"skipped": true`, the step's `skip_if` script exited 0
+   and this step is skipped. Print the `skip_reason` and do not follow the prompt
+   or proceed to Phase 2 — go directly to step 8 to tear down the scratch
+   directory (which is empty).
 4. Follow the printed prompt's instructions **directly, as this session** —
    not by spawning a subagent. This session's own permissions and
    confirmations apply throughout; nothing scopes or restricts tool access

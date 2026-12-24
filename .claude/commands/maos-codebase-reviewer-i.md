@@ -37,6 +37,10 @@ eligibility, so the number must be explicit).
    ```
    Export `AI_AGILE_SCRATCH` for the rest of this session so the step's own
    snippets resolve it rather than falling back to a shared `/tmp`.
+   If `RESOLVED` contains `"skipped": true`, the step's `skip_if` script exited 0
+   and this step is skipped. Print the `skip_reason` and do not follow the prompt
+   or proceed to Phase 2 — go directly to the scratch teardown step (which removes
+   the empty directory).
 3. Follow the printed prompt's instructions **directly, as this session** —
    not by spawning a subagent. This session's own permissions and
    confirmations apply throughout; nothing scopes or restricts tool access
