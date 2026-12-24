@@ -577,6 +577,7 @@
           "properties": {
             "script": {
               "type": "string",
+              "minLength": 1,
               "description": "Repo-relative path to a script. Exit 0 means skip this step; any non-zero exit means run it."
             }
           }

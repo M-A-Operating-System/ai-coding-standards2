@@ -255,6 +255,13 @@ class TestSkipIfScripts:
         )
         assert errors == []
 
+    def test_empty_string_script_is_caught_by_validate_skip_if(self, tmp_path):
+        errors = validate_skip_if_scripts(
+            _step(skip_if={"script": ""}), tmp_path,
+        )
+        assert len(errors) == 1
+        assert "03_execute/coder" in errors[0]
+
 
 def test_shipped_standard_delivery_targets_main_for_release():
     """The released pipeline must not target the retired beta integration branch.
