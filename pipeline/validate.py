@@ -306,7 +306,8 @@ def validate_named_scripts_exist(pipeline: dict, repo_root: Path) -> list[str]:
     return errors
 
 
-_SCRIPT_SUFFIXES = frozenset({".sh", ".bash", ".py", ".rb", ".zsh"})
+# The orchestrator runs a skip_if script with bash, so only bash suffixes qualify.
+_SCRIPT_SUFFIXES = frozenset({".sh", ".bash"})
 
 
 def validate_skip_if_scripts(pipeline: dict, repo_root: Path) -> list[str]:

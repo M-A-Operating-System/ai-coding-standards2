@@ -5701,7 +5701,7 @@ def _evaluate_skip_if(
             try:
                 subprocess.run(
                     ["git", "worktree", "remove", "--force", worktree_path],
-                    check=False, capture_output=True,
+                    check=False, capture_output=True, timeout=30,
                 )
                 shutil.rmtree(worktree_path, ignore_errors=True)
             except Exception:

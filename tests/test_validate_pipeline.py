@@ -280,6 +280,16 @@ class TestSkipIfScripts:
             _step(skip_if={"script": "scripts/check.sh"}), tmp_path,
         ) == []
 
+    def test_a_non_bash_script_without_the_executable_bit_is_caught(self, tmp_path):
+        script = tmp_path / "scripts" / "check.py"
+        script.parent.mkdir(parents=True)
+        script.write_text("print('hi')\n")
+        errors = validate_skip_if_scripts(
+            _step(skip_if={"script": "scripts/check.py"}), tmp_path,
+        )
+        assert len(errors) == 1
+        assert "check.py" in errors[0]
+
     def test_a_valid_skip_if_executable_clears_it(self, tmp_path):
         script = tmp_path / "scripts" / "check"
         script.parent.mkdir(parents=True)
