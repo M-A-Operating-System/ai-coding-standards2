@@ -8675,6 +8675,9 @@ def process_work_item(
                     agent_def.agent, _skip_reason or "(no reason)",
                 )
                 _apply_terminal_status(gh, agent_def, work_item, STATUS_SKIPPED)
+                # Use the standard artefact marker so P-11 re-run detection finds this
+                # comment as the agent's prior artefact and can head the next run "(Re-run)".
+                # The agent did not execute, but the skip record IS its artefact for this cycle.
                 _skip_body = (
                     f"<!-- ai-agile/artefact/v1 by {agent_def.agent} -->\n\n"
                     f"Step skipped by skip_if evaluation.\n\n"
@@ -8707,8 +8710,6 @@ def process_work_item(
                         "  could not post skip blocked comment for %s on #%d: %s",
                         agent_def.agent, work_item.number, _post_exc,
                     )
-                work_item.labels = gh.get_issue_labels(work_item.number)
-                labels = normalize_skipped_labels(work_item.labels, pipeline_map)
                 break
             # verdict == "run": fall through to the normal _run_agent path.
 
