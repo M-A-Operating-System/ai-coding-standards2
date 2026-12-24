@@ -1,4 +1,4 @@
-"""Tests for skip_if evaluation in pipeline_orchestrator.py (issue #955).
+"""Tests for skip_if evaluation in pipeline_orchestrator.py (issue #955, #956).
 
 Covers R1-R5 from the acceptance criteria:
   R1 - exit 0 marks the step skipped with the last-line reason recorded
@@ -6,7 +6,9 @@ Covers R1-R5 from the acceptance criteria:
   R3 - exit 1 runs the step normally
   R4 - exit other/timeout/missing blocks the step with a named reason
   R5 - a skipped step with human_gate_after does not wait for its gate label
+  R6 - _run_print_prompt evaluates skip_if before printing the step prompt (issue #956)
 """
+import json
 import os
 import subprocess
 import sys
@@ -412,13 +414,56 @@ class TestSkipIfInProcessWorkItem:
         assert args[-1] == STATUS_BLOCKED
         mock_run_agent.assert_not_called()
 
-    def test_skip_if_not_evaluated_in_non_headless_mode(self):
-        """skip_if is only evaluated in headless mode; interactive path ignores it."""
+    def test_skip_if_not_reevaluated_when_interactive_result_is_true(self):
+        """--interactive-result must not re-evaluate skip_if, which would discard
+        the operator-written result (RV-001 from the issue #956 pr-reviewer)."""
         agent = _make_agent_def(skip_if={"script": "scripts/check.sh"})
         with (
             patch.object(orch, "_HEADLESS", False),
             patch.object(orch, "_should_run", return_value=True),
-            patch.object(orch, "_evaluate_skip_if") as mock_eval,
+            patch.object(orch, "_evaluate_skip_if", return_value=("skip", "tests pass")) as mock_eval,
+            patch.object(orch, "_apply_result", return_value=False),
+            patch.object(orch, "_run_agent") as mock_run_agent,
+            patch.object(orch, "promote_gated_agents", return_value=set()),
+            patch.object(orch, "_reclaim_stale_wip", return_value=set()),
+            patch.object(orch, "normalize_skipped_labels", side_effect=lambda lbl, pm: lbl),
+            patch.object(orch, "_check_controls", return_value="run"),
+            patch.object(orch, "is_pipeline_stopped", return_value=(0, "")),
+            patch.object(orch, "_invalidate_children_cache"),
+            patch.object(orch, "_clear_satisfied_blocks", return_value=set()),
+            patch.object(orch, "_work_item_has_started", return_value=True),
+            patch.object(orch, "_is_blocked_from_starting", return_value=False),
+            patch.object(orch, "_remove_run_worktree"),
+        ):
+            work_item = _make_work_item()
+            work_item.labels = set()
+            gh = _make_gh()
+            gh.get_issue_labels.return_value = set()
+            mock_run_agent.return_value = (
+                MagicMock(rate_limited=False), "complete", "", "", 0.0, 0, False, None, None,
+            )
+            orch.process_work_item(
+                work_item=work_item,
+                agents=[agent],
+                pipeline_map={agent.agent: agent},
+                gh=gh,
+                dry_run=False,
+                repo="owner/repo",
+                session_id="test-session",
+                default_extra_tools=[],
+                concurrency=None,
+                interactive_result=True,
+            )
+        mock_eval.assert_not_called()
+        mock_run_agent.assert_called_once()
+
+    def test_skip_if_evaluated_in_non_headless_mode(self):
+        """skip_if is evaluated in both headless and interactive (non-headless) mode."""
+        agent = _make_agent_def(skip_if={"script": "scripts/check.sh"})
+        with (
+            patch.object(orch, "_HEADLESS", False),
+            patch.object(orch, "_should_run", return_value=True),
+            patch.object(orch, "_evaluate_skip_if", return_value=("run", "")) as mock_eval,
             patch.object(orch, "_run_agent") as mock_run_agent,
             patch.object(orch, "_apply_result", return_value=False),
             patch.object(orch, "promote_gated_agents", return_value=set()),
@@ -449,7 +494,7 @@ class TestSkipIfInProcessWorkItem:
                 default_extra_tools=[],
                 concurrency=None,
             )
-        mock_eval.assert_not_called()
+        mock_eval.assert_called_once()
 
 
 # ---------------------------------------------------------------------------
@@ -611,3 +656,113 @@ class TestEvaluateSkipIfRealWorktree:
         assert captured_env.get("REPO") == "owner/repo"
         assert captured_env.get("ISSUE_NUMBER") == "955"
         assert "AI_AGILE_PR" in captured_env
+
+
+# ---------------------------------------------------------------------------
+# R6: _run_print_prompt evaluates skip_if before printing the step prompt
+# ---------------------------------------------------------------------------
+
+class TestRunPrintPromptSkipIf:
+    """R6 (issue #956): _run_print_prompt evaluates skip_if before printing the prompt.
+
+    Scenarios:
+    - skip verdict  -> JSON with skipped:true and skip_reason, no prompt field
+    - blocked verdict -> sys.exit(1)
+    - run verdict   -> falls through to normal prompt resolution
+    """
+
+    _PIPELINE = REPO_ROOT / "pipeline" / "pipeline.json"
+
+    def _args(self):
+        args = MagicMock()
+        args.repo = "test/repo"
+        args.issue = 1
+        args.kind = "issue"
+        args.agent = "03_execute/coder"
+        args.pipeline = self._PIPELINE
+        return args
+
+    def _gh(self):
+        gh = MagicMock()
+        gh._get.return_value = {
+            "number": 1,
+            "title": "Test issue",
+            "labels": [],
+            "html_url": "https://github.com/test/repo/issues/1",
+        }
+        gh.find_pr_by_branch.return_value = None
+        gh.find_pr_by_label.return_value = None
+        return gh
+
+    def _agent(self):
+        return _make_agent_def(skip_if={"script": "scripts/check.sh"})
+
+    def test_skip_verdict_returns_skipped_json(self, capsys):
+        """skip verdict: JSON contains skipped:true and skip_reason; prompt absent."""
+        agent = self._agent()
+        with (
+            patch.object(orch, "GitHubClient", return_value=self._gh()),
+            patch.object(orch, "_discover_github_token", return_value="t"),
+            patch.object(orch, "load_pipeline", return_value=([agent], [])),
+            patch.object(orch, "_evaluate_skip_if", return_value=("skip", "tests already pass")),
+        ):
+            orch._run_print_prompt(self._args())
+        out = json.loads(capsys.readouterr().out)
+        assert out["skipped"] is True
+        assert out["skip_reason"] == "tests already pass"
+        assert "prompt" not in out
+        assert "env" in out
+        assert "AI_AGILE_SCRATCH" in out["env"]
+
+    def test_skip_verdict_does_not_resolve_invocation(self, capsys):
+        """skip verdict: _resolve_agent_invocation is not called (early return)."""
+        agent = self._agent()
+        with (
+            patch.object(orch, "GitHubClient", return_value=self._gh()),
+            patch.object(orch, "_discover_github_token", return_value="t"),
+            patch.object(orch, "load_pipeline", return_value=([agent], [])),
+            patch.object(orch, "_evaluate_skip_if", return_value=("skip", "reason")),
+            patch.object(orch, "_resolve_agent_invocation") as mock_resolve,
+        ):
+            orch._run_print_prompt(self._args())
+        mock_resolve.assert_not_called()
+
+    def test_blocked_verdict_exits_nonzero(self):
+        """blocked verdict: sys.exit with non-zero code."""
+        agent = self._agent()
+        with (
+            patch.object(orch, "GitHubClient", return_value=self._gh()),
+            patch.object(orch, "_discover_github_token", return_value="t"),
+            patch.object(orch, "load_pipeline", return_value=([agent], [])),
+            patch.object(orch, "_evaluate_skip_if", return_value=("blocked", "script exited 2")),
+        ):
+            with pytest.raises(SystemExit) as exc:
+                orch._run_print_prompt(self._args())
+        assert exc.value.code != 0
+
+    def test_run_verdict_falls_through_to_normal_prompt(self, capsys):
+        """run verdict: _evaluate_skip_if is called and normal prompt JSON is returned."""
+        agent = self._agent()
+        resolved = MagicMock(
+            session_id="test-session-id",
+            allowed_tools=[],
+            denied_tools=[],
+            model="claude-sonnet",
+            max_turns=100,
+            prompt="## Agent instructions here",
+        )
+        with (
+            patch.object(orch, "GitHubClient", return_value=self._gh()),
+            patch.object(orch, "_discover_github_token", return_value="t"),
+            patch.object(orch, "load_pipeline", return_value=([agent], [])),
+            patch.object(orch, "_evaluate_skip_if", return_value=("run", "")) as mock_eval,
+            patch.object(orch, "_resolve_agent_invocation", return_value=resolved),
+            patch.object(orch, "_build_agent_env", return_value={}),
+            patch.object(orch, "_flow_context_env", return_value={}),
+            patch.object(orch, "_related_work_item_env", return_value={}),
+        ):
+            orch._run_print_prompt(self._args())
+        mock_eval.assert_called_once()
+        out = json.loads(capsys.readouterr().out)
+        assert "skipped" not in out
+        assert out["prompt"] == "## Agent instructions here"

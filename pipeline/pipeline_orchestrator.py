@@ -268,7 +268,7 @@ class AgentDef:
     expected_effect: dict = field(default_factory=dict)  # {"commits": bool, "creates_issues": bool} — what this step is supposed to change (MI-6)
     allowed_labels: dict = field(default_factory=dict)    # {"add": [...], "remove": [...]} — label patterns this step may request
     stop_on_level: int = 1  # halt eligibility when the active stop level >= this value (pipeline.json: stopOnLevel); default 1 when omitted
-    skip_if: Optional[dict] = None  # {"script": "<repo-relative path>"} -- evaluated in headless mode before the step runs; exit 0 skips, exit 1 runs, other/timeout/missing blocks
+    skip_if: Optional[dict] = None  # {"script": "<repo-relative path>"} -- evaluated before the step runs in both headless and interactive mode (not on --interactive-result); exit 0 skips, exit 1 runs, other/timeout/missing blocks
 
     @property
     def label_key(self) -> str:
@@ -8666,8 +8666,10 @@ def process_work_item(
         if not should_run:
             continue
 
-        # Evaluate skip_if in headless mode before running the step (issue #955).
-        if _HEADLESS and not dry_run and agent_def.skip_if:
+        # Evaluate skip_if before running the step (issue #955, #956). Not on
+        # --interactive-result: the operator already ran the step, and the
+        # resolve-only phase evaluated skip_if before prompting.
+        if not dry_run and agent_def.skip_if and not interactive_result:
             _skip_verdict, _skip_reason = _evaluate_skip_if(
                 agent_def, work_item, repo, gh,
             )
@@ -9279,6 +9281,36 @@ def _run_print_prompt(args) -> None:
             agent_name, "/".join(agent_def.objects), work_item.kind,
             work_item.number, work_item.kind,
         )
+
+    # Evaluate skip_if before printing the step prompt (issue #956).
+    # This is resolve-only mode, so no GitHub labels or comments are written here.
+    # The main pipeline loop enforces skip_if again on --interactive-result.
+    if agent_def.skip_if:
+        _pp_verdict, _pp_reason = _evaluate_skip_if(agent_def, work_item, args.repo, gh)
+        if _pp_verdict == "skip":
+            log.info(
+                "  SKIP    %-38s  [skip_if exited 0: %s]",
+                agent_name, _pp_reason or "(no reason)",
+            )
+            # Compute session_id and scratch path so the caller's env extraction
+            # works without conditionals (issue #956). The scratch directory is
+            # set up and torn down by the caller but never used.
+            _skip_session_id = _compute_agent_session_id(agent_def, work_item, args.repo)
+            print(json.dumps({
+                "agent": agent_name,
+                "skipped": True,
+                "skip_reason": _pp_reason or "",
+                "session_id": _skip_session_id,
+                "env": {"AI_AGILE_SCRATCH": _scratch_path(_skip_session_id)},
+            }, indent=2))
+            return
+        elif _pp_verdict == "blocked":
+            log.error(
+                "  BLOCKED %-38s  [skip_if: %s]",
+                agent_name, _pp_reason,
+            )
+            sys.exit(1)
+        # verdict == "run": fall through to normal prompt resolution.
 
     resolved = _resolve_agent_invocation(
         agent_def, work_item, args.repo, default_extra_tools=default_extra_tools,
