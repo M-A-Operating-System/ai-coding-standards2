@@ -268,7 +268,7 @@ class AgentDef:
     expected_effect: dict = field(default_factory=dict)  # {"commits": bool, "creates_issues": bool} — what this step is supposed to change (MI-6)
     allowed_labels: dict = field(default_factory=dict)    # {"add": [...], "remove": [...]} — label patterns this step may request
     stop_on_level: int = 1  # halt eligibility when the active stop level >= this value (pipeline.json: stopOnLevel); default 1 when omitted
-    skip_if: Optional[dict] = None  # {"script": "<repo-relative path>"} -- evaluated in headless mode before the step runs; exit 0 skips, exit 1 runs, other/timeout/missing blocks
+    skip_if: Optional[dict] = None  # {"script": "<repo-relative path>"} -- evaluated before the step runs in both headless and interactive mode (not on --interactive-result); exit 0 skips, exit 1 runs, other/timeout/missing blocks
 
     @property
     def label_key(self) -> str:
