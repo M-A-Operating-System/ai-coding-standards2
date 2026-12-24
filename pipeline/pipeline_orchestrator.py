@@ -5590,12 +5590,15 @@ def _evaluate_skip_if(
     read access to the branch's current state without being able to advance any
     branch ref. It is removed before this function returns, whether or not the
     script succeeded.
+
+    Only issue-kind work items are supported; a PR-kind item with skip_if
+    declared will return blocked with 'no branch resolved for this step'.
     """
     skip_if = agent_def.skip_if
     if not skip_if:
         return ("run", "")
 
-    script_rel = (skip_if or {}).get("script", "")
+    script_rel = skip_if.get("script", "")
     if not script_rel:
         return ("blocked", "skip_if.script is missing or empty")
 
@@ -8717,11 +8720,25 @@ def process_work_item(
                     agent_def.agent, _skip_reason,
                 )
                 _apply_terminal_status(gh, agent_def, work_item, STATUS_BLOCKED)
+                _blocked_prior_marker = f"<!-- ai-agile/artefact/v1 by {agent_def.agent}"
                 try:
-                    gh.post_comment(
-                        work_item.number,
-                        f"**`{agent_def.agent}` blocked** by skip_if evaluation: {_skip_reason}",
+                    _blocked_prior_rerun = any(
+                        b.startswith(_blocked_prior_marker)
+                        for b in gh.list_comment_bodies(work_item.number)
                     )
+                except Exception as _chk_exc:
+                    log.warning(
+                        "  could not check for a prior blocked artefact on #%d: %s -- rendering as a first run",
+                        work_item.number, _chk_exc,
+                    )
+                    _blocked_prior_rerun = False
+                _blocked_body = (
+                    ("(Re-run)\n\n" if _blocked_prior_rerun else "")
+                    + f"<!-- ai-agile/artefact/v1 by {agent_def.agent} -->\n\n"
+                    f"**`{agent_def.agent}` blocked** by skip_if evaluation: {_skip_reason}"
+                )
+                try:
+                    gh.post_comment(work_item.number, _blocked_body)
                 except Exception as _post_exc:
                     log.warning(
                         "  could not post skip blocked comment for %s on #%d: %s",

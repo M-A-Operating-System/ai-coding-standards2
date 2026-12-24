@@ -414,6 +414,34 @@ class TestSkipIfInProcessWorkItem:
         assert args[-1] == STATUS_BLOCKED
         mock_run_agent.assert_not_called()
 
+    def test_blocked_comment_includes_artefact_marker(self):
+        """RV-003: blocked skip_if comment carries the artefact marker for P-11 audit trail."""
+        agent = _make_agent_def(skip_if={"script": "scripts/check.sh"})
+        gh = _make_gh()
+        gh.list_comment_bodies.return_value = []
+        self._run_process_with_gh(agent, "blocked", "script exited 2", gh)
+        posted_bodies = [c.args[1] for c in gh.post_comment.call_args_list]
+        blocked_calls = [b for b in posted_bodies if "blocked" in b and "skip_if" in b]
+        assert blocked_calls, "post_comment was not called with a blocked skip_if comment"
+        assert "ai-agile/artefact/v1" in blocked_calls[-1], (
+            "blocked comment must carry the artefact marker"
+        )
+
+    def test_repeated_blocked_skip_if_prepends_rerun_header(self):
+        """RV-003: a re-triggered blocked skip_if prepends '(Re-run)' matching P-11."""
+        agent = _make_agent_def(skip_if={"script": "scripts/check.sh"})
+        agent_marker = f"<!-- ai-agile/artefact/v1 by {agent.agent}"
+        prior_body = f"{agent_marker} -->\n\n**`{agent.agent}` blocked** by skip_if evaluation: prior reason"
+        gh = _make_gh()
+        gh.list_comment_bodies.return_value = [prior_body]
+        self._run_process_with_gh(agent, "blocked", "script exited 2 again", gh)
+        posted_bodies = [c.args[1] for c in gh.post_comment.call_args_list]
+        blocked_calls = [b for b in posted_bodies if "ai-agile/artefact/v1" in b and "blocked" in b]
+        assert blocked_calls, "post_comment was not called with a marked blocked comment"
+        assert blocked_calls[-1].startswith("(Re-run)"), (
+            f"Expected '(Re-run)' prefix, got: {blocked_calls[-1][:60]!r}"
+        )
+
     def test_skip_if_not_reevaluated_when_interactive_result_is_true(self):
         """--interactive-result must not re-evaluate skip_if, which would discard
         the operator-written result (RV-001 from the issue #956 pr-reviewer)."""
