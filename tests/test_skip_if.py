@@ -414,6 +414,50 @@ class TestSkipIfInProcessWorkItem:
         assert args[-1] == STATUS_BLOCKED
         mock_run_agent.assert_not_called()
 
+    def test_skip_if_fires_when_interactive_result_is_true(self):
+        """Current behaviour: skip_if re-evaluates even when interactive_result=True.
+
+        When skip_if fires during --interactive-result, _apply_terminal_status is
+        called with STATUS_SKIPPED and _run_agent is not called, silently discarding
+        the operator-written result. See RV-001 from the issue #956 pr-reviewer.
+        """
+        agent = _make_agent_def(skip_if={"script": "scripts/check.sh"})
+        with (
+            patch.object(orch, "_HEADLESS", False),
+            patch.object(orch, "_should_run", return_value=True),
+            patch.object(orch, "_evaluate_skip_if", return_value=("skip", "tests pass")),
+            patch.object(orch, "_apply_terminal_status") as mock_apply,
+            patch.object(orch, "_run_agent") as mock_run_agent,
+            patch.object(orch, "promote_gated_agents", return_value=set()),
+            patch.object(orch, "_reclaim_stale_wip", return_value=set()),
+            patch.object(orch, "normalize_skipped_labels", side_effect=lambda lbl, pm: lbl),
+            patch.object(orch, "_check_controls", return_value="run"),
+            patch.object(orch, "is_pipeline_stopped", return_value=(0, "")),
+            patch.object(orch, "_invalidate_children_cache"),
+            patch.object(orch, "_clear_satisfied_blocks", return_value=set()),
+            patch.object(orch, "_work_item_has_started", return_value=True),
+            patch.object(orch, "_is_blocked_from_starting", return_value=False),
+        ):
+            work_item = _make_work_item()
+            work_item.labels = set()
+            gh = _make_gh()
+            gh.get_issue_labels.return_value = set()
+            orch.process_work_item(
+                work_item=work_item,
+                agents=[agent],
+                pipeline_map={agent.agent: agent},
+                gh=gh,
+                dry_run=False,
+                repo="owner/repo",
+                session_id="test-session",
+                default_extra_tools=[],
+                concurrency=None,
+                interactive_result=True,
+            )
+        mock_apply.assert_called_once()
+        assert mock_apply.call_args[0][3] == STATUS_SKIPPED
+        mock_run_agent.assert_not_called()
+
     def test_skip_if_evaluated_in_non_headless_mode(self):
         """skip_if is evaluated in both headless and interactive (non-headless) mode."""
         agent = _make_agent_def(skip_if={"script": "scripts/check.sh"})
