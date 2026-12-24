@@ -42,7 +42,17 @@ auto-detects a PR number too, when one is given instead.
    If `RESOLVED` contains `"skipped": true`, the step's `skip_if` script exited 0
    and this step is skipped. Print the `skip_reason` and do not follow the prompt
    or proceed to Phase 2 — go directly to step 8 to tear down the scratch
-   directory (which is empty).
+   directory (which is empty). `issue-obsolescence-audit:requested` will remain on the issue until
+   the next headless orchestrator run evaluates `skip_if`, applies `issue-obsolescence-audit:skipped`,
+   and removes `issue-obsolescence-audit:requested`. If the orchestrator is not running automatically,
+   apply the label transition directly:
+   ```bash
+   gh issue edit $ARGUMENTS --repo "$REPO" --add-label "issue-obsolescence-audit:skipped" --remove-label "issue-obsolescence-audit:requested"
+   ```
+   If the resolve command above exits non-zero (meaning `RESOLVED` is empty), the
+   step's `skip_if` script blocked — check the error output printed to the terminal
+   and do not proceed to Phase 2. Remove `issue-obsolescence-audit:requested` manually or rerun once
+   the `skip_if` condition is resolved.
 4. Follow the printed prompt's instructions **directly, as this session** —
    not by spawning a subagent. This session's own permissions and
    confirmations apply throughout; nothing scopes or restricts tool access
