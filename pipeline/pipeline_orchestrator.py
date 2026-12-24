@@ -8666,8 +8666,10 @@ def process_work_item(
         if not should_run:
             continue
 
-        # Evaluate skip_if before running the step (issue #955, #956).
-        if not dry_run and agent_def.skip_if:
+        # Evaluate skip_if before running the step (issue #955, #956). Not on
+        # --interactive-result: the operator already ran the step, and the
+        # resolve-only phase evaluated skip_if before prompting.
+        if not dry_run and agent_def.skip_if and not interactive_result:
             _skip_verdict, _skip_reason = _evaluate_skip_if(
                 agent_def, work_item, repo, gh,
             )

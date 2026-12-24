@@ -414,19 +414,15 @@ class TestSkipIfInProcessWorkItem:
         assert args[-1] == STATUS_BLOCKED
         mock_run_agent.assert_not_called()
 
-    def test_skip_if_fires_when_interactive_result_is_true(self):
-        """Current behaviour: skip_if re-evaluates even when interactive_result=True.
-
-        When skip_if fires during --interactive-result, _apply_terminal_status is
-        called with STATUS_SKIPPED and _run_agent is not called, silently discarding
-        the operator-written result. See RV-001 from the issue #956 pr-reviewer.
-        """
+    def test_skip_if_not_reevaluated_when_interactive_result_is_true(self):
+        """--interactive-result must not re-evaluate skip_if, which would discard
+        the operator-written result (RV-001 from the issue #956 pr-reviewer)."""
         agent = _make_agent_def(skip_if={"script": "scripts/check.sh"})
         with (
             patch.object(orch, "_HEADLESS", False),
             patch.object(orch, "_should_run", return_value=True),
-            patch.object(orch, "_evaluate_skip_if", return_value=("skip", "tests pass")),
-            patch.object(orch, "_apply_terminal_status") as mock_apply,
+            patch.object(orch, "_evaluate_skip_if", return_value=("skip", "tests pass")) as mock_eval,
+            patch.object(orch, "_apply_result", return_value=False),
             patch.object(orch, "_run_agent") as mock_run_agent,
             patch.object(orch, "promote_gated_agents", return_value=set()),
             patch.object(orch, "_reclaim_stale_wip", return_value=set()),
@@ -437,11 +433,15 @@ class TestSkipIfInProcessWorkItem:
             patch.object(orch, "_clear_satisfied_blocks", return_value=set()),
             patch.object(orch, "_work_item_has_started", return_value=True),
             patch.object(orch, "_is_blocked_from_starting", return_value=False),
+            patch.object(orch, "_remove_run_worktree"),
         ):
             work_item = _make_work_item()
             work_item.labels = set()
             gh = _make_gh()
             gh.get_issue_labels.return_value = set()
+            mock_run_agent.return_value = (
+                MagicMock(rate_limited=False), "complete", "", "", 0.0, 0, False, None, None,
+            )
             orch.process_work_item(
                 work_item=work_item,
                 agents=[agent],
@@ -454,9 +454,8 @@ class TestSkipIfInProcessWorkItem:
                 concurrency=None,
                 interactive_result=True,
             )
-        mock_apply.assert_called_once()
-        assert mock_apply.call_args[0][3] == STATUS_SKIPPED
-        mock_run_agent.assert_not_called()
+        mock_eval.assert_not_called()
+        mock_run_agent.assert_called_once()
 
     def test_skip_if_evaluated_in_non_headless_mode(self):
         """skip_if is evaluated in both headless and interactive (non-headless) mode."""
