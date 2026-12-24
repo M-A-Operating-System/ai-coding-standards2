@@ -28,6 +28,7 @@ from __future__ import annotations
 import argparse
 import fnmatch
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -305,6 +306,43 @@ def validate_named_scripts_exist(pipeline: dict, repo_root: Path) -> list[str]:
     return errors
 
 
+_SCRIPT_SUFFIXES = frozenset({".sh", ".bash", ".py", ".rb", ".zsh"})
+
+
+def validate_skip_if_scripts(pipeline: dict, repo_root: Path) -> list[str]:
+    """Every skip_if.script path must exist and be a recognized script file.
+
+    Checks two things the JSON Schema cannot: that the declared path exists on
+    disk, and that the file at that path is a script (by suffix or executable
+    bit). A bare string instead of an object is also caught here with a named
+    error, complementing the schema's type check.
+    """
+    if not repo_root.is_dir():
+        return []
+    errors = []
+    for entry in steps(pipeline):
+        skip_if = entry.get("skip_if")
+        if skip_if is None:
+            continue
+        agent = entry.get("agent", "<unknown>")
+        if not isinstance(skip_if, dict) or "script" not in skip_if:
+            errors.append(
+                f"step '{agent}' skip_if must be an object with a 'script' key"
+            )
+            continue
+        rel = skip_if["script"]
+        target = repo_root / rel
+        if not target.is_file():
+            errors.append(
+                f"step '{agent}' skip_if.script '{rel}' does not exist"
+            )
+        elif target.suffix not in _SCRIPT_SUFFIXES and not os.access(target, os.X_OK):
+            errors.append(
+                f"step '{agent}' skip_if.script '{rel}' is not a recognized script file"
+            )
+    return errors
+
+
 _VALID_VALUE_ADD = frozenset({"NEVER", "FIRST", "ALL"})
 
 
@@ -435,6 +473,7 @@ def main() -> int:
     )
     if args.repo_root:
         all_errors += validate_named_scripts_exist(pipeline, args.repo_root)
+        all_errors += validate_skip_if_scripts(pipeline, args.repo_root)
     if args.agents_dir:
         all_errors += validate_agent_files(pipeline, args.agents_dir)
 

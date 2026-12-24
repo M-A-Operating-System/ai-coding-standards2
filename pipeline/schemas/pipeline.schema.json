@@ -569,6 +569,19 @@
           }
         },
 
+        "skip_if": {
+          "type": "object",
+          "description": "Condition under which the orchestrator skips this step without running it. When skip_if.script exits zero the step is treated as if it never became eligible; when it exits non-zero the step runs normally.",
+          "required": ["script"],
+          "additionalProperties": false,
+          "properties": {
+            "script": {
+              "type": "string",
+              "description": "Repo-relative path to a script. Exit 0 means skip this step; any non-zero exit means run it."
+            }
+          }
+        },
+
         "post_steps": {
           "type": "array",
           "items": { "type": "string" },
