@@ -496,6 +496,67 @@ class TestSkipIfInProcessWorkItem:
             )
         mock_eval.assert_called_once()
 
+    def _run_process_with_gh(self, agent_def, skip_verdict, skip_reason, gh):
+        """Like _run_process but uses a caller-supplied gh mock."""
+        work_item = _make_work_item()
+        work_item.labels = set()
+        gh.get_issue_labels.return_value = set()
+        with (
+            patch.object(orch, "_HEADLESS", True),
+            patch.object(orch, "_should_run", return_value=True),
+            patch.object(orch, "_evaluate_skip_if", return_value=(skip_verdict, skip_reason)),
+            patch.object(orch, "_apply_terminal_status"),
+            patch.object(orch, "_run_agent"),
+            patch.object(orch, "promote_gated_agents", return_value=set()),
+            patch.object(orch, "_reclaim_stale_wip", return_value=set()),
+            patch.object(orch, "normalize_skipped_labels", side_effect=lambda lbl, pm: lbl),
+            patch.object(orch, "_check_controls", return_value="run"),
+            patch.object(orch, "is_pipeline_stopped", return_value=(0, "")),
+            patch.object(orch, "_invalidate_children_cache"),
+            patch.object(orch, "_clear_satisfied_blocks", return_value=set()),
+            patch.object(orch, "_work_item_has_started", return_value=True),
+            patch.object(orch, "_is_blocked_from_starting", return_value=False),
+        ):
+            orch.process_work_item(
+                work_item=work_item,
+                agents=[agent_def],
+                pipeline_map=self._make_pipeline_map(agent_def),
+                gh=gh,
+                dry_run=False,
+                repo="owner/repo",
+                session_id="test-session",
+                default_extra_tools=[],
+                concurrency=None,
+            )
+
+    def test_repeated_skip_prepends_rerun_header(self):
+        """P-11: a second skip on the same step prepends '(Re-run)' to the artefact body."""
+        agent = _make_agent_def(skip_if={"script": "scripts/check.sh"})
+        agent_marker = f"<!-- ai-agile/artefact/v1 by {agent.agent}"
+        prior_body = f"{agent_marker} -->\n\nStep skipped by skip_if evaluation.\n\nReason: prior reason"
+        gh = _make_gh()
+        gh.list_comment_bodies.return_value = [prior_body]
+        self._run_process_with_gh(agent, "skip", "second run", gh)
+        posted_bodies = [c.args[1] for c in gh.post_comment.call_args_list]
+        skip_artefact_calls = [b for b in posted_bodies if "ai-agile/artefact/v1" in b]
+        assert skip_artefact_calls, "post_comment was not called with a skip artefact"
+        assert skip_artefact_calls[-1].startswith("(Re-run)"), (
+            f"Expected '(Re-run)' prefix, got: {skip_artefact_calls[-1][:60]!r}"
+        )
+
+    def test_first_skip_does_not_prepend_rerun_header(self):
+        """P-11: the first skip has no prior artefact and must not add '(Re-run)'."""
+        agent = _make_agent_def(skip_if={"script": "scripts/check.sh"})
+        gh = _make_gh()
+        gh.list_comment_bodies.return_value = []
+        self._run_process_with_gh(agent, "skip", "first time", gh)
+        posted_bodies = [c.args[1] for c in gh.post_comment.call_args_list]
+        skip_artefact_calls = [b for b in posted_bodies if "ai-agile/artefact/v1" in b]
+        assert skip_artefact_calls, "post_comment was not called with a skip artefact"
+        assert not skip_artefact_calls[-1].startswith("(Re-run)"), (
+            f"Unexpected '(Re-run)' prefix on first skip: {skip_artefact_calls[-1][:60]!r}"
+        )
+
 
 # ---------------------------------------------------------------------------
 # R5: skipped step with gate does not wait for gate label

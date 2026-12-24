@@ -8682,8 +8682,21 @@ def process_work_item(
                 # Use the standard artefact marker so P-11 re-run detection finds this
                 # comment as the agent's prior artefact and can head the next run "(Re-run)".
                 # The agent did not execute, but the skip record IS its artefact for this cycle.
+                _skip_prior_marker = f"<!-- ai-agile/artefact/v1 by {agent_def.agent}"
+                try:
+                    _skip_prior_rerun = any(
+                        b.startswith(_skip_prior_marker)
+                        for b in gh.list_comment_bodies(work_item.number)
+                    )
+                except Exception as _chk_exc:
+                    log.warning(
+                        "  could not check for a prior skip artefact on #%d: %s -- rendering as a first run",
+                        work_item.number, _chk_exc,
+                    )
+                    _skip_prior_rerun = False
                 _skip_body = (
-                    f"<!-- ai-agile/artefact/v1 by {agent_def.agent} -->\n\n"
+                    ("(Re-run)\n\n" if _skip_prior_rerun else "")
+                    + f"<!-- ai-agile/artefact/v1 by {agent_def.agent} -->\n\n"
                     f"Step skipped by skip_if evaluation.\n\n"
                     + (f"Reason: {_skip_reason}" if _skip_reason else "No reason provided.")
                 )

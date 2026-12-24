@@ -571,14 +571,14 @@
 
         "skip_if": {
           "type": "object",
-          "description": "Condition under which the orchestrator skips this step without running it. When skip_if.script exits zero the step is treated as if it never became eligible; when it exits non-zero the step runs normally.",
+          "description": "Condition under which the orchestrator skips this step without running it. When skip_if.script exits zero the step is skipped; exit 1 runs it normally; any other exit code, a timeout, or a missing script blocks the step.",
           "required": ["script"],
           "additionalProperties": false,
           "properties": {
             "script": {
               "type": "string",
               "minLength": 1,
-              "description": "Repo-relative path to a script. Exit 0 means skip this step; any non-zero exit means run it."
+              "description": "Repo-relative path to a script. Exit 0 = skip; exit 1 = run normally; any other exit code, timeout, or missing file blocks the step."
             }
           }
         },
