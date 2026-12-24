@@ -524,6 +524,47 @@ class TestSkipIfInProcessWorkItem:
             )
         mock_eval.assert_called_once()
 
+    def test_dry_run_logs_that_skip_if_is_not_evaluated(self, caplog):
+        """A dry run does not evaluate skip_if but says so in the log."""
+        caplog.set_level("INFO")
+        agent = _make_agent_def(skip_if={"script": "scripts/check.sh"})
+        with (
+            patch.object(orch, "_HEADLESS", False),
+            patch.object(orch, "_should_run", return_value=True),
+            patch.object(orch, "_evaluate_skip_if", return_value=("run", "")) as mock_eval,
+            patch.object(orch, "_run_agent") as mock_run_agent,
+            patch.object(orch, "_apply_result", return_value=False),
+            patch.object(orch, "promote_gated_agents", return_value=set()),
+            patch.object(orch, "_reclaim_stale_wip", return_value=set()),
+            patch.object(orch, "normalize_skipped_labels", side_effect=lambda lbl, pm: lbl),
+            patch.object(orch, "_check_controls", return_value="run"),
+            patch.object(orch, "is_pipeline_stopped", return_value=(0, "")),
+            patch.object(orch, "_invalidate_children_cache"),
+            patch.object(orch, "_clear_satisfied_blocks", return_value=set()),
+            patch.object(orch, "_work_item_has_started", return_value=True),
+            patch.object(orch, "_is_blocked_from_starting", return_value=False),
+            patch.object(orch, "_remove_run_worktree"),
+        ):
+            work_item = _make_work_item()
+            work_item.labels = set()
+            gh = _make_gh()
+            mock_run_agent.return_value = (
+                MagicMock(rate_limited=False), "complete", "", "", 0.0, 0, False, None, None,
+            )
+            orch.process_work_item(
+                work_item=work_item,
+                agents=[agent],
+                pipeline_map={agent.agent: agent},
+                gh=gh,
+                dry_run=True,
+                repo="owner/repo",
+                session_id="test-session",
+                default_extra_tools=[],
+                concurrency=None,
+            )
+        mock_eval.assert_not_called()
+        assert "DRY-RUN" in caplog.text and "skip_if" in caplog.text
+
     def _run_process_with_gh(self, agent_def, skip_verdict, skip_reason, gh):
         """Like _run_process but uses a caller-supplied gh mock."""
         work_item = _make_work_item()

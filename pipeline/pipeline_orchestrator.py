@@ -8672,6 +8672,12 @@ def process_work_item(
         # Evaluate skip_if before running the step (issue #955, #956). Not on
         # --interactive-result: the operator already ran the step, and the
         # resolve-only phase evaluated skip_if before prompting.
+        if dry_run and agent_def.skip_if:
+            log.info(
+                "DRY-RUN: %s declares skip_if; not evaluated in dry-run mode, "
+                "so this preview may show a step that a real run would skip",
+                agent_def.agent,
+            )
         if not dry_run and agent_def.skip_if and not interactive_result:
             _skip_verdict, _skip_reason = _evaluate_skip_if(
                 agent_def, work_item, repo, gh,
@@ -9314,7 +9320,8 @@ def _run_print_prompt(args) -> None:
 
     # Evaluate skip_if before printing the step prompt (issue #956).
     # This is resolve-only mode, so no GitHub labels or comments are written here.
-    # The main pipeline loop enforces skip_if again on --interactive-result.
+    # skip_if is not re-evaluated on --interactive-result: the operator already ran
+    # the step, so this resolve-only evaluation is the authoritative one.
     if agent_def.skip_if:
         _pp_verdict, _pp_reason = _evaluate_skip_if(agent_def, work_item, args.repo, gh)
         if _pp_verdict == "skip":

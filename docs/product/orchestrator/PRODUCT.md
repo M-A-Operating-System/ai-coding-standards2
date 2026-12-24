@@ -1184,7 +1184,8 @@ normally; any other exit code, a timeout, or a missing script blocks the
 step. This differs from `exclude_labels`, which is a static, label-based
 exclusion checked before the step is ever considered eligible —
 `skip_if` is a runtime check on conditions that can only be known at the
-moment the step would run. In either case a step that declares
+moment the step would run, and it applies to steps run for an issue: a step
+run for a pull request that declares `skip_if` is blocked, not evaluated. In either case a step that declares
 `human_gate_after` does not wait for its gate label; the pipeline
 advances without manual intervention.
 
