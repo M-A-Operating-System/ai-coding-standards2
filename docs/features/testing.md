@@ -639,7 +639,7 @@ An empty collection is a readable observation: a count of 0 or an absent check p
 
 **Given** the PR is classified as an enhancement and a new behaviour case passes on the baseline
 **When** the testing step evaluates the baseline results
-**Then** the testing step returns a "review" outcome directing the case back to the test-writer
+**Then** the testing step returns a "blocked" outcome whose message starts "test disputed:" and names the test-writer
 
 ## Scenario: Bug regression test fails on both baseline runs and passes on the candidate
 
@@ -651,7 +651,7 @@ An empty collection is a readable observation: a count of 0 or an absent check p
 
 **Given** the PR is classified as a bug and the regression test fails on the first baseline run but not the second
 **When** the testing step evaluates the baseline results
-**Then** the testing step returns a "review" outcome directing the test back for review
+**Then** the testing step returns a "blocked" outcome whose message starts "test disputed:" and names the test-writer
 
 ## Scenario: Security functional pack passes on both baseline and candidate
 

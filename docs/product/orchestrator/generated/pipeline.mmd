@@ -21,6 +21,7 @@ flowchart TD
     n_03_execute__validate_test_design("validate-test-design")
     n_03_execute__coder["coder"]
     n_03_execute__ci_gate("ci-gate")
+    n_03_execute__testing("testing")
     n_03_execute__merge_conflict["merge-conflict"]
     n_03_execute__regenerate_steps("regenerate-steps")
     n_03_execute__pr_reviewer["pr-reviewer"]
@@ -74,7 +75,9 @@ flowchart TD
     n_03_execute__test_reviewer --> n_03_execute__validate_test_design
     n_03_execute__validate_test_design --> n_03_execute__coder
     n_03_execute__coder --> n_03_execute__ci_gate
+    n_03_execute__ci_gate --> n_03_execute__testing
     n_03_execute__ci_gate --> n_03_execute__merge_conflict
+    n_03_execute__testing --> n_03_execute__merge_conflict
     gate__n_03_execute__merge_conflict --> n_03_execute__regenerate_steps
     gate__n_03_execute__merge_conflict --> n_03_execute__pr_reviewer
     n_03_execute__regenerate_steps --> n_03_execute__pr_reviewer
@@ -90,6 +93,7 @@ flowchart TD
     n_03_execute__test_reviewer -. review ≤2 .-> n_03_execute__test_writer
     n_03_execute__validate_test_design -. review ≤2 .-> n_03_execute__test_writer
     n_03_execute__ci_gate -. review ≤3 .-> n_03_execute__coder
+    n_03_execute__testing -. review ≤3 .-> n_03_execute__coder
     n_03_execute__pr_reviewer -. review ≤3 .-> n_03_execute__coder
     n_04_evaluate__ci_gate -. review ≤3 .-> n_04_evaluate__coder
     n_04_evaluate__epic_pr_reviewer -. review ≤3 .-> n_04_evaluate__coder

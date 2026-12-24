@@ -65,6 +65,8 @@ from calculate_pdd_measurements import (
     _extract_user_stories_count,
     _extract_dependency_count,
     _parse_gherkin_section,
+    _find_native_gherkin_fence,
+    _parse_native_gherkin,
     _validate,
     _extract_classification,
     _extract_parent_issue_number,
@@ -357,6 +359,213 @@ class TestFencedCodeBlocks:
         section = _extract_gherkin_section(BODY_FENCED_CODE)
         result = _parse_gherkin_section(section)
         assert result["total_steps"] == 2
+
+
+class TestNativeGherkinFence:
+    """Realises the native Gherkin fenced block scenarios (issue #898, step 3.8).
+
+    Scenario: Count scenarios in a native Gherkin fenced block
+      -> test_three_scenarios_in_gherkin_fence
+    Scenario: Fall back to the existing format when no fenced gherkin block is present
+      -> test_fallback_to_old_format
+    Scenario: Ignore a fenced block with a non-gherkin info string
+      -> test_non_gherkin_fence_ignored
+    Scenario: A comment inside a gherkin fence does not end the section
+      -> test_comment_inside_fence_does_not_end_section
+    Scenario: Count Given, When, Then, And, and But steps
+      -> test_all_step_keywords_counted
+    """
+
+    _BODY_THREE_SCENARIOS = """
+### Acceptance criteria (Gherkin)
+
+```gherkin
+Feature: Example
+
+  Scenario: First
+    Given a precondition
+    When an action
+    Then a result
+
+  Scenario: Second
+    Given another precondition
+    When another action
+    Then another result
+
+  Scenario: Third
+    Given yet another precondition
+    When yet another action
+    Then yet another result
+```
+"""
+
+    _BODY_NO_GHERKIN_FENCE = """
+### Acceptance criteria (Gherkin)
+
+#### Scenario: Old format scenario
+**Given** a precondition
+**When** an action
+**Then** a result
+"""
+
+    _BODY_NON_GHERKIN_FENCE = """
+### Acceptance criteria (Gherkin)
+
+```yaml
+key: value
+```
+
+```gherkin
+Feature: Example
+
+  Scenario: One
+    Given first
+    When action
+    Then result
+
+  Scenario: Two
+    Given second
+    When action
+    Then result
+```
+"""
+
+    _BODY_COMMENT_IN_FENCE = """
+### Acceptance criteria (Gherkin)
+
+```gherkin
+Feature: Example
+
+  # This comment must not end the section
+  Scenario: First
+    Given a precondition
+    When an action
+    Then a result
+
+  Scenario: Second
+    Given another precondition
+    When another action
+    Then another result
+```
+"""
+
+    _BODY_ALL_KEYWORDS = """
+### Acceptance criteria (Gherkin)
+
+```gherkin
+Feature: Example
+
+  Scenario: All keywords
+    Given a precondition
+    When an action
+    Then a result
+    And additional check
+    But excluded check
+```
+"""
+
+    def test_three_scenarios_in_gherkin_fence(self):
+        """3.8-R1: gherkin fence with three scenarios reports count of 3."""
+        section = _extract_gherkin_section(self._BODY_THREE_SCENARIOS)
+        assert section is not None
+        fence = _find_native_gherkin_fence(section)
+        assert fence is not None
+        result = _parse_native_gherkin(fence)
+        _validate(result)
+        assert result["scenarios"] == 3
+
+    def test_fallback_to_old_format(self):
+        """3.8-R2: no gherkin fence falls back to old Markdown format."""
+        section = _extract_gherkin_section(self._BODY_NO_GHERKIN_FENCE)
+        assert section is not None
+        fence = _find_native_gherkin_fence(section)
+        assert fence is None
+        result = _parse_gherkin_section(section)
+        _validate(result)
+        assert result["scenarios"] == 1
+
+    def test_non_gherkin_fence_ignored(self):
+        """3.8-R3: only the gherkin fence is counted; yaml fence is ignored."""
+        section = _extract_gherkin_section(self._BODY_NON_GHERKIN_FENCE)
+        assert section is not None
+        fence = _find_native_gherkin_fence(section)
+        assert fence is not None
+        result = _parse_native_gherkin(fence)
+        _validate(result)
+        assert result["scenarios"] == 2
+
+    def test_comment_inside_fence_does_not_end_section(self):
+        """3.8-R4: a # comment inside the gherkin fence does not end section extraction."""
+        section = _extract_gherkin_section(self._BODY_COMMENT_IN_FENCE)
+        assert section is not None
+        fence = _find_native_gherkin_fence(section)
+        assert fence is not None
+        result = _parse_native_gherkin(fence)
+        _validate(result)
+        assert result["scenarios"] == 2
+
+    def test_all_step_keywords_counted(self):
+        """3.8-R5: Given, When, Then, And, But are all counted as steps."""
+        section = _extract_gherkin_section(self._BODY_ALL_KEYWORDS)
+        assert section is not None
+        fence = _find_native_gherkin_fence(section)
+        assert fence is not None
+        result = _parse_native_gherkin(fence)
+        _validate(result)
+        assert result["total_steps"] == 5
+        assert result["given_steps"] == 1
+        assert result["when_steps"] == 1
+        assert result["then_steps"] == 1
+        assert result["and_steps"] == 1
+        assert result["but_steps"] == 1
+
+    def test_scenario_outline_counted_as_scenario(self):
+        """Scenario Outline is counted like Scenario."""
+        body = """
+### Acceptance criteria (Gherkin)
+
+```gherkin
+Feature: Outlines
+
+  Scenario Outline: Parameterised
+    Given a <param>
+    When action
+    Then result
+
+    Examples:
+      | row | param |
+      | a   | foo   |
+```
+"""
+        section = _extract_gherkin_section(body)
+        fence = _find_native_gherkin_fence(section)
+        assert fence is not None
+        result = _parse_native_gherkin(fence)
+        _validate(result)
+        assert result["scenarios"] == 1
+
+    def test_tags_ignored(self):
+        """Tags (@) are ignored, not counted as steps."""
+        body = """
+### Acceptance criteria (Gherkin)
+
+```gherkin
+Feature: Example
+
+  @id:my-scenario
+  @another-tag
+  Scenario: Tagged
+    Given a precondition
+    When action
+    Then result
+```
+"""
+        section = _extract_gherkin_section(body)
+        fence = _find_native_gherkin_fence(section)
+        result = _parse_native_gherkin(fence)
+        _validate(result)
+        assert result["scenarios"] == 1
+        assert result["total_steps"] == 3
 
 
 class TestMalformedInput:
