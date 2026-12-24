@@ -317,6 +317,13 @@ class TestSkipIfScripts:
         assert len(errors) == 1
         assert "repo-relative" in errors[0]
 
+    def test_a_non_string_skip_if_script_is_caught(self, tmp_path):
+        errors = validate_skip_if_scripts(
+            _step(skip_if={"script": 5}), tmp_path,
+        )
+        assert len(errors) == 1
+        assert "string" in errors[0]
+
     def test_absent_repo_root_skips_the_check(self):
         errors = validate_skip_if_scripts(
             _step(skip_if={"script": "missing.sh"}), Path("/nonexistent"),
