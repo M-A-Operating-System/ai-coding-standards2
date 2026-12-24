@@ -30,6 +30,7 @@ from validate import (  # noqa: E402
 )
 
 PIPELINE_PATH = REPO_ROOT / "pipeline" / "pipeline.json"
+SCHEMA_PATH = REPO_ROOT / "pipeline" / "schemas" / "pipeline.schema.json"
 STATUSES_PATH = REPO_ROOT / "pipeline" / "statuses.json"
 
 
@@ -197,6 +198,53 @@ class TestNoSelfGrantedGateOrLifecycleLabel:
             _step(), tmp_path / "nope.json",
         )
         assert len(errors) == 1 and "could not read statuses" in errors[0]
+
+
+# ---------------------------------------------------------------------------
+# skip_if JSON Schema round-trip
+# ---------------------------------------------------------------------------
+
+import jsonschema  # noqa: E402
+
+
+class TestSkipIfSchemaRoundTrip:
+    """Verify the skip_if property definition in pipeline.schema.json is correct.
+
+    These tests exercise the schema itself, not the Python validation function,
+    to catch structural errors (misspelled property, missing required, wrong
+    type constraint) that would leave all Python-layer tests green while the
+    schema silently rejects or ignores the new field at runtime.
+
+    _step() produces a minimal pipeline that may fail other step-level schema
+    checks (e.g. missing value_add). We filter errors to those whose JSON
+    Pointer path contains 'skip_if' so only skip_if-related schema violations
+    are examined.
+    """
+
+    @staticmethod
+    def _skip_if_errors(pipeline: dict) -> list:
+        schema = json.loads(SCHEMA_PATH.read_text())
+        validator = jsonschema.Draft7Validator(schema)
+        return [
+            e for e in validator.iter_errors(pipeline)
+            if "skip_if" in "/".join(str(p) for p in e.absolute_path)
+        ]
+
+    def test_valid_skip_if_object_passes_schema(self):
+        errors = self._skip_if_errors(_step(skip_if={"script": "scripts/check.sh"}))
+        assert errors == []
+
+    def test_bare_string_skip_if_fails_schema(self):
+        errors = self._skip_if_errors(_step(skip_if="check.sh"))
+        assert len(errors) >= 1
+
+    def test_empty_script_string_fails_schema(self):
+        errors = self._skip_if_errors(_step(skip_if={"script": ""}))
+        assert len(errors) >= 1
+
+    def test_no_skip_if_raises_no_skip_if_errors(self):
+        errors = self._skip_if_errors(_step())
+        assert errors == []
 
 
 # ---------------------------------------------------------------------------
