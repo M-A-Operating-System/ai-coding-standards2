@@ -331,6 +331,11 @@ def validate_skip_if_scripts(pipeline: dict, repo_root: Path) -> list[str]:
             )
             continue
         rel = skip_if["script"]
+        if not rel:
+            errors.append(
+                f"step '{agent}' skip_if.script must not be empty"
+            )
+            continue
         target = repo_root / rel
         if not target.is_file():
             errors.append(

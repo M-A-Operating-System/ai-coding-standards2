@@ -249,6 +249,13 @@ class TestSkipIfScripts:
         assert len(errors) == 1
         assert "03_execute/coder" in errors[0]
 
+    def test_a_dict_missing_the_script_key_is_caught(self, tmp_path):
+        errors = validate_skip_if_scripts(
+            _step(skip_if={}), tmp_path,
+        )
+        assert len(errors) == 1
+        assert "03_execute/coder" in errors[0] and "script" in errors[0]
+
     def test_absent_repo_root_skips_the_check(self):
         errors = validate_skip_if_scripts(
             _step(skip_if={"script": "missing.sh"}), Path("/nonexistent"),
@@ -260,7 +267,7 @@ class TestSkipIfScripts:
             _step(skip_if={"script": ""}), tmp_path,
         )
         assert len(errors) == 1
-        assert "03_execute/coder" in errors[0]
+        assert "03_execute/coder" in errors[0] and "empty" in errors[0]
 
 
 def test_shipped_standard_delivery_targets_main_for_release():
