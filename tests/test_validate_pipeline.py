@@ -15,6 +15,7 @@ import os
 import sys
 from pathlib import Path
 
+import jsonschema
 import pytest
 
 REPO_ROOT = Path(__file__).parent.parent
@@ -24,7 +25,6 @@ from validate import (  # noqa: E402
     NAMING_TOKENS,
     validate_naming_tokens,
     validate_named_scripts_exist,
-    validate_schema,
     validate_no_step_grants_itself_a_lifecycle_or_gate_label,
     validate_skip_if_scripts,
 )
@@ -204,8 +204,6 @@ class TestNoSelfGrantedGateOrLifecycleLabel:
 # skip_if JSON Schema round-trip
 # ---------------------------------------------------------------------------
 
-import jsonschema  # noqa: E402
-
 
 class TestSkipIfSchemaRoundTrip:
     """Verify the skip_if property definition in pipeline.schema.json is correct.
@@ -305,16 +303,12 @@ class TestSkipIfScripts:
         assert len(errors) == 1
         assert "03_execute/coder" in errors[0] and "script" in errors[0]
 
-    def test_schema_accepts_the_object_form_and_rejects_a_bare_string(self, shipped):
-        schema = json.loads(
-            (REPO_ROOT / "pipeline" / "schemas" / "pipeline.schema.json").read_text()
+    def test_an_absolute_skip_if_script_path_is_caught(self, tmp_path):
+        errors = validate_skip_if_scripts(
+            _step(skip_if={"script": "/usr/bin/env"}), tmp_path,
         )
-        flow = next(iter(shipped["flows"].values()))
-        step = flow["steps"][0]
-        step["skip_if"] = {"script": "scripts/check.sh"}
-        assert validate_schema(shipped, schema) == []
-        step["skip_if"] = "bare-string"
-        assert validate_schema(shipped, schema) != []
+        assert len(errors) == 1
+        assert "repo-relative" in errors[0]
 
     def test_absent_repo_root_skips_the_check(self):
         errors = validate_skip_if_scripts(
