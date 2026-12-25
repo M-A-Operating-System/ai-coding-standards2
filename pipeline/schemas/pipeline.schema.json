@@ -269,6 +269,12 @@
           "minItems": 1,
           "description": "This flow's steps, in execution order.",
           "items": { "$ref": "#/definitions/step" }
+        },
+
+        "route_budget": {
+          "type": "integer",
+          "default": 10,
+          "description": "Maximum total routing cycles across all outcome routes declared in this flow's steps. Absent means 10. Range 1-30 enforced by validate.py, which produces an error naming the flow and the out-of-range value."
         }
       }
     },
@@ -620,6 +626,47 @@
           "type": "string",
           "minLength": 1,
           "description": "What this step does, for a person reading pipeline.json."
+        },
+
+        "outcomes": {
+          "type": "array",
+          "description": "Outcome-based routing entries for this step. Each entry may declare a key (a stable identifier for this outcome) and a route (how the orchestrator re-invokes an earlier step when this outcome fires). validate.py enforces cross-reference constraints the schema cannot: re_invoke must name an earlier step in the same flow, also_clear entries must name steps in the flow, keys must be unique within the step, and route requires key.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "minProperties": 1,
+            "properties": {
+              "key": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Stable identifier for this outcome entry. Required when route is declared. Must be unique within the step's outcomes array."
+              },
+              "route": {
+                "type": "object",
+                "description": "Routing configuration that re-invokes an earlier step when this outcome fires.",
+                "required": ["re_invoke", "max_cycles"],
+                "additionalProperties": false,
+                "properties": {
+                  "re_invoke": {
+                    "type": "string",
+                    "description": "The step to re-invoke. Must be an earlier step in the same flow (enforced by validate.py)."
+                  },
+                  "max_cycles": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 10,
+                    "description": "Maximum retry cycles before escalating."
+                  },
+                  "also_clear": {
+                    "type": "array",
+                    "items": { "type": "string" },
+                    "uniqueItems": true,
+                    "description": "Other steps whose complete label is also cleared when the route fires. Each must name a step in the flow (enforced by validate.py)."
+                  }
+                }
+              }
+            }
+          }
         }
       },
       "allOf": [
