@@ -199,8 +199,13 @@ class TestNoUndeclaredParamVarsPresent:
 
 class TestParamPrefixReservation:
     def test_declared_parameter_replaces_inherited_param_var(self, tmp_path):
-        """Given AI_AGILE_PARAM_TIMEOUT=99 is in the orchestrator env and the step
-        declares timeout=30, the script sees AI_AGILE_PARAM_TIMEOUT=30."""
+        """Given AI_AGILE_PARAM_TIMEOUT=99 arrives via flow_env and the step declares
+        timeout=30, the script sees AI_AGILE_PARAM_TIMEOUT=30 (not 99).
+
+        invoke_script builds agent_env from an explicit allowlist; AI_AGILE_PARAM_*
+        keys can only enter via flow_env. The stripping loop removes the flow_env
+        value and re-injects the declared parameter at the correct value.
+        """
         script = tmp_path / "capture_env.sh"
         out_file = tmp_path / "env_out.txt"
         script.write_text(
@@ -215,18 +220,23 @@ class TestParamPrefixReservation:
             script_path=str(script),
         )
 
-        with patch("pipeline_orchestrator.SUBMODULE_ROOT", tmp_path), \
-             patch.dict(os.environ, {"AI_AGILE_PARAM_TIMEOUT": "99"}, clear=False):
+        with patch("pipeline_orchestrator.SUBMODULE_ROOT", tmp_path):
             result = invoke_script(
-                agent_def, _make_work_item(), dry_run=False, repo="owner/repo"
+                agent_def, _make_work_item(), dry_run=False, repo="owner/repo",
+                flow_env={"AI_AGILE_PARAM_TIMEOUT": "99"},
             )
 
         assert result.success
         assert out_file.read_text().strip() == "30"
 
     def test_undeclared_inherited_param_var_is_stripped(self, tmp_path):
-        """Given AI_AGILE_PARAM_EXTRA=1 is in the orchestrator env and the step
-        declares no parameter named 'extra', the script does not see AI_AGILE_PARAM_EXTRA."""
+        """Given AI_AGILE_PARAM_EXTRA=1 arrives via flow_env and the step declares no
+        parameter named 'extra', the script does not see AI_AGILE_PARAM_EXTRA.
+
+        invoke_script builds agent_env from an explicit allowlist; AI_AGILE_PARAM_*
+        keys can only enter via flow_env. The stripping loop removes them when the
+        step does not declare the corresponding parameter.
+        """
         script = tmp_path / "capture_env.sh"
         out_file = tmp_path / "env_out.txt"
         script.write_text(
@@ -241,10 +251,10 @@ class TestParamPrefixReservation:
             script_path=str(script),
         )
 
-        with patch("pipeline_orchestrator.SUBMODULE_ROOT", tmp_path), \
-             patch.dict(os.environ, {"AI_AGILE_PARAM_EXTRA": "1"}, clear=False):
+        with patch("pipeline_orchestrator.SUBMODULE_ROOT", tmp_path):
             result = invoke_script(
-                agent_def, _make_work_item(), dry_run=False, repo="owner/repo"
+                agent_def, _make_work_item(), dry_run=False, repo="owner/repo",
+                flow_env={"AI_AGILE_PARAM_EXTRA": "1"},
             )
 
         assert result.success
