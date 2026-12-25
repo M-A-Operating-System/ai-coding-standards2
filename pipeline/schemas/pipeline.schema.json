@@ -616,6 +616,44 @@
           }
         },
 
+        "outcomes": {
+          "type": "array",
+          "description": "Declared outcomes for this step. Each entry carries a status or verdict, optional label text, an optional destination step in the same flow, and optional human action text for blocked outcomes. validate.py rejects any to destination that does not name a step in the same flow. A step with no outcomes field shows only its default outcomes in generated charts.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "status": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The outcome status this entry represents, e.g. complete, blocked, review."
+              },
+              "verdict": {
+                "type": "string",
+                "minLength": 1,
+                "description": "A reviewer verdict this entry represents, e.g. APPROVE or REQUEST CHANGES. Exactly one of status or verdict must be present."
+              },
+              "label_text": {
+                "type": "string",
+                "description": "Optional label text shown on the edge in the generated chart."
+              },
+              "to": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Optional destination step in the same flow. validate.py rejects a to value that names no step in the same flow."
+              },
+              "human_action": {
+                "type": "string",
+                "description": "For blocked outcomes: the human action text shown in the chart node. A blocked entry without human_action is drawn with the default text."
+              }
+            },
+            "oneOf": [
+              { "required": ["status"] },
+              { "required": ["verdict"] }
+            ]
+          }
+        },
+
         "description": {
           "type": "string",
           "minLength": 1,

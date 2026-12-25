@@ -437,6 +437,28 @@ def validate_value_add_field(pipeline: dict) -> list[str]:
     return errors
 
 
+def validate_outcome_destinations(pipeline: dict) -> list[str]:
+    """Every outcome's to field must name a step present in the same flow.
+
+    The schema states the type constraint (string). This check states what the
+    schema cannot: that the string names a real step. A to pointing at nothing
+    would silently produce a broken chart or a runtime error; refusing it here
+    surfaces the problem at definition time (AS-1).
+    """
+    errors = []
+    for flow_name, flow in (pipeline.get("flows") or {}).items():
+        in_flow = {s["agent"] for s in (flow.get("steps") or [])}
+        for entry in flow.get("steps") or []:
+            for i, outcome in enumerate(entry.get("outcomes") or []):
+                to = outcome.get("to")
+                if to is not None and to not in in_flow:
+                    errors.append(
+                        f"step '{entry['agent']}' in flow '{flow_name}' outcomes[{i}] "
+                        f"to '{to}' is not a step of that flow"
+                    )
+    return errors
+
+
 def validate_no_step_grants_itself_a_lifecycle_or_gate_label(
     pipeline: dict, statuses_path: Path,
 ) -> list[str]:
@@ -534,6 +556,7 @@ def main() -> int:
     all_errors += validate_flow_naming(pipeline)
     all_errors += validate_naming_tokens(pipeline)
     all_errors += validate_value_add_field(pipeline)
+    all_errors += validate_outcome_destinations(pipeline)
     all_errors += validate_no_step_grants_itself_a_lifecycle_or_gate_label(
         pipeline, args.statuses,
     )

@@ -27,6 +27,7 @@ from validate import (  # noqa: E402
     validate_naming_tokens,
     validate_named_scripts_exist,
     validate_no_step_grants_itself_a_lifecycle_or_gate_label,
+    validate_outcome_destinations,
     validate_parameters,
     validate_skip_if_scripts,
 )
@@ -472,6 +473,172 @@ class TestMergeParameters:
                 merged = merge_parameters(pipeline, step)
                 for key in merged:
                     assert key == key.lower(), f"Merged key '{key}' is not lowercase"
+
+
+# ---------------------------------------------------------------------------
+# outcomes field -- JSON Schema round-trip (R1)
+# ---------------------------------------------------------------------------
+
+
+class TestOutcomesSchemaRoundTrip:
+    """The schema accepts well-formed outcomes and rejects malformed ones.
+
+    _step() may produce minor unrelated schema errors (e.g. missing value_add);
+    we filter to paths containing 'outcomes' so only outcomes violations are examined.
+    Scenario: pipeline schema accepts a step with a valid outcomes list (R1).
+    """
+
+    @staticmethod
+    def _outcomes_errors(pipeline: dict) -> list:
+        schema = json.loads(SCHEMA_PATH.read_text())
+        validator = jsonschema.Draft7Validator(schema)
+        return [
+            e for e in validator.iter_errors(pipeline)
+            if "outcomes" in "/".join(str(p) for p in e.absolute_path)
+        ]
+
+    def test_valid_status_outcome_passes_schema(self):
+        errors = self._outcomes_errors(
+            _step(outcomes=[{"status": "complete", "to": "03_execute/coder"}])
+        )
+        assert errors == []
+
+    def test_valid_verdict_outcome_passes_schema(self):
+        errors = self._outcomes_errors(
+            _step(outcomes=[{"verdict": "APPROVE", "label_text": "approved"}])
+        )
+        assert errors == []
+
+    def test_valid_blocked_outcome_with_human_action_passes_schema(self):
+        errors = self._outcomes_errors(
+            _step(outcomes=[{"status": "blocked", "human_action": "fix the cause"}])
+        )
+        assert errors == []
+
+    def test_outcome_missing_both_status_and_verdict_fails_schema(self):
+        errors = self._outcomes_errors(
+            _step(outcomes=[{"label_text": "oops", "to": "03_execute/coder"}])
+        )
+        assert len(errors) >= 1
+
+    def test_no_outcomes_field_raises_no_outcomes_errors(self):
+        errors = self._outcomes_errors(_step())
+        assert errors == []
+
+    def test_empty_outcomes_list_passes_schema(self):
+        errors = self._outcomes_errors(_step(outcomes=[]))
+        assert errors == []
+
+    def test_outcome_with_all_optional_fields_passes_schema(self):
+        errors = self._outcomes_errors(_step(outcomes=[{
+            "status": "blocked",
+            "label_text": "some label",
+            "to": "03_execute/coder",
+            "human_action": "do something",
+        }]))
+        assert errors == []
+
+
+# ---------------------------------------------------------------------------
+# validate_outcome_destinations (R2)
+# ---------------------------------------------------------------------------
+
+
+def _two_step_pipeline(outcomes_on_first: list) -> dict:
+    """A flow with two steps; outcomes_on_first is set on the first step."""
+    return {
+        "flows": {
+            "a-flow": {
+                "description": "d",
+                "trigger": {"kind": "issue"},
+                "steps": [
+                    {
+                        "agent": "03_execute/coder",
+                        "phase": "03_execute",
+                        "trigger": {"event": "issue.opened"},
+                        "dependencies": [],
+                        "human_gate_after": False,
+                        "description": "d",
+                        "expected_effect": {"commits": True},
+                        "outcomes": outcomes_on_first,
+                    },
+                    {
+                        "agent": "03_execute/pr-reviewer",
+                        "phase": "03_execute",
+                        "trigger": {"label": "coder:complete"},
+                        "dependencies": ["03_execute/coder"],
+                        "human_gate_after": False,
+                        "description": "d",
+                        "expected_effect": {"commits": False},
+                    },
+                ],
+            }
+        }
+    }
+
+
+class TestOutcomeDestinations:
+    """Scenario: validate.py rejects an outcomes entry pointing to a nonexistent step (R2)."""
+
+    def test_the_shipped_pipeline_clears_it(self, shipped):
+        assert validate_outcome_destinations(shipped) == []
+
+    def test_a_valid_to_destination_is_accepted(self):
+        pipeline = _two_step_pipeline([{
+            "status": "complete",
+            "to": "03_execute/pr-reviewer",
+        }])
+        assert validate_outcome_destinations(pipeline) == []
+
+    def test_a_nonexistent_to_destination_is_rejected(self):
+        pipeline = _two_step_pipeline([{
+            "status": "complete",
+            "to": "03_execute/nonexistent-step",
+        }])
+        errors = validate_outcome_destinations(pipeline)
+        assert len(errors) == 1
+        assert "03_execute/nonexistent-step" in errors[0]
+        assert "03_execute/coder" in errors[0]
+
+    def test_error_message_names_the_bad_destination(self):
+        pipeline = _two_step_pipeline([{
+            "status": "blocked",
+            "to": "04_evaluate/bad-step",
+        }])
+        errors = validate_outcome_destinations(pipeline)
+        assert any("04_evaluate/bad-step" in e for e in errors)
+
+    def test_outcome_with_no_to_field_is_accepted(self):
+        pipeline = _two_step_pipeline([{"status": "blocked", "human_action": "fix it"}])
+        assert validate_outcome_destinations(pipeline) == []
+
+    def test_multiple_outcomes_one_bad_destination_reports_one_error(self):
+        pipeline = _two_step_pipeline([
+            {"status": "complete", "to": "03_execute/pr-reviewer"},
+            {"status": "blocked", "to": "03_execute/ghost-step"},
+        ])
+        errors = validate_outcome_destinations(pipeline)
+        assert len(errors) == 1
+        assert "ghost-step" in errors[0]
+
+    def test_multiple_bad_destinations_each_reported(self):
+        pipeline = _two_step_pipeline([
+            {"status": "complete", "to": "03_execute/ghost-a"},
+            {"verdict": "REQUEST CHANGES", "to": "03_execute/ghost-b"},
+        ])
+        errors = validate_outcome_destinations(pipeline)
+        assert len(errors) == 2
+
+    def test_step_with_no_outcomes_field_is_fine(self):
+        assert validate_outcome_destinations(_step()) == []
+
+    def test_step_with_empty_outcomes_list_is_fine(self):
+        assert validate_outcome_destinations(_step(outcomes=[])) == []
+
+    def test_error_message_names_the_flow(self):
+        pipeline = _two_step_pipeline([{"status": "complete", "to": "03_execute/ghost"}])
+        errors = validate_outcome_destinations(pipeline)
+        assert any("a-flow" in e for e in errors)
 
 
 def test_shipped_standard_delivery_targets_main_for_release():
