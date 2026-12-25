@@ -605,7 +605,7 @@
         "path = vendor/ai-coding-standards2  -- slash in path places the submodule under a subdirectory.",
         "git submodule add <url> tools/standards  -- mounts the submodule under tools/, not the repository root."
       ],
-      "adr_overridable": false,
+      "adr_overridable": true,
       "applies_to": [
         "coder",
         "pr-reviewer"
