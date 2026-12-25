@@ -34,7 +34,7 @@
 
 **Given** `standards/process.json` exists with its current list of standards
 **When** the diff adds `STD-PROC-036` to the standards array
-**Then** the new entry has `scope` `org`, `applies_to` `["coder", "pr-reviewer"]`, and `adr_overridable` `false`
+**Then** the new entry has `scope` `org`, `applies_to` `["coder", "pr-reviewer"]`, and `adr_overridable` `true`
 
 ## Scenario: A root-level submodule path passes the standard
 
