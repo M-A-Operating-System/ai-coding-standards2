@@ -689,7 +689,7 @@ testable in isolation and portable between the two modes.
 | `SUB_ITEM_NUMBER` (when applicable) | Which piece of the item this invocation covers, for a step invoked once per sub-issue |
 | `SESSION_ID`, `SESSION_SCOPE` | Which run this is, and how far it persists |
 | `AI_AGILE_SCRATCH` | Where working files go |
-| `AI_AGILE_PARAM_<KEY>` (script steps, when applicable) | One variable per declared parameter, key upper-cased; the `AI_AGILE_PARAM_` prefix is reserved and any variable with that prefix inherited from the orchestrator's environment is stripped unless the step explicitly declares the parameter |
+| `AI_AGILE_PARAM_<KEY>` (when applicable) | One variable per declared parameter, key upper-cased; the `AI_AGILE_PARAM_` prefix is reserved and any variable with that prefix inherited from the orchestrator's environment is stripped unless the step explicitly declares the parameter. For script steps: injected as environment variables. For agent steps: each declared parameter also appears as a `name: value` line in the Runtime context block of the prompt |
 
 `SESSION_ID` is derived from a token pattern declared on the step
 (`session.id_pattern`); the available tokens and retry-suffix behaviour
