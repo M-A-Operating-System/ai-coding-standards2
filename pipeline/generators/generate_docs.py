@@ -203,9 +203,10 @@ def render_steps(pipeline):
             )
 
         param_steps = [
-            (s, _merge_parameters(pipeline, s))
+            (s, merged)
             for s in flow_steps
-            if _merge_parameters(pipeline, s)
+            for merged in [_merge_parameters(pipeline, s)]
+            if merged
         ]
         if param_steps:
             lines += ["", "### Parameters", ""]
