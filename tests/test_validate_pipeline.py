@@ -558,8 +558,10 @@ class TestRoutingConfig:
         pipeline = _two_step_pipeline(flow_overrides={"route_budget": 15})
         assert validate_routing_config(pipeline) == []
 
-    def test_valid_route_budget_at_boundaries_accepted(self):
+    def test_valid_route_budget_at_lower_boundary_accepted(self):
         assert validate_routing_config(_two_step_pipeline(flow_overrides={"route_budget": 1})) == []
+
+    def test_valid_route_budget_at_upper_boundary_accepted(self):
         assert validate_routing_config(_two_step_pipeline(flow_overrides={"route_budget": 30})) == []
 
     # Scenario: validate.py rejects route_budget outside the allowed range (R5)

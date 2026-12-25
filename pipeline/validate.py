@@ -514,7 +514,7 @@ def validate_routing_config(pipeline: dict) -> list[str]:
             )
 
         flow_steps = flow.get("steps") or []
-        all_step_names = {s["agent"] for s in flow_steps}
+        all_step_names = {s.get("agent", "") for s in flow_steps} - {""}
 
         for step_index, entry in enumerate(flow_steps):
             agent = entry.get("agent", "<unknown>")
@@ -523,7 +523,7 @@ def validate_routing_config(pipeline: dict) -> list[str]:
                 continue
 
             seen_keys: set[str] = set()
-            earlier_steps = {s["agent"] for s in flow_steps[:step_index]}
+            earlier_steps = {s.get("agent", "") for s in flow_steps[:step_index]} - {""}
 
             for outcome in outcomes:
                 key = outcome.get("key")

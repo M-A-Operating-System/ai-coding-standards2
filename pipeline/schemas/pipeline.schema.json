@@ -636,6 +636,7 @@
           "items": {
             "type": "object",
             "additionalProperties": false,
+            "minProperties": 1,
             "properties": {
               "key": {
                 "type": "string",
