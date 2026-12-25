@@ -4053,8 +4053,6 @@ def invoke_script(
     # AI_AGILE_PARAM_ prefix is reserved: strip any such key that may have
     # arrived via flow_env or the allowlist, then inject exactly the declared
     # parameters so undeclared inherited values cannot bleed through.
-    # Hyphens in key names are normalised to underscores so the result is
-    # always a valid POSIX identifier fragment.
     for k in [k for k in agent_env if k.startswith("AI_AGILE_PARAM_")]:
         del agent_env[k]
     for key, value in agent_def.parameters.items():
