@@ -107,6 +107,36 @@ class TestScriptStepReceivesDeclaredParameters:
         assert result.success
         assert out_file.read_text().strip() == "5"
 
+    def test_hyphenated_key_is_normalised_to_underscores(self, tmp_path):
+        """A parameter key containing hyphens is injected with hyphens replaced by
+        underscores so the result is a valid POSIX identifier fragment.
+
+        The pipeline schema (^[a-z][a-z0-9_]*$) already rejects hyphenated keys from
+        real pipeline.json; this test covers the injection loop's normalisation for any
+        value constructed programmatically, e.g. in tests or future callers.
+        """
+        script = tmp_path / "capture_env.sh"
+        out_file = tmp_path / "env_out.txt"
+        script.write_text(
+            f"#!/usr/bin/env bash\n"
+            f"echo \"${{AI_AGILE_PARAM_MAX_RETRIES}}\" > {out_file}\n"
+            f"exit 0\n"
+        )
+        script.chmod(0o755)
+
+        agent_def = _make_agent_def(
+            parameters={"max-retries": 3},
+            script_path=str(script),
+        )
+
+        with patch("pipeline_orchestrator.SUBMODULE_ROOT", tmp_path):
+            result = invoke_script(
+                agent_def, _make_work_item(), dry_run=False, repo="owner/repo"
+            )
+
+        assert result.success
+        assert out_file.read_text().strip() == "3"
+
     def test_multiple_declared_parameters_are_all_injected(self, tmp_path):
         """All declared parameters are injected, one env var per parameter."""
         script = tmp_path / "capture_env.sh"
