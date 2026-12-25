@@ -704,7 +704,7 @@ class TestRoutingConfig:
         assert validate_routing_config(pipeline) == []
 
     # Scenario: validate.py rejects max_cycles outside the allowed range (R3b) -- schema check
-    def test_max_cycles_out_of_range_is_rejected_by_schema(self):
+    def test_max_cycles_upper_bound_violation_is_rejected_by_schema(self):
         schema = json.loads(SCHEMA_PATH.read_text())
         pipeline = _two_step_pipeline(
             step_b_overrides={
@@ -712,6 +712,25 @@ class TestRoutingConfig:
                     {
                         "key": "needs-rework",
                         "route": {"re_invoke": "03_execute/builder", "max_cycles": 11},
+                    }
+                ]
+            }
+        )
+        validator = jsonschema.Draft7Validator(schema)
+        outcomes_errors = [
+            e for e in validator.iter_errors(pipeline)
+            if "outcomes" in "/".join(str(p) for p in e.absolute_path)
+        ]
+        assert len(outcomes_errors) >= 1
+
+    def test_max_cycles_lower_bound_violation_is_rejected_by_schema(self):
+        schema = json.loads(SCHEMA_PATH.read_text())
+        pipeline = _two_step_pipeline(
+            step_b_overrides={
+                "outcomes": [
+                    {
+                        "key": "needs-rework",
+                        "route": {"re_invoke": "03_execute/builder", "max_cycles": 0},
                     }
                 ]
             }

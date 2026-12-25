@@ -273,10 +273,8 @@
 
         "route_budget": {
           "type": "integer",
-          "minimum": 1,
-          "maximum": 30,
           "default": 10,
-          "description": "Maximum total routing cycles across all outcome routes declared in this flow's steps. Absent means 10. Validated by validate.py: values outside 1-30 are rejected with an error naming the flow and the out-of-range value."
+          "description": "Maximum total routing cycles across all outcome routes declared in this flow's steps. Absent means 10. Range 1-30 enforced by validate.py, which produces an error naming the flow and the out-of-range value."
         }
       }
     },
