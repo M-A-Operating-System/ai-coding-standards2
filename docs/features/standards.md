@@ -29,3 +29,33 @@
 **Given** a decision-only ADR
 **When** it is reviewed
 **Then** it carries the context that prompted it, the decision, and its consequences -- not only a one-line rationale
+
+## Scenario: STD-PROC-036 is present in process.json with the required properties
+
+**Given** `standards/process.json` exists with its current list of standards
+**When** the diff adds `STD-PROC-036` to the standards array
+**Then** the new entry has `scope` `org`, `applies_to` `["coder", "pr-reviewer"]`, and `adr_overridable` `false`
+
+## Scenario: A root-level submodule path passes the standard
+
+**Given** the pr-reviewer evaluates a diff under STD-PROC-036
+**When** the diff adds or changes a `.gitmodules` `path` value that is a single segment with no `/` (e.g. `path = ai-coding-standards2`)
+**Then** no violation is reported for that entry
+
+## Scenario: A nested submodule path fails the standard
+
+**Given** the pr-reviewer evaluates a diff under STD-PROC-036
+**When** the diff adds or changes a `.gitmodules` `path` value that contains a `/` (e.g. `path = vendor/ai-coding-standards2`)
+**Then** a violation citing STD-PROC-036 is reported
+
+## Scenario: Moving an existing submodule to a subdirectory fails the standard
+
+**Given** an existing `.gitmodules` entry whose `path` is a single segment with no `/`
+**When** the diff changes that `path` value to one containing a `/` (e.g. `tools/ai-coding-standards2`)
+**Then** a violation citing STD-PROC-036 is reported
+
+## Scenario: The updated process.json passes schema validation
+
+**Given** `standards/process.json` has been updated to include `STD-PROC-036`
+**When** the schema validator runs against the file
+**Then** validation reports no errors
