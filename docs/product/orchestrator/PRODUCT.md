@@ -1343,7 +1343,7 @@ is tested.
 > touch, and what each is supposed to change. Nothing behaves in a way
 > that file does not describe.**
 
-`pipeline.json` is the authoritative definition of seven concerns, and
+`pipeline.json` is the authoritative definition of eight concerns, and
 nothing else defines any of them:
 
 | Concern | Declared as | What it covers |
@@ -1353,6 +1353,7 @@ nothing else defines any of them:
 | Dependencies | `dependencies` | What must have completed before a step is eligible |
 | Entitled activities | `defaults.extra_allowedTools`, `extra_allowedTools`, `defaults.deniedTools`, `deniedTools`, `allowed_labels` | Everything a step may do and must not do, globally and per step, plus lifecycle actions, post-steps, and which labels it may ask the orchestrator to add or remove |
 | Expected effect | `expected_effect` | What the step is supposed to change — commits, files, labels, comments — or nothing, declared explicitly |
+| Step outcomes | `outcomes` | The possible outcomes a step can emit, with their status, destination step, label text, and required human action; every `to` destination is validated to name a real step in the same flow |
 | Flows | flow entries | Which kinds of work exist, what each applies to, what starts it, and what its branches and pull requests are called |
 | Budgets | `max_turns` and `max_wall_seconds`, declared once globally and overridable per step; a per-tick cap on work started, global only | What may be consumed: how much a step may attempt, how long it may hold the pipeline, and how much work a single tick takes on |
 
@@ -1415,7 +1416,7 @@ overwritten by a sync. A repository that goes local stops tracking the
 shipped default entirely, the same trade a fork makes.
 
 **Precisely.** Process, sequence, dependencies, entitled activities,
-expected effect, flows and budgets are defined in the pipeline
+expected effect, step outcomes, flows and budgets are defined in the pipeline
 definition and nowhere else — no constant in the orchestrator, no agent
 frontmatter field, no settings file. No name is computed in code: a
 branch or pull-request name built inside the orchestrator is a
