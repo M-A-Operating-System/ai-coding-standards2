@@ -28,6 +28,7 @@ from validate import (  # noqa: E402
     validate_named_scripts_exist,
     validate_no_step_grants_itself_a_lifecycle_or_gate_label,
     validate_parameters,
+    validate_routing_config,
     validate_skip_if_scripts,
 )
 
@@ -484,3 +485,238 @@ def test_shipped_standard_delivery_targets_main_for_release():
     standard = pipeline["flows"]["standard-delivery"]
     assert standard["naming"]["base"] == "issue-{parent_number}"
     assert "feature/393-orchestrator-target-design" not in PIPELINE_PATH.read_text()
+
+
+# ---------------------------------------------------------------------------
+# validate_routing_config
+# Covers scenarios from docs/features/orchestrator-schema-and-validation-for-outcome-routing.md
+# ---------------------------------------------------------------------------
+
+
+def _two_step_pipeline(step_a_overrides=None, step_b_overrides=None, flow_overrides=None):
+    """Pipeline with two steps: 03_execute/builder (earlier) and 03_execute/reviewer (later)."""
+    step_a = {
+        "agent": "03_execute/builder",
+        "phase": "03_execute",
+        "trigger": {"label": "start"},
+        "dependencies": [],
+        "human_gate_after": False,
+        "description": "d",
+        "expected_effect": {"commits": True},
+        "value_add": "FIRST",
+    }
+    step_b = {
+        "agent": "03_execute/reviewer",
+        "phase": "03_execute",
+        "trigger": {"label": "builder:complete"},
+        "dependencies": ["03_execute/builder"],
+        "human_gate_after": False,
+        "description": "d",
+        "expected_effect": {"commits": False},
+        "value_add": "NEVER",
+    }
+    if step_a_overrides:
+        step_a.update(step_a_overrides)
+    if step_b_overrides:
+        step_b.update(step_b_overrides)
+    flow = {
+        "description": "d",
+        "trigger": {"kind": "issue"},
+        "steps": [step_a, step_b],
+    }
+    if flow_overrides:
+        flow.update(flow_overrides)
+    return {"flows": {"a-flow": flow}}
+
+
+class TestRoutingConfig:
+    # Scenario: existing pipelines without routing configuration pass validation unchanged (BC2)
+    def test_the_shipped_pipeline_clears_it(self, shipped):
+        assert validate_routing_config(shipped) == []
+
+    def test_no_outcomes_at_all_clears_it(self):
+        assert validate_routing_config(_two_step_pipeline()) == []
+
+    # Scenario: pipeline schema accepts key, route, and route_budget fields (R1, R1a, BC1)
+    def test_valid_outcome_key_and_route_accepted(self):
+        pipeline = _two_step_pipeline(
+            step_b_overrides={
+                "outcomes": [
+                    {
+                        "key": "needs-rework",
+                        "route": {
+                            "re_invoke": "03_execute/builder",
+                            "max_cycles": 3,
+                        },
+                    }
+                ]
+            }
+        )
+        assert validate_routing_config(pipeline) == []
+
+    def test_valid_route_budget_accepted(self):
+        pipeline = _two_step_pipeline(flow_overrides={"route_budget": 15})
+        assert validate_routing_config(pipeline) == []
+
+    def test_valid_route_budget_at_boundaries_accepted(self):
+        assert validate_routing_config(_two_step_pipeline(flow_overrides={"route_budget": 1})) == []
+        assert validate_routing_config(_two_step_pipeline(flow_overrides={"route_budget": 30})) == []
+
+    # Scenario: validate.py rejects route_budget outside the allowed range (R5)
+    def test_route_budget_zero_is_rejected(self):
+        errors = validate_routing_config(_two_step_pipeline(flow_overrides={"route_budget": 0}))
+        assert len(errors) == 1
+        assert "a-flow" in errors[0] and "0" in errors[0] and "route_budget" in errors[0]
+
+    def test_route_budget_31_is_rejected(self):
+        errors = validate_routing_config(_two_step_pipeline(flow_overrides={"route_budget": 31}))
+        assert len(errors) == 1
+        assert "a-flow" in errors[0] and "31" in errors[0]
+
+    # Scenario: validate.py rejects a route with an invalid re_invoke target (R2)
+    def test_route_re_invoke_not_in_flow_is_rejected(self):
+        pipeline = _two_step_pipeline(
+            step_b_overrides={
+                "outcomes": [
+                    {
+                        "key": "needs-rework",
+                        "route": {"re_invoke": "03_execute/nonexistent", "max_cycles": 2},
+                    }
+                ]
+            }
+        )
+        errors = validate_routing_config(pipeline)
+        assert len(errors) == 1
+        assert "03_execute/nonexistent" in errors[0] and "re_invoke" in errors[0]
+
+    def test_route_re_invoke_a_later_step_is_rejected(self):
+        # reviewer (index 1) trying to re_invoke itself (not earlier)
+        pipeline = _two_step_pipeline(
+            step_b_overrides={
+                "outcomes": [
+                    {
+                        "key": "needs-rework",
+                        "route": {"re_invoke": "03_execute/reviewer", "max_cycles": 2},
+                    }
+                ]
+            }
+        )
+        errors = validate_routing_config(pipeline)
+        assert len(errors) == 1
+        assert "03_execute/reviewer" in errors[0]
+
+    def test_route_re_invoke_an_earlier_step_is_accepted(self):
+        pipeline = _two_step_pipeline(
+            step_b_overrides={
+                "outcomes": [
+                    {
+                        "key": "needs-rework",
+                        "route": {"re_invoke": "03_execute/builder", "max_cycles": 2},
+                    }
+                ]
+            }
+        )
+        assert validate_routing_config(pipeline) == []
+
+    # Scenario: validate.py rejects also_clear naming a step not in the flow (R2b)
+    def test_route_also_clear_unknown_step_is_rejected(self):
+        pipeline = _two_step_pipeline(
+            step_b_overrides={
+                "outcomes": [
+                    {
+                        "key": "needs-rework",
+                        "route": {
+                            "re_invoke": "03_execute/builder",
+                            "max_cycles": 2,
+                            "also_clear": ["03_execute/no-such-step"],
+                        },
+                    }
+                ]
+            }
+        )
+        errors = validate_routing_config(pipeline)
+        assert len(errors) == 1
+        assert "03_execute/no-such-step" in errors[0] and "also_clear" in errors[0]
+
+    def test_route_also_clear_known_step_is_accepted(self):
+        pipeline = _two_step_pipeline(
+            step_b_overrides={
+                "outcomes": [
+                    {
+                        "key": "needs-rework",
+                        "route": {
+                            "re_invoke": "03_execute/builder",
+                            "max_cycles": 2,
+                            "also_clear": ["03_execute/builder"],
+                        },
+                    }
+                ]
+            }
+        )
+        assert validate_routing_config(pipeline) == []
+
+    # Scenario: validate.py rejects duplicate outcome keys within a step (R3)
+    def test_duplicate_outcome_key_within_step_is_rejected(self):
+        pipeline = _two_step_pipeline(
+            step_b_overrides={
+                "outcomes": [
+                    {"key": "needs-rework"},
+                    {"key": "needs-rework"},
+                ]
+            }
+        )
+        errors = validate_routing_config(pipeline)
+        assert len(errors) == 1
+        assert "needs-rework" in errors[0] and "duplicate" in errors[0]
+
+    def test_distinct_outcome_keys_within_step_are_accepted(self):
+        pipeline = _two_step_pipeline(
+            step_b_overrides={
+                "outcomes": [
+                    {"key": "approved"},
+                    {"key": "needs-rework"},
+                ]
+            }
+        )
+        assert validate_routing_config(pipeline) == []
+
+    # Scenario: validate.py rejects a route declared without a key (R6)
+    def test_route_without_key_is_rejected(self):
+        pipeline = _two_step_pipeline(
+            step_b_overrides={
+                "outcomes": [
+                    {
+                        "route": {"re_invoke": "03_execute/builder", "max_cycles": 2},
+                    }
+                ]
+            }
+        )
+        errors = validate_routing_config(pipeline)
+        assert any("route" in e and "key" in e for e in errors)
+        assert any("03_execute/reviewer" in e for e in errors)
+
+    def test_key_without_route_is_accepted(self):
+        pipeline = _two_step_pipeline(
+            step_b_overrides={"outcomes": [{"key": "approved"}]}
+        )
+        assert validate_routing_config(pipeline) == []
+
+    # Scenario: validate.py rejects max_cycles outside the allowed range (R3b) -- schema check
+    def test_max_cycles_out_of_range_is_rejected_by_schema(self):
+        schema = json.loads(SCHEMA_PATH.read_text())
+        pipeline = _two_step_pipeline(
+            step_b_overrides={
+                "outcomes": [
+                    {
+                        "key": "needs-rework",
+                        "route": {"re_invoke": "03_execute/builder", "max_cycles": 11},
+                    }
+                ]
+            }
+        )
+        validator = jsonschema.Draft7Validator(schema)
+        outcomes_errors = [
+            e for e in validator.iter_errors(pipeline)
+            if "outcomes" in "/".join(str(p) for p in e.absolute_path)
+        ]
+        assert len(outcomes_errors) >= 1
