@@ -268,6 +268,7 @@ class AgentDef:
     expected_effect: dict = field(default_factory=dict)  # {"commits": bool, "creates_issues": bool} — what this step is supposed to change (MI-6)
     allowed_labels: dict = field(default_factory=dict)    # {"add": [...], "remove": [...]} — label patterns this step may request
     stop_on_level: int = 1  # halt eligibility when the active stop level >= this value (pipeline.json: stopOnLevel); default 1 when omitted
+    skip_if: Optional[dict] = None  # {"script": "<repo-relative path>"} -- evaluated before the step runs in both headless and interactive mode (not on --interactive-result); exit 0 skips, exit 1 runs, other/timeout/missing blocks
 
     @property
     def label_key(self) -> str:
@@ -660,6 +661,7 @@ def _steps_from_flows(raw: dict) -> list[AgentDef]:
                 allowed_labels=dict(entry.get("allowed_labels") or {}),
                 stop_on_level=int(entry.get("stopOnLevel", 1)),
                 epic_integration_after=bool(entry.get("epic_integration_after", False)),
+                skip_if=entry.get("skip_if") or None,
             ))
     return agents
 
@@ -5570,6 +5572,142 @@ def _remove_run_worktree(path: str) -> None:
         log.warning("could not remove worktree %s: %s", path, exc)
 
 
+def _evaluate_skip_if(
+    agent_def: AgentDef,
+    work_item: WorkItem,
+    repo: str,
+    gh: "GitHubClient",
+) -> tuple[str, str]:
+    """Evaluate the step's skip_if script in a read-only throwaway worktree.
+
+    Returns a (verdict, reason) pair where verdict is one of:
+      "skip"    -- script exited 0; reason is the script's last output line
+      "run"     -- script exited 1; reason is ""
+      "blocked" -- script missing, timed out, or exited with any other code;
+                   reason names the cause
+
+    The worktree is checked out detached at the branch head so the script has
+    read access to the branch's current state without being able to advance any
+    branch ref. It is removed before this function returns, whether or not the
+    script succeeded.
+
+    Only issue-kind work items are supported; a PR-kind item with skip_if
+    declared will return blocked with 'no branch resolved for this step'.
+    """
+    skip_if = agent_def.skip_if
+    if not skip_if:
+        return ("run", "")
+
+    script_rel = skip_if.get("script", "")
+    if not script_rel:
+        return ("blocked", "skip_if.script is missing or empty")
+
+    # Defense-in-depth: reject absolute paths and traversal segments even when
+    # validate.py has already enforced these constraints at config load time.
+    _script_path_check = Path(script_rel)
+    if _script_path_check.is_absolute() or ".." in _script_path_check.parts:
+        return ("blocked", "skip_if.script must be a repo-relative path without traversal")
+
+    issue_branch = step_branch(agent_def, work_item) if work_item.kind == "issue" else None
+    if not issue_branch:
+        return ("blocked", "skip_if: no branch resolved for this step")
+
+    worktree_path: str = ""
+    try:
+        try:
+            subprocess.run(
+                ["git", "fetch", "origin", issue_branch],
+                check=True, capture_output=True, text=True, timeout=60,
+            )
+        except subprocess.CalledProcessError as exc:
+            log.warning("skip_if: could not fetch branch %s: %s", issue_branch, exc.stderr.strip())
+            return ("blocked", f"skip_if: could not fetch branch {issue_branch} (see orchestrator log)")
+        except subprocess.TimeoutExpired:
+            return ("blocked", f"skip_if: fetch timed out for branch {issue_branch}")
+
+        # Resolve the branch's current HEAD SHA from the remote ref.
+        try:
+            sha_result = subprocess.run(
+                ["git", "rev-parse", f"origin/{issue_branch}"],
+                check=True, capture_output=True, text=True, timeout=10,
+            )
+            branch_sha = sha_result.stdout.strip()
+        except Exception:
+            branch_sha = ""
+
+        # Check out the branch HEAD detached — read-only, no branch ref advanced.
+        wt_dir = Path(tempfile.mkdtemp(prefix="ai-agile-skipif-"))
+        worktree_path = str(wt_dir)
+        try:
+            subprocess.run(
+                ["git", "worktree", "add", "--detach", worktree_path, f"origin/{issue_branch}"],
+                check=True, capture_output=True, text=True, timeout=60,
+            )
+        except subprocess.CalledProcessError as exc:
+            log.warning("skip_if: worktree setup failed: %s", exc.stderr.strip())
+            return ("blocked", "skip_if: worktree setup failed (see orchestrator log)")
+        except subprocess.TimeoutExpired:
+            return ("blocked", "skip_if: worktree setup timed out")
+
+        script_path = Path(worktree_path) / script_rel
+        if not script_path.exists():
+            return ("blocked", f"skip_if: script missing: {script_rel}")
+
+        # Resolve PR number for environment.
+        pr_number: Optional[int] = None
+        try:
+            pr_number = _resolve_pr_number(gh, agent_def, work_item)
+        except Exception:
+            pass
+
+        env: dict[str, str] = {k: os.environ[k] for k in _SCRIPT_AGENT_ENV_VARS if k in os.environ}
+        env["REPO"] = repo
+        env["AI_AGILE_ISSUE"] = str(work_item.number)
+        env["AI_AGILE_PR"] = str(pr_number) if pr_number is not None else ""
+        env["AI_AGILE_BRANCH_SHA"] = branch_sha
+        env["ISSUE_NUMBER"] = str(work_item.number)
+        if pr_number is not None:
+            env["PR_NUMBER"] = str(pr_number)
+        env.update(_flow_context_env(agent_def, work_item))
+
+        try:
+            proc = subprocess.run(
+                ["bash", str(script_path)],
+                cwd=worktree_path,
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=SCRIPT_TIMEOUT_SECONDS,
+            )
+        except subprocess.TimeoutExpired:
+            return ("blocked", "skip_if: script timed out")
+        except FileNotFoundError:
+            return ("blocked", "skip_if: bash not found")
+
+        last_line = proc.stdout.strip().splitlines()[-1].strip() if proc.stdout.strip() else ""
+
+        if proc.returncode == 0:
+            return ("skip", last_line)
+        elif proc.returncode == 1:
+            return ("run", "")
+        else:
+            reason = f"skip_if: script exited {proc.returncode}"
+            if last_line:
+                reason = f"{reason}: {last_line}"
+            return ("blocked", reason)
+
+    finally:
+        if worktree_path:
+            try:
+                subprocess.run(
+                    ["git", "worktree", "remove", "--force", worktree_path],
+                    check=False, capture_output=True, timeout=30,
+                )
+                shutil.rmtree(worktree_path, ignore_errors=True)
+            except Exception:
+                pass
+
+
 def _should_run(
     agent_def: AgentDef,
     work_item: WorkItem,
@@ -8531,6 +8669,90 @@ def process_work_item(
         if not should_run:
             continue
 
+        # Evaluate skip_if before running the step (issue #955, #956). Not on
+        # --interactive-result: the operator already ran the step, and the
+        # resolve-only phase evaluated skip_if before prompting.
+        if dry_run and agent_def.skip_if:
+            log.info(
+                "DRY-RUN: %s declares skip_if; not evaluated in dry-run mode, "
+                "so this preview may show a step that a real run would skip",
+                agent_def.agent,
+            )
+        if not dry_run and agent_def.skip_if and not interactive_result:
+            _skip_verdict, _skip_reason = _evaluate_skip_if(
+                agent_def, work_item, repo, gh,
+            )
+            if _skip_verdict == "skip":
+                log.info(
+                    "  SKIP    %-38s  [skip_if exited 0: %s]",
+                    agent_def.agent, _skip_reason or "(no reason)",
+                )
+                _apply_terminal_status(gh, agent_def, work_item, STATUS_SKIPPED)
+                # Use the standard artefact marker so P-11 re-run detection finds this
+                # comment as the agent's prior artefact and can head the next run "(Re-run)".
+                # The agent did not execute, but the skip record IS its artefact for this cycle.
+                _skip_prior_marker = f"<!-- ai-agile/artefact/v1 by {agent_def.agent}"
+                try:
+                    _skip_prior_rerun = any(
+                        b.startswith(_skip_prior_marker)
+                        for b in gh.list_comment_bodies(work_item.number)
+                    )
+                except Exception as _chk_exc:
+                    log.warning(
+                        "  could not check for a prior skip artefact on #%d: %s -- rendering as a first run",
+                        work_item.number, _chk_exc,
+                    )
+                    _skip_prior_rerun = False
+                _skip_body = (
+                    ("(Re-run)\n\n" if _skip_prior_rerun else "")
+                    + f"<!-- ai-agile/artefact/v1 by {agent_def.agent} -->\n\n"
+                    f"Step skipped by skip_if evaluation.\n\n"
+                    + (f"Reason: {_skip_reason}" if _skip_reason else "No reason provided.")
+                )
+                try:
+                    gh.post_comment(work_item.number, _skip_body)
+                except Exception as _post_exc:
+                    log.warning(
+                        "  could not post skip artefact for %s on #%d: %s",
+                        agent_def.agent, work_item.number, _post_exc,
+                    )
+                work_item.labels = gh.get_issue_labels(work_item.number)
+                labels = normalize_skipped_labels(work_item.labels, pipeline_map)
+                triggered += 1
+                continue
+            elif _skip_verdict == "blocked":
+                log.warning(
+                    "  BLOCKED %-38s  [skip_if: %s]",
+                    agent_def.agent, _skip_reason,
+                )
+                _apply_terminal_status(gh, agent_def, work_item, STATUS_BLOCKED)
+                _blocked_prior_marker = f"<!-- ai-agile/artefact/v1 by {agent_def.agent}"
+                try:
+                    _blocked_prior_rerun = any(
+                        b.startswith(_blocked_prior_marker)
+                        for b in gh.list_comment_bodies(work_item.number)
+                    )
+                except Exception as _chk_exc:
+                    log.warning(
+                        "  could not check for a prior blocked artefact on #%d: %s -- rendering as a first run",
+                        work_item.number, _chk_exc,
+                    )
+                    _blocked_prior_rerun = False
+                _blocked_body = (
+                    ("(Re-run)\n\n" if _blocked_prior_rerun else "")
+                    + f"<!-- ai-agile/artefact/v1 by {agent_def.agent} -->\n\n"
+                    f"**`{agent_def.agent}` blocked** by skip_if evaluation: {_skip_reason}"
+                )
+                try:
+                    gh.post_comment(work_item.number, _blocked_body)
+                except Exception as _post_exc:
+                    log.warning(
+                        "  could not post skip blocked comment for %s on #%d: %s",
+                        agent_def.agent, work_item.number, _post_exc,
+                    )
+                break
+            # verdict == "run": fall through to the normal _run_agent path.
+
         _cycle_id = str(uuid.uuid4())
         _timestamp_start = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -9095,6 +9317,37 @@ def _run_print_prompt(args) -> None:
             agent_name, "/".join(agent_def.objects), work_item.kind,
             work_item.number, work_item.kind,
         )
+
+    # Evaluate skip_if before printing the step prompt (issue #956).
+    # This is resolve-only mode, so no GitHub labels or comments are written here.
+    # skip_if is not re-evaluated on --interactive-result: the operator already ran
+    # the step, so this resolve-only evaluation is the authoritative one.
+    if agent_def.skip_if:
+        _pp_verdict, _pp_reason = _evaluate_skip_if(agent_def, work_item, args.repo, gh)
+        if _pp_verdict == "skip":
+            log.info(
+                "  SKIP    %-38s  [skip_if exited 0: %s]",
+                agent_name, _pp_reason or "(no reason)",
+            )
+            # Compute session_id and scratch path so the caller's env extraction
+            # works without conditionals (issue #956). The scratch directory is
+            # set up and torn down by the caller but never used.
+            _skip_session_id = _compute_agent_session_id(agent_def, work_item, args.repo)
+            print(json.dumps({
+                "agent": agent_name,
+                "skipped": True,
+                "skip_reason": _pp_reason or "",
+                "session_id": _skip_session_id,
+                "env": {"AI_AGILE_SCRATCH": _scratch_path(_skip_session_id)},
+            }, indent=2))
+            return
+        elif _pp_verdict == "blocked":
+            log.error(
+                "  BLOCKED %-38s  [skip_if: %s]",
+                agent_name, _pp_reason,
+            )
+            sys.exit(1)
+        # verdict == "run": fall through to normal prompt resolution.
 
     resolved = _resolve_agent_invocation(
         agent_def, work_item, args.repo, default_extra_tools=default_extra_tools,

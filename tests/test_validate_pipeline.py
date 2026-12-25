@@ -15,6 +15,7 @@ import os
 import sys
 from pathlib import Path
 
+import jsonschema
 import pytest
 
 REPO_ROOT = Path(__file__).parent.parent
@@ -25,9 +26,11 @@ from validate import (  # noqa: E402
     validate_naming_tokens,
     validate_named_scripts_exist,
     validate_no_step_grants_itself_a_lifecycle_or_gate_label,
+    validate_skip_if_scripts,
 )
 
 PIPELINE_PATH = REPO_ROOT / "pipeline" / "pipeline.json"
+SCHEMA_PATH = REPO_ROOT / "pipeline" / "schemas" / "pipeline.schema.json"
 STATUSES_PATH = REPO_ROOT / "pipeline" / "statuses.json"
 
 
@@ -195,6 +198,154 @@ class TestNoSelfGrantedGateOrLifecycleLabel:
             _step(), tmp_path / "nope.json",
         )
         assert len(errors) == 1 and "could not read statuses" in errors[0]
+
+
+# ---------------------------------------------------------------------------
+# skip_if JSON Schema round-trip
+# ---------------------------------------------------------------------------
+
+
+class TestSkipIfSchemaRoundTrip:
+    """Verify the skip_if property definition in pipeline.schema.json is correct.
+
+    These tests exercise the schema itself, not the Python validation function,
+    to catch structural errors (misspelled property, missing required, wrong
+    type constraint) that would leave all Python-layer tests green while the
+    schema silently rejects or ignores the new field at runtime.
+
+    _step() produces a minimal pipeline that may fail other step-level schema
+    checks (e.g. missing value_add). We filter errors to those whose JSON
+    Pointer path contains 'skip_if' so only skip_if-related schema violations
+    are examined.
+    """
+
+    @staticmethod
+    def _skip_if_errors(pipeline: dict) -> list:
+        schema = json.loads(SCHEMA_PATH.read_text())
+        validator = jsonschema.Draft7Validator(schema)
+        return [
+            e for e in validator.iter_errors(pipeline)
+            if "skip_if" in "/".join(str(p) for p in e.absolute_path)
+        ]
+
+    def test_valid_skip_if_object_passes_schema(self):
+        errors = self._skip_if_errors(_step(skip_if={"script": "scripts/check.sh"}))
+        assert errors == []
+
+    def test_bare_string_skip_if_fails_schema(self):
+        errors = self._skip_if_errors(_step(skip_if="check.sh"))
+        assert len(errors) >= 1
+
+    def test_empty_script_string_fails_schema(self):
+        errors = self._skip_if_errors(_step(skip_if={"script": ""}))
+        assert len(errors) >= 1
+
+    def test_no_skip_if_raises_no_skip_if_errors(self):
+        errors = self._skip_if_errors(_step())
+        assert errors == []
+
+
+# ---------------------------------------------------------------------------
+# validate_skip_if_scripts
+# ---------------------------------------------------------------------------
+
+class TestSkipIfScripts:
+    def test_the_shipped_pipeline_clears_it(self, shipped):
+        assert validate_skip_if_scripts(shipped, REPO_ROOT) == []
+
+    def test_a_step_with_no_skip_if_clears_it(self, tmp_path):
+        assert validate_skip_if_scripts(_step(), tmp_path) == []
+
+    def test_a_missing_skip_if_script_is_caught(self, tmp_path):
+        errors = validate_skip_if_scripts(
+            _step(skip_if={"script": "scripts/missing.sh"}), tmp_path,
+        )
+        assert len(errors) == 1
+        assert "missing.sh" in errors[0] and "03_execute/coder" in errors[0]
+
+    def test_a_non_script_skip_if_file_is_caught(self, tmp_path):
+        readme = tmp_path / "README.md"
+        readme.write_text("# readme")
+        errors = validate_skip_if_scripts(
+            _step(skip_if={"script": "README.md"}), tmp_path,
+        )
+        assert len(errors) == 1
+        assert "README.md" in errors[0] and "03_execute/coder" in errors[0]
+
+    def test_a_valid_skip_if_script_with_sh_suffix_clears_it(self, tmp_path):
+        script = tmp_path / "scripts" / "check.sh"
+        script.parent.mkdir(parents=True)
+        script.write_text("#!/usr/bin/env bash\nexit 0\n")
+        assert validate_skip_if_scripts(
+            _step(skip_if={"script": "scripts/check.sh"}), tmp_path,
+        ) == []
+
+    def test_a_non_bash_script_without_the_executable_bit_is_caught(self, tmp_path):
+        script = tmp_path / "scripts" / "check.py"
+        script.parent.mkdir(parents=True)
+        script.write_text("print('hi')\n")
+        errors = validate_skip_if_scripts(
+            _step(skip_if={"script": "scripts/check.py"}), tmp_path,
+        )
+        assert len(errors) == 1
+        assert "check.py" in errors[0]
+
+    def test_a_valid_skip_if_executable_clears_it(self, tmp_path):
+        script = tmp_path / "scripts" / "check"
+        script.parent.mkdir(parents=True)
+        script.write_text("#!/usr/bin/env bash\nexit 0\n")
+        script.chmod(0o755)
+        assert validate_skip_if_scripts(
+            _step(skip_if={"script": "scripts/check"}), tmp_path,
+        ) == []
+
+    def test_a_malformed_skip_if_bare_string_is_caught(self, tmp_path):
+        errors = validate_skip_if_scripts(
+            _step(skip_if="check.sh"), tmp_path,
+        )
+        assert len(errors) == 1
+        assert "03_execute/coder" in errors[0]
+
+    def test_a_dict_missing_the_script_key_is_caught(self, tmp_path):
+        errors = validate_skip_if_scripts(
+            _step(skip_if={}), tmp_path,
+        )
+        assert len(errors) == 1
+        assert "03_execute/coder" in errors[0] and "script" in errors[0]
+
+    def test_an_absolute_skip_if_script_path_is_caught(self, tmp_path):
+        errors = validate_skip_if_scripts(
+            _step(skip_if={"script": "/usr/bin/env"}), tmp_path,
+        )
+        assert len(errors) == 1
+        assert "repo-relative" in errors[0]
+
+    def test_a_skip_if_path_that_escapes_the_repo_is_caught(self, tmp_path):
+        errors = validate_skip_if_scripts(
+            _step(skip_if={"script": "../../usr/bin/env"}), tmp_path,
+        )
+        assert len(errors) == 1
+        assert "repo-relative" in errors[0]
+
+    def test_a_non_string_skip_if_script_is_caught(self, tmp_path):
+        errors = validate_skip_if_scripts(
+            _step(skip_if={"script": 5}), tmp_path,
+        )
+        assert len(errors) == 1
+        assert "string" in errors[0]
+
+    def test_absent_repo_root_skips_the_check(self):
+        errors = validate_skip_if_scripts(
+            _step(skip_if={"script": "missing.sh"}), Path("/nonexistent"),
+        )
+        assert errors == []
+
+    def test_empty_string_script_is_caught_by_validate_skip_if(self, tmp_path):
+        errors = validate_skip_if_scripts(
+            _step(skip_if={"script": ""}), tmp_path,
+        )
+        assert len(errors) == 1
+        assert "03_execute/coder" in errors[0] and "empty" in errors[0]
 
 
 def test_shipped_standard_delivery_targets_main_for_release():

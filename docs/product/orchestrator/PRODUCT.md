@@ -1165,23 +1165,39 @@ happened. The attempt is still recorded — time passed and budget may
 have been spent — so a person reading the trail finds evidence, not
 silence.
 
-Three more states exist because a person put them there directly, not
+Two more states exist because a person put them there directly, not
 because a run produced them:
 
 | Status | Set by | Means |
 |---|---|---|
 | `requested` | a person | Run this step on this item now, whatever its normal trigger would say |
 | `approved` | a person | The gate is crossed. This is the record of a human decision (MI-7) |
-| `skipped` | a person | This step does not apply to this item, and I am accountable for that |
+
+`skipped` has two sources. A person sets it directly — meaning "this
+step does not apply to this item, and I am accountable for that." The
+orchestrator sets it when the step declares `skip_if` and the evaluation
+script exits 0; the script's last output line is recorded as the reason
+in an artefact comment. `skip_if` is evaluated in both headless and
+interactive mode: when the script exits 0 the step is skipped
+automatically and the reason is printed; when it exits 1 the step runs
+normally; any other exit code, a timeout, or a missing script blocks the
+step. This differs from `exclude_labels`, which is a static, label-based
+exclusion checked before the step is ever considered eligible —
+`skip_if` is a runtime check on conditions that can only be known at the
+moment the step would run, and it applies to steps run for an issue: a step
+run for a pull request that declares `skip_if` is blocked, not evaluated. In either case a step that declares
+`human_gate_after` does not wait for its gate label; the pipeline
+advances without manual intervention.
 
 `skipped` is terminal and counts as `complete` when the orchestrator
 resolves what may run next, releasing everything downstream without
 pretending work was done.
 
 Together with `:wip`, these are the nine states a step can be in: five
-are the machine's account of a run, three are a person's instruction to
-the machine, and `:wip` is the mutex, present only while a step is
-actually running.
+are the machine's account of a run, two are a person's direct instruction
+to the machine, one (`skipped`) is set either by a person or by the
+orchestrator evaluating a `skip_if` condition, and `:wip` is the mutex,
+present only while a step is actually running.
 
 Two of the four return-obligations below are enforced structurally —
 `exhausted` exists as its own outcome, and the result format requires
@@ -1918,6 +1934,7 @@ command spawns steps that are themselves `headless` regardless.
 | How you address the pipeline | Labels and comments on the issue | The same, or in your own words to the chat-AI, which writes them for you | Only the channel differs; what lands on the issue is identical |
 | Who writes a gate label | Only the person, from their own account | The orchestrator, on a confirmation the driver relays | The decision is the person's either way; only the evidence available to show it differs (MI-7) |
 | Whether the emergency stop applies | Blocks steps at or below the active stop level before they are invoked (a marker with no `level` field defaults to level 3, blocking all steps) | Logged, and the run proceeds | A person driving one issue by hand is not unattended, and stopping them too would remove the means of investigating whatever caused the stop |
+| Whether `skip_if` is evaluated | Evaluated before each eligible step that declares it; a script exiting 0 marks the step skipped, exiting 1 runs it normally, any other exit code or timeout or missing script blocks the step | Evaluated before each eligible step that declares it, with the same exit-status contract; the skip reason is printed and the step is not executed — the operator is not prompted | The skip reason is recorded either way; a person who wants to override can apply `{step}:skipped` directly |
 | How many items advance at once | Several, where their components do not overlap — one run working through them in turn | Several, where their components do not overlap — one instance per item, each started by a person | The invariant is identical; only the shape differs |
 
 Everything else is governed by the promises above and must be

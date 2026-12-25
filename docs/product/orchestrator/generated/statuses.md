@@ -21,7 +21,7 @@ Labels take the form `{agent-name}:{status}`.
 | `:failed` | Agent exited with an error -- a technical failure, not a business decision. The agent output or CI logs should contain the error detail. This is distinct from blocked: failed means the agent crashed or returned a non-zero exit code, not that it encountered an unresolvable decision. | yes | yes | yes | human |
 | `:exhausted` | Agent ran out of its turn or wall-clock budget before it could write a result. Distinct from failed: the agent did not crash or return something malformed, it simply did not finish inside the budget it was given. The orchestrator never retries an exhausted run automatically -- the budget itself has not changed between runs, so an identical retry would hit the same wall. | yes | yes | yes | human |
 | `:exhausted-partial` | Companion label applied alongside exhausted, never on its own: the run's isolated worktree held uncommitted or unpushed changes when the budget ran out, and the orchestrator pushed them to the branch before the worktree was torn down (issue #445) rather than discarding them. Unreviewed -- the run never reached its own self-review step or wrote a result -- so this marks recovered, not vetted, work. | no | no | no | orchestrator, superseded on the run's next exhaustion (removed first, then re-applied only if that run also has something to salvage) -- otherwise stays until a human clears exhausted and the retry lands a normal outcome |
-| `:skipped` | Agent was intentionally bypassed by a human. Treated as equivalent to complete for the purposes of dependency resolution -- downstream agents will proceed. Use when the agent's work is not applicable to this ticket or has been done manually. | yes | no | no | never |
+| `:skipped` | Agent was intentionally bypassed. Set by a human when the step does not apply to this item, or by the orchestrator when the step declares a skip_if script that exits 0. Treated as equivalent to complete for the purposes of dependency resolution -- downstream agents will proceed. | yes | no | no | never |
 | `:approved` | A human has reviewed and approved the agent's output at a configured human gate. Applied by a human to advance the pipeline past the gate. Only meaningful on agents that declare human_gate_label in pipeline.json. | yes | no | no | never |
 
 ## Orchestrator behaviour
@@ -36,7 +36,7 @@ Labels take the form `{agent-name}:{status}`.
 | `:failed` | orchestrator | Halt pipeline for this item. Do not retry automatically -- require a human to remove the label. |
 | `:exhausted` | orchestrator | Halt pipeline for this item. Do not retry automatically -- require a human to remove the label. |
 | `:exhausted-partial` | orchestrator | Informational only; exhausted is what halts the pipeline and requires human action. Never applied by a step's own allowed_labels -- only the orchestrator's exhaustion handling sets or clears it. |
-| `:skipped` | human | Treat as a satisfied dependency. Do not trigger this agent. |
+| `:skipped` | human or orchestrator (via skip_if evaluation) | Treat as a satisfied dependency. Do not trigger this agent. The orchestrator also sets this when a step's skip_if script exits 0; the script's last output line is recorded as the reason. |
 | `:approved` | human | Treat as a satisfied human gate. Allow downstream agents whose trigger depends on this label to proceed. |
 
 ## Standalone labels
