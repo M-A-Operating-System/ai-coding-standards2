@@ -77,6 +77,16 @@
         "schedule_timezone": {
           "type": "string",
           "description": "Default timezone for evaluating scheduled-flow cron expressions (e.g. 'America/New_York'). The cron expression's hour/minute/weekday fields are matched against wall-clock time in this zone rather than UTC. Individual flows may override this with trigger.timezone. Absent means UTC, for backward compatibility with pipeline.json files that predate this field."
+        },
+        "parameters": {
+          "type": "object",
+          "description": "Pipeline-wide default parameters merged into every step. Keys must match ^[a-z][a-z0-9_]*$ and values must be scalars (string, number, or boolean). A step's own parameters override a default of the same name. Credential-like keys (whole-word segment: token, secret, password, key) are rejected by validate.py.",
+          "propertyNames": {
+            "pattern": "^[a-z][a-z0-9_]*$"
+          },
+          "additionalProperties": {
+            "type": ["string", "number", "boolean"]
+          }
         }
       }
     },
@@ -593,6 +603,17 @@
           "type": "string",
           "enum": ["NEVER", "FIRST", "ALL"],
           "description": "Whether invocations of this step count toward the value_add_cost numerator in ratio_value_add-issue. NEVER: this step never contributes (default for overhead, review, and infrastructure steps). FIRST: only the earliest-timestamped invocation per issue counts (e.g. coder, prd-docs-updater -- the first run is value-add; re-invocations are remediation overhead). ALL: every invocation per issue counts (e.g. prd-writer, sizer -- repeated runs all add value). Absent means the step was declared before this field existed; validate.py requires it on all steps."
+        },
+
+        "parameters": {
+          "type": "object",
+          "description": "Step-specific parameters merged with defaults.parameters (step values override defaults for the same key). Keys must match ^[a-z][a-z0-9_]*$ and values must be scalars (string, number, or boolean). Credential-like keys (whole-word segment: token, secret, password, key) are rejected by validate.py. The orchestrator passes each parameter to script steps as AI_AGILE_PARAM_<UPPER_KEY> and to agent steps in the Runtime context block.",
+          "propertyNames": {
+            "pattern": "^[a-z][a-z0-9_]*$"
+          },
+          "additionalProperties": {
+            "type": ["string", "number", "boolean"]
+          }
         },
 
         "description": {

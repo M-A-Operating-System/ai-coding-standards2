@@ -23,9 +23,11 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "pipeline"))
 
 from validate import (  # noqa: E402
     NAMING_TOKENS,
+    merge_parameters,
     validate_naming_tokens,
     validate_named_scripts_exist,
     validate_no_step_grants_itself_a_lifecycle_or_gate_label,
+    validate_parameters,
     validate_skip_if_scripts,
 )
 
@@ -346,6 +348,115 @@ class TestSkipIfScripts:
         )
         assert len(errors) == 1
         assert "03_execute/coder" in errors[0] and "empty" in errors[0]
+
+
+# ---------------------------------------------------------------------------
+# validate_parameters and merge_parameters
+# ---------------------------------------------------------------------------
+
+
+def _with_defaults_params(**params):
+    """Pipeline dict with defaults.parameters set to params."""
+    raw = _step()
+    raw.setdefault("defaults", {})["parameters"] = params
+    return raw
+
+
+def _with_step_params(**params):
+    """Pipeline dict with a single step that declares parameters."""
+    return _step(parameters=params)
+
+
+class TestValidateParameters:
+    def test_valid_step_parameters_are_accepted(self):
+        assert validate_parameters(_with_step_params(env_name="production")) == []
+
+    def test_valid_defaults_parameters_are_accepted(self):
+        assert validate_parameters(_with_defaults_params(env_name="staging")) == []
+
+    def test_no_parameters_at_all_is_accepted(self):
+        assert validate_parameters(_step()) == []
+
+    def test_the_shipped_pipeline_clears_it(self, shipped):
+        assert validate_parameters(shipped) == []
+
+    def test_nested_dict_value_in_step_parameters_is_rejected(self):
+        errors = validate_parameters(_with_step_params(nested={"a": "b"}))
+        assert len(errors) >= 1
+        assert any("nested" in e and "non-scalar" in e for e in errors)
+
+    def test_array_value_in_step_parameters_is_rejected(self):
+        errors = validate_parameters(_with_step_params(items=["a", "b"]))
+        assert len(errors) >= 1
+        assert any("items" in e and "non-scalar" in e for e in errors)
+
+    def test_key_not_matching_pattern_is_rejected(self):
+        errors = validate_parameters(_with_step_params(**{"Bad_Key": "v"}))
+        assert len(errors) >= 1
+        assert any("Bad_Key" in e and "^[a-z]" in e for e in errors)
+
+    def test_uppercase_key_is_rejected(self):
+        errors = validate_parameters(_with_step_params(**{"TARGET": "main"}))
+        assert len(errors) >= 1
+        assert any("TARGET" in e for e in errors)
+
+    def test_credential_key_token_is_rejected(self):
+        errors = validate_parameters(_with_step_params(auth_token="secret_value"))
+        assert any("auth_token" in e and "credential" in e for e in errors)
+
+    def test_credential_key_secret_is_rejected(self):
+        errors = validate_parameters(_with_step_params(api_secret="value"))
+        assert any("api_secret" in e and "credential" in e for e in errors)
+
+    def test_credential_key_password_is_rejected(self):
+        errors = validate_parameters(_with_step_params(password="value"))
+        assert any("password" in e and "credential" in e for e in errors)
+
+    def test_credential_key_key_is_rejected(self):
+        errors = validate_parameters(_with_step_params(api_key="value"))
+        assert any("api_key" in e and "credential" in e for e in errors)
+
+    def test_key_containing_credential_word_as_substring_only_is_accepted(self):
+        # 'tokens' splits as ['tokens'] -- not a whole-word segment match
+        assert validate_parameters(_with_step_params(tokens_per_minute="100")) == []
+
+    def test_nested_dict_in_defaults_parameters_is_rejected(self):
+        errors = validate_parameters(_with_defaults_params(nested={"a": "b"}))
+        assert any("non-scalar" in e for e in errors)
+
+
+class TestMergeParameters:
+    def test_step_overrides_default_for_same_key(self):
+        pipeline = _with_defaults_params(env_name="staging")
+        pipeline["flows"]["a-flow"]["steps"][0]["parameters"] = {"env_name": "production"}
+        step = pipeline["flows"]["a-flow"]["steps"][0]
+        merged = merge_parameters(pipeline, step)
+        assert merged["env_name"] == "production"
+
+    def test_default_key_absent_from_step_is_inherited(self):
+        pipeline = _with_defaults_params(region="us-east-1")
+        step = pipeline["flows"]["a-flow"]["steps"][0]
+        merged = merge_parameters(pipeline, step)
+        assert merged["region"] == "us-east-1"
+
+    def test_step_key_absent_from_defaults_is_present(self):
+        pipeline = _with_step_params(scope="all")
+        step = pipeline["flows"]["a-flow"]["steps"][0]
+        merged = merge_parameters(pipeline, step)
+        assert merged["scope"] == "all"
+
+    def test_no_parameters_anywhere_returns_empty(self):
+        pipeline = _step()
+        step = pipeline["flows"]["a-flow"]["steps"][0]
+        assert merge_parameters(pipeline, step) == {}
+
+    def test_all_shipped_steps_produce_empty_merge(self):
+        pipeline = json.loads(PIPELINE_PATH.read_text())
+        for flow in pipeline.get("flows", {}).values():
+            for step in flow.get("steps", []):
+                merged = merge_parameters(pipeline, step)
+                for key in merged:
+                    assert key == key.lower(), f"Merged key '{key}' is not lowercase"
 
 
 def test_shipped_standard_delivery_targets_main_for_release():

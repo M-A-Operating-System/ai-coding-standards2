@@ -359,6 +359,54 @@ def validate_skip_if_scripts(pipeline: dict, repo_root: Path) -> list[str]:
     return errors
 
 
+_PARAM_KEY_RE = re.compile(r"^[a-z][a-z0-9_]*$")
+_CREDENTIAL_SEGMENTS = frozenset({"token", "secret", "password", "key"})
+
+
+def _param_errors(params: dict, context: str) -> list[str]:
+    errors = []
+    for key, value in params.items():
+        if not _PARAM_KEY_RE.match(key):
+            errors.append(
+                f"{context}: key '{key}' does not match ^[a-z][a-z0-9_]*$"
+            )
+        elif _CREDENTIAL_SEGMENTS & set(key.split("_")):
+            errors.append(
+                f"{context}: key '{key}' contains a credential-like segment "
+                f"({', '.join(sorted(_CREDENTIAL_SEGMENTS))})"
+            )
+        if isinstance(value, (dict, list)):
+            errors.append(
+                f"{context}: key '{key}' has a non-scalar value "
+                f"(nested objects and arrays are not allowed)"
+            )
+    return errors
+
+
+def validate_parameters(pipeline: dict) -> list[str]:
+    """Reject parameters whose keys or values violate naming and type rules.
+
+    The JSON Schema enforces key pattern and scalar type; this function adds
+    the credential-like key check the schema cannot express (whole-word segment
+    matching on underscore-delimited names).
+    """
+    errors = []
+    defaults_params = (pipeline.get("defaults") or {}).get("parameters") or {}
+    errors += _param_errors(defaults_params, "defaults.parameters")
+    for entry in steps(pipeline):
+        agent = entry.get("agent", "<unknown>")
+        params = entry.get("parameters") or {}
+        errors += _param_errors(params, f"step '{agent}' parameters")
+    return errors
+
+
+def merge_parameters(pipeline: dict, step: dict) -> dict:
+    """Return the effective parameters for a step: defaults overridden by step values."""
+    defaults_params = (pipeline.get("defaults") or {}).get("parameters") or {}
+    step_params = step.get("parameters") or {}
+    return {**defaults_params, **step_params}
+
+
 _VALID_VALUE_ADD = frozenset({"NEVER", "FIRST", "ALL"})
 
 
@@ -477,6 +525,7 @@ def main() -> int:
 
     all_errors = []
     all_errors += validate_schema(pipeline, schema)
+    all_errors += validate_parameters(pipeline)
     all_errors += validate_agent_names_unique(pipeline)
     all_errors += validate_agent_phase_prefix(pipeline)
     all_errors += validate_dependency_references(pipeline)
