@@ -427,6 +427,18 @@ class TestValidateParameters:
         errors = validate_parameters(_with_defaults_params(nested={"a": "b"}))
         assert any("non-scalar" in e for e in errors)
 
+    def test_credential_key_in_defaults_parameters_is_rejected(self):
+        errors = validate_parameters(_with_defaults_params(auth_token="v"))
+        assert any("auth_token" in e and "credential" in e for e in errors)
+
+    def test_array_value_in_defaults_parameters_is_rejected(self):
+        errors = validate_parameters(_with_defaults_params(items=["a", "b"]))
+        assert any("items" in e and "non-scalar" in e for e in errors)
+
+    def test_bad_key_in_defaults_parameters_is_rejected(self):
+        errors = validate_parameters(_with_defaults_params(**{"Bad_Key": "v"}))
+        assert any("Bad_Key" in e for e in errors)
+
 
 class TestMergeParameters:
     def test_step_overrides_default_for_same_key(self):
