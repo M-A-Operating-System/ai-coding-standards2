@@ -7,7 +7,9 @@ print-prompt-and-docs.md:
 - R3: Headless and --interactive-result resolve identical parameters
 - R_no_params: Agent steps without parameters have no AI_AGILE_PARAM_ entries
 - R_reserved: Hyphenated keys are normalised to underscores
+- R_docs: Generated pipeline-steps.md includes inherited parameters (RV-001 fix)
 """
+import importlib.util
 import os
 import sys
 from pathlib import Path
@@ -88,10 +90,11 @@ class TestAgentPromptIncludesParameters:
         prompt = _resolve_prompt(parameters={"env": "production"})
         assert "AI_AGILE_PARAM_ENV=production" in prompt
 
-    def test_boolean_parameter_value_is_injected_as_string(self):
-        """Boolean parameter values are converted to strings."""
+    def test_boolean_parameter_value_is_injected_as_lowercase_string(self):
+        """Boolean parameter values are normalised to lowercase (true/false), not Python repr."""
         prompt = _resolve_prompt(parameters={"verbose": True})
-        assert "AI_AGILE_PARAM_VERBOSE=True" in prompt
+        assert "AI_AGILE_PARAM_VERBOSE=true" in prompt
+        assert "AI_AGILE_PARAM_VERBOSE=True" not in prompt
 
     def test_multiple_parameters_all_appear_in_prompt(self):
         """All declared parameters appear in the prompt."""
@@ -174,3 +177,108 @@ class TestKeyNormalisation:
         prompt = _resolve_prompt(parameters={"max-retries": 5})
         assert "AI_AGILE_PARAM_MAX_RETRIES=5" in prompt
         assert "AI_AGILE_PARAM_MAX-RETRIES" not in prompt
+
+
+# ---------------------------------------------------------------------------
+# Scenario R_docs: Generated per-step parameter table includes inherited params
+# (RV-001 fix verification)
+# ---------------------------------------------------------------------------
+
+def _load_generate_docs():
+    spec = importlib.util.spec_from_file_location(
+        "generate_docs",
+        REPO_ROOT / "pipeline" / "generators" / "generate_docs.py",
+    )
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+class TestGeneratedDocsParameterTable:
+    def test_step_with_only_default_params_appears_in_table(self):
+        """A step that declares no step-level parameters but inherits from
+        defaults.parameters must appear in the generated Parameters table
+        (RV-001: filter must use effective merged parameters, not raw step dict)."""
+        generate_docs = _load_generate_docs()
+        pipeline = {
+            "entitlement_groups": {},
+            "defaults": {"parameters": {"timeout": 60}},
+            "flows": {
+                "test-flow": {
+                    "description": "test",
+                    "trigger": {"kind": "issue"},
+                    "steps": [
+                        {
+                            "agent": "03_execute/coder",
+                            "phase": "03_execute",
+                            "description": "no step-level params",
+                            "trigger": {"label": "coder:wip"},
+                            "dependencies": [],
+                            "expected_effect": {"commits": True},
+                            "human_gate_after": False,
+                        }
+                    ],
+                }
+            },
+        }
+        text = generate_docs.render_steps(pipeline)
+        assert "### Parameters" in text
+        assert "03_execute/coder" in text
+        assert "timeout" in text
+
+    def test_step_with_own_params_overriding_defaults_appears(self):
+        """A step with both defaults and step-level parameters shows the merged result."""
+        generate_docs = _load_generate_docs()
+        pipeline = {
+            "entitlement_groups": {},
+            "defaults": {"parameters": {"timeout": 60, "retries": 3}},
+            "flows": {
+                "test-flow": {
+                    "description": "test",
+                    "trigger": {"kind": "issue"},
+                    "steps": [
+                        {
+                            "agent": "03_execute/coder",
+                            "phase": "03_execute",
+                            "description": "overrides timeout",
+                            "trigger": {"label": "coder:wip"},
+                            "dependencies": [],
+                            "expected_effect": {"commits": True},
+                            "human_gate_after": False,
+                            "parameters": {"timeout": 30},
+                        }
+                    ],
+                }
+            },
+        }
+        text = generate_docs.render_steps(pipeline)
+        assert "### Parameters" in text
+        assert "retries" in text
+
+    def test_step_with_no_effective_params_absent_from_table(self):
+        """A step with no effective parameters (empty defaults and no step params)
+        does not appear in the Parameters table."""
+        generate_docs = _load_generate_docs()
+        pipeline = {
+            "entitlement_groups": {},
+            "defaults": {},
+            "flows": {
+                "test-flow": {
+                    "description": "test",
+                    "trigger": {"kind": "issue"},
+                    "steps": [
+                        {
+                            "agent": "03_execute/coder",
+                            "phase": "03_execute",
+                            "description": "no params anywhere",
+                            "trigger": {"label": "coder:wip"},
+                            "dependencies": [],
+                            "expected_effect": {"commits": True},
+                            "human_gate_after": False,
+                        }
+                    ],
+                }
+            },
+        }
+        text = generate_docs.render_steps(pipeline)
+        assert "### Parameters" not in text

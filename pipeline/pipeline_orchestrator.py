@@ -4059,7 +4059,9 @@ def invoke_script(
         del agent_env[k]
     for key, value in agent_def.parameters.items():
         env_key = key.upper().replace("-", "_")
-        agent_env[f"AI_AGILE_PARAM_{env_key}"] = str(value)
+        agent_env[f"AI_AGILE_PARAM_{env_key}"] = (
+            str(value).lower() if isinstance(value, bool) else str(value)
+        )
 
     MAX_SCRIPT_CAPTURED_LINES = 500
     captured_lines: list[str] = []
@@ -4660,7 +4662,8 @@ def _resolve_agent_invocation(
     agent_session_id = _compute_agent_session_id(agent_def, work_item, repo)
     mode_line = f"AI_AGILE_INVOCATION_MODE={invocation_mode}\n" if invocation_mode else ""
     params_lines = "".join(
-        f"AI_AGILE_PARAM_{key.upper().replace('-', '_')}={value}\n"
+        f"AI_AGILE_PARAM_{key.upper().replace('-', '_')}="
+        f"{str(value).lower() if isinstance(value, bool) else value}\n"
         for key, value in agent_def.parameters.items()
     )
 
