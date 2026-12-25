@@ -269,6 +269,7 @@ class AgentDef:
     allowed_labels: dict = field(default_factory=dict)    # {"add": [...], "remove": [...]} — label patterns this step may request
     stop_on_level: int = 1  # halt eligibility when the active stop level >= this value (pipeline.json: stopOnLevel); default 1 when omitted
     skip_if: Optional[dict] = None  # {"script": "<repo-relative path>"} -- evaluated before the step runs in both headless and interactive mode (not on --interactive-result); exit 0 skips, exit 1 runs, other/timeout/missing blocks
+    parameters: dict = field(default_factory=dict)  # merged effective parameters: defaults.parameters overridden by step parameters
 
     @property
     def label_key(self) -> str:
@@ -662,6 +663,10 @@ def _steps_from_flows(raw: dict) -> list[AgentDef]:
                 stop_on_level=int(entry.get("stopOnLevel", 1)),
                 epic_integration_after=bool(entry.get("epic_integration_after", False)),
                 skip_if=entry.get("skip_if") or None,
+                parameters={
+                    **((raw.get("defaults") or {}).get("parameters") or {}),
+                    **(entry.get("parameters") or {}),
+                },
             ))
     return agents
 
@@ -4045,6 +4050,16 @@ def invoke_script(
     agent_env.update(
         flow_env if flow_env is not None else _flow_context_env(agent_def, work_item)
     )
+    # AI_AGILE_PARAM_ prefix is reserved: strip any such key that may have
+    # arrived via flow_env or the allowlist, then inject exactly the declared
+    # parameters so undeclared inherited values cannot bleed through.
+    # Hyphens in key names are normalised to underscores so the result is
+    # always a valid POSIX identifier fragment.
+    for k in [k for k in agent_env if k.startswith("AI_AGILE_PARAM_")]:
+        del agent_env[k]
+    for key, value in agent_def.parameters.items():
+        env_key = key.upper().replace("-", "_")
+        agent_env[f"AI_AGILE_PARAM_{env_key}"] = str(value)
 
     MAX_SCRIPT_CAPTURED_LINES = 500
     captured_lines: list[str] = []
