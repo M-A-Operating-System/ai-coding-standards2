@@ -420,7 +420,7 @@ class TestValidateParameters:
         assert validate_parameters(_with_step_params(max_retries=3, enabled=True)) == []
 
     def test_key_containing_credential_word_as_substring_only_is_accepted(self):
-        # 'tokens' splits as ['tokens'] -- not a whole-word segment match
+        # 'tokens_per_minute' splits as ['tokens', 'per', 'minute']; 'tokens' != 'token' so no credential segment matches
         assert validate_parameters(_with_step_params(tokens_per_minute="100")) == []
 
     def test_nested_dict_in_defaults_parameters_is_rejected(self):
