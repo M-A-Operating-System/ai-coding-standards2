@@ -371,9 +371,10 @@ def _param_errors(params: dict, context: str) -> list[str]:
                 f"{context}: key '{key}' does not match ^[a-z][a-z0-9_]*$"
             )
         elif _CREDENTIAL_SEGMENTS & set(key.split("_")):
+            matched = sorted(_CREDENTIAL_SEGMENTS & set(key.split("_")))
             errors.append(
                 f"{context}: key '{key}' contains a credential-like segment "
-                f"({', '.join(sorted(_CREDENTIAL_SEGMENTS))})"
+                f"({', '.join(matched)})"
             )
         if isinstance(value, (dict, list)):
             errors.append(

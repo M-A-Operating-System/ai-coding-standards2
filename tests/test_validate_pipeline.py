@@ -416,6 +416,9 @@ class TestValidateParameters:
         errors = validate_parameters(_with_step_params(api_key="value"))
         assert any("api_key" in e and "credential" in e for e in errors)
 
+    def test_numeric_and_boolean_scalars_are_accepted(self):
+        assert validate_parameters(_with_step_params(max_retries=3, enabled=True)) == []
+
     def test_key_containing_credential_word_as_substring_only_is_accepted(self):
         # 'tokens' splits as ['tokens'] -- not a whole-word segment match
         assert validate_parameters(_with_step_params(tokens_per_minute="100")) == []
