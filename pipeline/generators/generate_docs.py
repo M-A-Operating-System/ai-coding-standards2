@@ -201,6 +201,18 @@ def render_steps(pipeline):
                 f"| {_cell(step.get('exclude_labels'))} | {_cell(step.get('max_retries'))} |"
             )
 
+        param_steps = [s for s in flow_steps if s.get("parameters")]
+        if param_steps:
+            lines += ["", "### Parameters", ""]
+            lines += [
+                "| Step | Parameters |",
+                "|---|---|",
+            ]
+            for step in param_steps:
+                lines.append(
+                    f"| `{step['agent']}` | {_cell(step.get('parameters'))} |"
+                )
+
         lines += ["", "### Entitled activities", ""]
         lines += [
             "| Step | Additional entitlements | Declared prohibitions | Git operations |",

@@ -29,6 +29,7 @@ Pipeline-wide entitlement and lifecycle defaults merged into every step. Unaffec
 | `extra_allowedTools` | array of string | no | Tools granted to every step in every flow. A step's effective permission is exactly this plus its own extra_allowedTools (AS-1) -- no other allow list contributes; deniedTools subtracts from this set (deny takes precedence over allow). |
 | `deniedTools` | array of string | no | Commands a step must not invoke, matched against the command string as written. Deny takes precedence over allow: a command matching both a deny pattern and an allow pattern is refused. Effective deny list = defaults.deniedTools + step.deniedTools, deduplicated, deterministic order. A step cannot remove or override a default deny rule. The deny list states intent; it matches the command as written and does not inspect commands reached through an interpreter wrapper (e.g. bash -c '...'). |
 | `agent_lifecycle` | object | no | Scripts the orchestrator runs around every agent-type step to prepare and tear down its environment. Not steps themselves: no outcome, no label, and a non-zero exit is logged rather than failing the run. |
+| `parameters` | object | no | Pipeline-wide default parameters merged into every step. Keys must match ^[a-z][a-z0-9_]*$ and values must be scalars (string, number, or boolean). A step's own parameters override a default of the same name. Credential-like keys (whole-word segment: token, secret, password, key) are rejected by validate.py. Script steps receive each parameter as AI_AGILE_PARAM_<UPPER_KEY>; agent steps receive each parameter as an AI_AGILE_PARAM_<UPPER_KEY>=<value> line in the Runtime context block of the prompt. |
 
 #### Top level -- `defaults` -- `agent_lifecycle`
 
@@ -122,6 +123,7 @@ What this flow's branches and pull requests are called. Declared here, never com
 | `max_retries` | integer | no | How many times the orchestrator retries this step after failed before giving up. Never retries exhausted -- the same step against the same wall is deterministic, so a retry there is waste that costs a full budget to learn nothing. Default: `0`. |
 | `session` | object | no | Session management for an agent-type step. |
 | `post_steps` | array of string | no | Ordered repo-relative script paths the orchestrator runs after this step's result is recorded. A non-zero exit transitions the step from complete to failed. |
+| `parameters` | object | no | Step-specific parameters merged with defaults.parameters (step values override defaults for the same key). Keys must match ^[a-z][a-z0-9_]*$ and values must be scalars (string, number, or boolean). Credential-like keys (whole-word segment: token, secret, password, key) are rejected by validate.py. Script steps receive each parameter as AI_AGILE_PARAM_<UPPER_KEY>; agent steps receive each parameter as an AI_AGILE_PARAM_<UPPER_KEY>=<value> line in the Runtime context block of the prompt. |
 | `description` | string | yes | What this step does, for a person reading pipeline.json. |
 
 **Conditional requirements:**
