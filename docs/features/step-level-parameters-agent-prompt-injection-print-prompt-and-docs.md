@@ -3,12 +3,12 @@
 ## Scenario: Agent step prompt includes parameters in Runtime context
 **Given** a step of type `agent` in `pipeline.json` declares a `parameters` field with one or more name-value entries
 **When** the orchestrator renders the prompt for that step
-**Then** the Runtime context block of the prompt contains each declared parameter as a `name: value` line
+**Then** the Runtime context block of the prompt contains each declared parameter as a line of the form `AI_AGILE_PARAM_KEY=value`
 
 ## Scenario: --print-prompt output includes step parameters
 **Given** a step of type `agent` in `pipeline.json` declares a `parameters` field
 **When** the orchestrator is invoked with `--print-prompt` for that step
-**Then** the printed prompt's Runtime context block includes each declared parameter as a `name: value` line
+**Then** the printed prompt's Runtime context block includes each declared parameter as a line of the form `AI_AGILE_PARAM_KEY=value`
 
 ## Scenario: Headless and --interactive-result resolve identical parameters
 **Given** a step of type `agent` in `pipeline.json` declares a `parameters` field

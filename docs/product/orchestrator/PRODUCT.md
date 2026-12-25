@@ -689,7 +689,7 @@ testable in isolation and portable between the two modes.
 | `SUB_ITEM_NUMBER` (when applicable) | Which piece of the item this invocation covers, for a step invoked once per sub-issue |
 | `SESSION_ID`, `SESSION_SCOPE` | Which run this is, and how far it persists |
 | `AI_AGILE_SCRATCH` | Where working files go |
-| `AI_AGILE_PARAM_<KEY>` (when applicable) | One variable per declared parameter, key upper-cased; the `AI_AGILE_PARAM_` prefix is reserved and any variable with that prefix inherited from the orchestrator's environment is stripped unless the step explicitly declares the parameter. For script steps: injected as environment variables. For agent steps: each declared parameter also appears as a `name: value` line in the Runtime context block of the prompt |
+| `AI_AGILE_PARAM_<KEY>` (when applicable) | One variable per declared parameter, key upper-cased; the `AI_AGILE_PARAM_` prefix is reserved and any variable with that prefix inherited from the orchestrator's environment is stripped unless the step explicitly declares the parameter. For script steps: injected as environment variables. For agent steps: each declared parameter also appears as a line of the form `AI_AGILE_PARAM_KEY=value` in the Runtime context block of the prompt |
 
 A step, or `defaults`, may declare `parameters`: an object of configuration
 values the orchestrator passes to the step and gives no meaning. Keys match
@@ -699,7 +699,7 @@ objects and arrays are rejected, and so is a key that contains `token`,
 stored in the pipeline file in plain text. A step's own value overrides
 `defaults.parameters` for the same key. Script steps receive each parameter
 as `AI_AGILE_PARAM_` followed by the upper-cased key; agent steps receive
-the same parameters as `name: value` lines in the Runtime context block of
+the same parameters as `AI_AGILE_PARAM_KEY=value` lines in the Runtime context block of
 the prompt, and `--print-prompt` shows them. The `AI_AGILE_PARAM_` prefix
 is reserved: the orchestrator sets no other variable under it.
 
