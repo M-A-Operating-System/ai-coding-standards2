@@ -42,6 +42,12 @@
               "items": { "type": "string" }
             }
           }
+        },
+        "parameters": {
+          "type": "object",
+          "description": "Pipeline-wide default parameters merged into every step. Keys must match ^[a-z][a-z0-9_]*$ and values must be scalars (string, number, or boolean). A step's own parameters override a default of the same name. Credential-like keys (whole-word segment: token, secret, password, key) are rejected by validate.py. Script steps receive each parameter as AI_AGILE_PARAM_<UPPER_KEY>; agent steps receive each parameter as an AI_AGILE_PARAM_<UPPER_KEY>=<value> line in the Runtime context block of the prompt.",
+          "propertyNames": { "pattern": "^[a-z][a-z0-9_]*$" },
+          "additionalProperties": { "type": ["string", "number", "boolean"] }
         }
       }
     },
@@ -457,6 +463,13 @@
           "type": "array",
           "items": { "type": "string" },
           "description": "Ordered repo-relative script paths the orchestrator runs after this step's result is recorded. A non-zero exit transitions the step from complete to failed."
+        },
+
+        "parameters": {
+          "type": "object",
+          "description": "Step-specific parameters merged with defaults.parameters (step values override defaults for the same key). Keys must match ^[a-z][a-z0-9_]*$ and values must be scalars (string, number, or boolean). Credential-like keys (whole-word segment: token, secret, password, key) are rejected by validate.py. Script steps receive each parameter as AI_AGILE_PARAM_<UPPER_KEY>; agent steps receive each parameter as an AI_AGILE_PARAM_<UPPER_KEY>=<value> line in the Runtime context block of the prompt.",
+          "propertyNames": { "pattern": "^[a-z][a-z0-9_]*$" },
+          "additionalProperties": { "type": ["string", "number", "boolean"] }
         },
 
         "description": {

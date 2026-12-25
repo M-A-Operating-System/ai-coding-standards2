@@ -31,6 +31,9 @@ jobs:
         with:
           python-version: '3.12'
 
+      # generate_docs.py imports pipeline/validate.py, which needs jsonschema.
+      - run: pip install jsonschema
+
       - name: Check generated docs (agents.md, pipeline-steps.md, statuses.md)
         run: python3 pipeline/generators/generate_docs.py --check
 

@@ -269,6 +269,7 @@ class AgentDef:
     allowed_labels: dict = field(default_factory=dict)    # {"add": [...], "remove": [...]} — label patterns this step may request
     stop_on_level: int = 1  # halt eligibility when the active stop level >= this value (pipeline.json: stopOnLevel); default 1 when omitted
     skip_if: Optional[dict] = None  # {"script": "<repo-relative path>"} -- evaluated before the step runs in both headless and interactive mode (not on --interactive-result); exit 0 skips, exit 1 runs, other/timeout/missing blocks
+    parameters: dict = field(default_factory=dict)  # merged effective parameters: defaults.parameters overridden by step parameters
 
     @property
     def label_key(self) -> str:
@@ -662,6 +663,10 @@ def _steps_from_flows(raw: dict) -> list[AgentDef]:
                 stop_on_level=int(entry.get("stopOnLevel", 1)),
                 epic_integration_after=bool(entry.get("epic_integration_after", False)),
                 skip_if=entry.get("skip_if") or None,
+                parameters={
+                    **((raw.get("defaults") or {}).get("parameters") or {}),
+                    **(entry.get("parameters") or {}),
+                },
             ))
     return agents
 
@@ -4045,6 +4050,16 @@ def invoke_script(
     agent_env.update(
         flow_env if flow_env is not None else _flow_context_env(agent_def, work_item)
     )
+    # AI_AGILE_PARAM_ prefix is reserved: strip any such key that may have
+    # arrived via flow_env or the allowlist, then inject exactly the declared
+    # parameters so undeclared inherited values cannot bleed through.
+    for k in [k for k in agent_env if k.startswith("AI_AGILE_PARAM_")]:
+        del agent_env[k]
+    for key, value in agent_def.parameters.items():
+        env_key = key.upper().replace("-", "_")
+        agent_env[f"AI_AGILE_PARAM_{env_key}"] = (
+            str(value).lower() if isinstance(value, bool) else str(value)
+        )
 
     MAX_SCRIPT_CAPTURED_LINES = 500
     captured_lines: list[str] = []
@@ -4644,6 +4659,11 @@ def _resolve_agent_invocation(
     kind_label = "Issue" if work_item.kind == "issue" else "PR"
     agent_session_id = _compute_agent_session_id(agent_def, work_item, repo)
     mode_line = f"AI_AGILE_INVOCATION_MODE={invocation_mode}\n" if invocation_mode else ""
+    params_lines = "".join(
+        f"AI_AGILE_PARAM_{key.upper().replace('-', '_')}="
+        f"{str(value).lower() if isinstance(value, bool) else value}\n"
+        for key, value in agent_def.parameters.items()
+    )
 
     prompt = (
         f"{agents_md}\n\n"
@@ -4663,7 +4683,8 @@ def _resolve_agent_invocation(
         f"AI_AGILE_ROOT={(cwd or os.environ.get('AI_AGILE_ROOT', str(SUBMODULE_ROOT))).strip()}\n"
         f"AI_AGILE_CONTEXT={str(AI_AGILE_CONTEXT).strip()}\n"
         f"AI_AGILE_SCRATCH={_scratch_path(agent_session_id).strip()}\n"
-        f"{mode_line}\n"
+        f"{mode_line}"
+        f"{params_lines}\n"
         f"Before exiting, write your result to {_scratch_path(agent_session_id).strip()}/{_RESULT_FILENAME} "
         f"(the resolved AI_AGILE_SCRATCH path above — use the Write tool with this literal path; "
         f"see AGENTS.md's \"How you communicate\" for why). "
