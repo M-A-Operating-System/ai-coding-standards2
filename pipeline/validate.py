@@ -359,6 +359,10 @@ def validate_skip_if_scripts(pipeline: dict, repo_root: Path) -> list[str]:
     return errors
 
 
+_VALID_ACCESS_LEVELS = frozenset({"write", "read", "none"})
+# Strip valid [...] character classes before checking for unmatched '['.
+_CHAR_CLASS_RE = re.compile(r"\[[^\]]*\]")
+
 _PARAM_KEY_RE = re.compile(r"^[a-z][a-z0-9_]*$")
 _CREDENTIAL_SEGMENTS = frozenset({"token", "secret", "password", "key"})
 
@@ -381,6 +385,57 @@ def _param_errors(params: dict, context: str) -> list[str]:
                 f"{context}: key '{key}' has a non-scalar value "
                 f"(nested objects and arrays are not allowed)"
             )
+    return errors
+
+
+def _glob_is_valid(pattern: str) -> bool:
+    """Return True when the glob pattern is syntactically usable.
+
+    Null bytes are invalid in any path. An unmatched opening bracket would
+    silently become a literal '[' under fnmatch but is almost certainly a
+    typo, so it is flagged here before enforcement is in place.
+    """
+    if "\x00" in pattern:
+        return False
+    stripped = _CHAR_CLASS_RE.sub("", pattern)
+    return "[" not in stripped
+
+
+def _path_rule_errors(rules: list, context: str) -> list[str]:
+    errors = []
+    for i, rule in enumerate(rules):
+        if not isinstance(rule, dict):
+            errors.append(
+                f"{context}[{i}]: entry must be an object, got {type(rule).__name__}"
+            )
+            continue
+        access = rule.get("access")
+        glob = rule.get("glob")
+        if isinstance(access, str) and access not in _VALID_ACCESS_LEVELS:
+            errors.append(
+                f"{context}[{i}]: unknown access level '{access}' "
+                f"(must be one of: {', '.join(sorted(_VALID_ACCESS_LEVELS))})"
+            )
+        if isinstance(glob, str) and glob and not _glob_is_valid(glob):
+            errors.append(
+                f"{context}[{i}]: invalid glob pattern '{glob}'"
+            )
+    return errors
+
+
+def validate_path_rules(pipeline: dict) -> list[str]:
+    """Validate path_rules entries in defaults and in each step.
+
+    Checks that every access level is one of write, read, or none, and
+    that every glob pattern is syntactically valid.
+    """
+    errors = []
+    defaults_rules = (pipeline.get("defaults") or {}).get("path_rules") or []
+    errors += _path_rule_errors(defaults_rules, "defaults.path_rules")
+    for entry in steps(pipeline):
+        agent = entry.get("agent", "<unknown>")
+        rules = entry.get("path_rules") or []
+        errors += _path_rule_errors(rules, f"step '{agent}' path_rules")
     return errors
 
 
@@ -600,6 +655,7 @@ def main() -> int:
 
     all_errors = []
     all_errors += validate_schema(pipeline, schema)
+    all_errors += validate_path_rules(pipeline)
     all_errors += validate_parameters(pipeline)
     all_errors += validate_agent_names_unique(pipeline)
     all_errors += validate_agent_phase_prefix(pipeline)

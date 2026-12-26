@@ -28,6 +28,7 @@ from validate import (  # noqa: E402
     validate_named_scripts_exist,
     validate_no_step_grants_itself_a_lifecycle_or_gate_label,
     validate_parameters,
+    validate_path_rules,
     validate_routing_config,
     validate_skip_if_scripts,
 )
@@ -790,3 +791,120 @@ class TestRoutingConfig:
             }
         )
         assert validate_routing_config(pipeline) == []
+
+
+# ---------------------------------------------------------------------------
+# validate_path_rules
+# Covers scenarios from docs/features/path-rules-schema-and-validation.md
+# ---------------------------------------------------------------------------
+
+
+class TestPathRules:
+    # Scenario: Valid path_rules declaration is accepted (R1)
+    def test_valid_path_rules_are_accepted(self):
+        pipeline = _step(path_rules=[
+            {"glob": "pipeline/**", "access": "write"},
+            {"glob": "docs/**", "access": "read"},
+            {"glob": "tests/**", "access": "none"},
+        ])
+        assert validate_path_rules(pipeline) == []
+
+    # Scenario: Unknown access level is rejected (R2)
+    def test_unknown_access_level_is_rejected(self):
+        errors = validate_path_rules(
+            _step(path_rules=[{"glob": "pipeline/**", "access": "execute"}])
+        )
+        assert len(errors) == 1
+        assert "execute" in errors[0]
+        assert "03_execute/coder" in errors[0]
+
+    def test_non_object_entry_is_rejected_without_schema_validation(self):
+        errors = validate_path_rules(
+            _step(path_rules=[{"glob": "pipeline/**", "access": "write"}, "not-a-dict"])
+        )
+        assert len(errors) == 1
+        assert "path_rules[1]" in errors[0]
+        assert "str" in errors[0]
+
+    # Scenario: Invalid glob pattern is rejected (R3)
+    def test_invalid_glob_pattern_unmatched_bracket_is_rejected(self):
+        errors = validate_path_rules(
+            _step(path_rules=[{"glob": "pipeline/[unclosed", "access": "read"}])
+        )
+        assert len(errors) == 1
+        assert "pipeline/[unclosed" in errors[0]
+        assert "03_execute/coder" in errors[0]
+
+    def test_invalid_glob_pattern_null_byte_is_rejected(self):
+        errors = validate_path_rules(
+            _step(path_rules=[{"glob": "path/\x00/file", "access": "read"}])
+        )
+        assert len(errors) == 1
+        assert "03_execute/coder" in errors[0]
+
+    # Scenario: Step without path_rules is unrestricted (R4)
+    def test_step_without_path_rules_is_accepted(self):
+        assert validate_path_rules(_step()) == []
+
+    # Scenario: Defaults path_rules apply to a step with no step-level rules (R5)
+    def test_defaults_path_rules_valid_entries_are_accepted(self):
+        raw = _step()
+        raw.setdefault("defaults", {})["path_rules"] = [
+            {"glob": "pipeline/**", "access": "write"},
+        ]
+        assert validate_path_rules(raw) == []
+
+    # Scenarios R6-R8 (validation-passes half only):
+    # Effective-access resolution (step overrides defaults, specificity, tie-breaking)
+    # is not implemented in this sub-issue; those assertions belong in the enforcement
+    # sub-issue. These tests only verify that the declared combinations pass validation.
+
+    def test_step_and_defaults_rules_on_same_glob_pass_validation(self):
+        raw = _step(path_rules=[{"glob": "pipeline/**", "access": "write"}])
+        raw.setdefault("defaults", {})["path_rules"] = [
+            {"glob": "pipeline/**", "access": "read"},
+        ]
+        assert validate_path_rules(raw) == []
+
+    def test_mixed_specificity_rules_pass_validation(self):
+        pipeline = _step(path_rules=[
+            {"glob": "**", "access": "read"},
+            {"glob": "pipeline/**", "access": "write"},
+        ])
+        assert validate_path_rules(pipeline) == []
+
+    def test_equally_specific_conflicting_globs_pass_validation(self):
+        pipeline = _step(path_rules=[
+            {"glob": "pipeline/**", "access": "write"},
+            {"glob": "pipeline/**", "access": "read"},
+        ])
+        assert validate_path_rules(pipeline) == []
+
+    def test_the_shipped_pipeline_clears_it(self, shipped):
+        assert validate_path_rules(shipped) == []
+
+    def test_unknown_access_level_in_defaults_is_rejected(self):
+        raw = _step()
+        raw.setdefault("defaults", {})["path_rules"] = [
+            {"glob": "pipeline/**", "access": "admin"},
+        ]
+        errors = validate_path_rules(raw)
+        assert len(errors) == 1
+        assert "admin" in errors[0]
+        assert "defaults.path_rules" in errors[0]
+
+    def test_invalid_glob_in_defaults_is_rejected(self):
+        raw = _step()
+        raw.setdefault("defaults", {})["path_rules"] = [
+            {"glob": "path/[bad", "access": "read"},
+        ]
+        errors = validate_path_rules(raw)
+        assert len(errors) == 1
+        assert "path/[bad" in errors[0]
+        assert "defaults.path_rules" in errors[0]
+
+    def test_valid_character_class_in_glob_is_accepted(self):
+        pipeline = _step(path_rules=[
+            {"glob": "path/[abc]/file", "access": "read"},
+        ])
+        assert validate_path_rules(pipeline) == []
