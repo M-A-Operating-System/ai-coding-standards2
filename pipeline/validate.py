@@ -494,6 +494,80 @@ def validate_no_step_grants_itself_a_lifecycle_or_gate_label(
     return errors
 
 
+def validate_routing_config(pipeline: dict) -> list[str]:
+    """Validate outcome routing fields that the JSON Schema cannot express.
+
+    Checks:
+    - route_budget on a flow is in [1, 30]
+    - each step's outcomes entries have no duplicate key values
+    - an outcome entry that declares route must also declare key
+    - route.re_invoke names an earlier step (by position) in the same flow
+    - each route.also_clear entry names a step in the same flow
+    - a step that declares outcomes with routes must not also declare review_loop
+    """
+    errors = []
+    for flow_name, flow in (pipeline.get("flows") or {}).items():
+        route_budget = flow.get("route_budget")
+        if route_budget is not None and not (1 <= route_budget <= 30):
+            errors.append(
+                f"flow '{flow_name}' route_budget {route_budget} is out of range "
+                f"(must be 1 to 30)"
+            )
+
+        flow_steps = flow.get("steps") or []
+        all_step_names = {s.get("agent", "") for s in flow_steps} - {""}
+
+        for step_index, entry in enumerate(flow_steps):
+            agent = entry.get("agent", "<unknown>")
+            outcomes = entry.get("outcomes")
+            if not outcomes:
+                continue
+
+            seen_keys: set[str] = set()
+            earlier_steps = {s.get("agent", "") for s in flow_steps[:step_index]} - {""}
+
+            has_route = any(o.get("route") for o in outcomes)
+            if has_route and entry.get("review_loop"):
+                errors.append(
+                    f"step '{agent}' declares outcomes with routes and review_loop; "
+                    f"these are mutually exclusive"
+                )
+
+            for outcome in outcomes:
+                key = outcome.get("key")
+                route = outcome.get("route")
+
+                if key is not None:
+                    if key in seen_keys:
+                        errors.append(
+                            f"step '{agent}' has duplicate outcome key '{key}'"
+                        )
+                    seen_keys.add(key)
+
+                if route is not None:
+                    if key is None:
+                        errors.append(
+                            f"step '{agent}' declares a route without a key; "
+                            f"route requires key"
+                        )
+
+                    re_invoke = route.get("re_invoke", "")
+                    if re_invoke not in earlier_steps:
+                        errors.append(
+                            f"step '{agent}' route re_invoke '{re_invoke}' is not "
+                            f"an earlier step in flow '{flow_name}'"
+                        )
+
+                    for clear_name in route.get("also_clear") or []:
+                        if clear_name not in all_step_names:
+                            errors.append(
+                                f"step '{agent}' route also_clear '{clear_name}' "
+                                f"names no step in flow '{flow_name}'"
+                            )
+
+    return errors
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Validate pipeline.json")
     parser.add_argument("--pipeline", type=Path, default=DEFAULT_PIPELINE)
@@ -534,6 +608,7 @@ def main() -> int:
     all_errors += validate_flow_naming(pipeline)
     all_errors += validate_naming_tokens(pipeline)
     all_errors += validate_value_add_field(pipeline)
+    all_errors += validate_routing_config(pipeline)
     all_errors += validate_no_step_grants_itself_a_lifecycle_or_gate_label(
         pipeline, args.statuses,
     )

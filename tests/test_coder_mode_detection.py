@@ -207,3 +207,140 @@ class TestMaxCyclesEnforcementIsUnaffected:
             assert pattern not in step, (
                 f"Step 0 must not make mutating API calls ({pattern!r} found)"
             )
+
+
+import sys as _sys, os as _os
+_sys.path.insert(0, str(REPO_ROOT / "pipeline"))
+from pipeline_orchestrator import (
+    AgentDef, WorkItem,
+    OUTCOME_ROUTED_PENDING_LABEL,
+    _is_outcome_route_target,
+    _is_review_loop_reinvoke_target,
+    _fetch_routing_reason,
+    _resolve_agent_invocation,
+)
+
+
+def _make_coder() -> AgentDef:
+    return AgentDef(
+        agent="03_execute/coder", phase="03_execute", objects=["issue"],
+        trigger={}, dependencies=[],
+        human_gate_after=False, human_gate_label=None,
+        description="coder",
+    )
+
+
+def _make_routing_step(re_invoke: str) -> AgentDef:
+    return AgentDef(
+        agent="03_execute/merge-conflict", phase="03_execute", objects=["issue"],
+        trigger={}, dependencies=[],
+        human_gate_after=False, human_gate_label=None,
+        description="routing step",
+        outcomes=[{"key": "conflict-in-code", "route": {"re_invoke": re_invoke, "max_cycles": 2}}],
+    )
+
+
+class TestOutcomeRoutingModeDetection:
+    """Scenario: Routed target runs in review mode (issue #983 / #886).
+
+    Given a step was outcome-routed back to coder (OUTCOME_ROUTED_PENDING_LABEL present)
+    When the orchestrator computes AI_AGILE_INVOCATION_MODE at dispatch time
+    Then it sets AI_AGILE_INVOCATION_MODE=review (not 'initial')
+    """
+
+    def test_outcome_routed_pending_label_value(self):
+        """OUTCOME_ROUTED_PENDING_LABEL must equal 'outcome-routed:pending'."""
+        assert OUTCOME_ROUTED_PENDING_LABEL == "outcome-routed:pending"
+
+    def test_is_outcome_route_target_true_when_pipeline_routes_to_step(self):
+        """_is_outcome_route_target returns True when some step routes to this agent."""
+        coder = _make_coder()
+        routing = _make_routing_step("03_execute/coder")
+        pipeline_map = {coder.agent: coder, routing.agent: routing}
+        assert _is_outcome_route_target(coder, pipeline_map) is True
+
+    def test_is_outcome_route_target_false_without_routing_step(self):
+        """_is_outcome_route_target returns False when no step routes to this agent."""
+        coder = _make_coder()
+        pipeline_map = {coder.agent: coder}
+        assert _is_outcome_route_target(coder, pipeline_map) is False
+
+    def test_outcome_route_condition_sets_review_mode(self):
+        """The combined dispatch condition (_is_outcome_route) produces review mode.
+
+        Mirrors the logic in _run_agent:
+          _is_outcome_route = (not _is_reinvoke_target
+                               and _is_outcome_route_target(agent_def, pipeline_map)
+                               and OUTCOME_ROUTED_PENDING_LABEL in labels)
+          if _is_outcome_route: _invocation_mode = "review"
+        """
+        coder = _make_coder()
+        routing = _make_routing_step("03_execute/coder")
+        pipeline_map = {coder.agent: coder, routing.agent: routing}
+        labels = {OUTCOME_ROUTED_PENDING_LABEL, "03_execute/coder:requested"}
+
+        is_reinvoke = _is_review_loop_reinvoke_target(coder, pipeline_map)
+        is_route = _is_outcome_route_target(coder, pipeline_map)
+        is_outcome_route = not is_reinvoke and is_route and OUTCOME_ROUTED_PENDING_LABEL in labels
+        invocation_mode = "review" if is_outcome_route else "initial"
+
+        assert invocation_mode == "review", (
+            "dispatch should set AI_AGILE_INVOCATION_MODE=review when "
+            "outcome-routed:pending is present and step is a route target"
+        )
+
+    def test_outcome_route_condition_does_not_set_review_mode_without_pending_label(self):
+        """Without OUTCOME_ROUTED_PENDING_LABEL the condition is False and mode stays initial."""
+        coder = _make_coder()
+        routing = _make_routing_step("03_execute/coder")
+        pipeline_map = {coder.agent: coder, routing.agent: routing}
+        labels = {"03_execute/coder:requested"}  # pending label absent
+
+        is_reinvoke = _is_review_loop_reinvoke_target(coder, pipeline_map)
+        is_route = _is_outcome_route_target(coder, pipeline_map)
+        is_outcome_route = not is_reinvoke and is_route and OUTCOME_ROUTED_PENDING_LABEL in labels
+
+        assert is_outcome_route is False
+
+    def test_routing_reason_injected_in_prompt(self, tmp_path):
+        """When routing_reason is set, AI_AGILE_ROUTING_REASON appears in the resolved prompt."""
+        coder = _make_coder()
+        wi = WorkItem(
+            number=42, kind="issue", title="Test",
+            labels=set(), url="https://github.com/test/repo/issues/42",
+        )
+        agent_file = tmp_path / ".claude" / "agents" / "03_execute" / "coder.md"
+        agent_file.parent.mkdir(parents=True)
+        agent_file.write_text("---\nname: 03_execute/coder\ndescription: test\n---\nDo work.")
+
+        import pipeline_orchestrator as _orch
+        import pytest as _pytest
+        with _pytest.MonkeyPatch().context() as mp:
+            mp.setattr(_orch, "SUBMODULE_ROOT", tmp_path)
+            resolved = _resolve_agent_invocation(
+                coder, wi, "test/repo",
+                invocation_mode="review",
+                routing_reason="conflict-in-code -- merge-conflict\n\nsummary text",
+            )
+        assert resolved is not None
+        assert "AI_AGILE_ROUTING_REASON=conflict-in-code" in resolved.prompt
+
+    def test_fetch_routing_reason_returns_comment_body_after_marker(self):
+        """_fetch_routing_reason extracts the body after the artefact marker."""
+        from unittest.mock import MagicMock
+        coder = _make_coder()
+        routing = _make_routing_step("03_execute/coder")
+        pipeline_map = {coder.agent: coder, routing.agent: routing}
+        wi = WorkItem(
+            number=42, kind="issue", title="Test",
+            labels=set(), url="https://github.com/test/repo/issues/42",
+        )
+        gh = MagicMock()
+        marker = "<!-- ai-agile/artefact/v1 by 03_execute/merge-conflict -->"
+        body = f"{marker}\n\nconflict-in-code -- merge-conflict\n\nfixture conflict"
+        gh.list_comment_bodies.return_value = ["unrelated comment", body]
+
+        reason = _fetch_routing_reason(gh, wi, coder, pipeline_map)
+
+        assert "conflict-in-code" in reason
+        assert "fixture conflict" in reason
