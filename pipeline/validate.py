@@ -79,6 +79,72 @@ def steps(pipeline: dict) -> list[dict]:
     return out
 
 
+def _path_glob_error(pattern: str) -> str | None:
+    """Return why a path glob is invalid, or None when it is valid."""
+    if not pattern:
+        return "must not be empty"
+    if pattern.startswith("/"):
+        return "must be relative to the repository root"
+    if "\\" in pattern:
+        return "must use forward slashes"
+    if ".." in pattern.split("/"):
+        return "must not contain a parent-directory component"
+
+    # fnmatch treats an unmatched '[' literally, so reject it explicitly.
+    index = 0
+    while index < len(pattern):
+        if pattern[index] == "[":
+            closing = pattern.find("]", index + 1)
+            if closing == -1 or closing == index + 1:
+                return "contains an invalid character class"
+            index = closing
+        index += 1
+
+    return None
+
+
+def validate_path_rules(pipeline: dict) -> list[str]:
+    """Validate path-rule glob patterns in defaults and individual steps."""
+    errors = []
+
+    locations = [
+        ("defaults", (pipeline.get("defaults") or {}).get("path_rules"))
+    ]
+
+    for flow_name, flow in (pipeline.get("flows") or {}).items():
+        for entry in flow.get("steps") or []:
+            agent = entry.get("agent", "<unknown>")
+            locations.append((
+                f"flow '{flow_name}' step '{agent}'",
+                entry.get("path_rules"),
+            ))
+
+    for location, rules in locations:
+        if not isinstance(rules, list):
+            continue
+
+        for rule_index, rule in enumerate(rules):
+            if not isinstance(rule, dict):
+                continue
+
+            globs = rule.get("globs")
+            if not isinstance(globs, list):
+                continue
+
+            for pattern in globs:
+                if not isinstance(pattern, str):
+                    continue
+
+                problem = _path_glob_error(pattern)
+                if problem:
+                    errors.append(
+                        f"{location}.path_rules[{rule_index}] "
+                        f"glob '{pattern}' {problem}"
+                    )
+
+    return errors
+
+
 def flow_of(pipeline: dict, step: dict) -> str:
     """The name of the flow a step was declared in."""
     for name, flow in (pipeline.get("flows") or {}).items():
@@ -600,6 +666,7 @@ def main() -> int:
 
     all_errors = []
     all_errors += validate_schema(pipeline, schema)
+    all_errors += validate_path_rules(pipeline)
     all_errors += validate_parameters(pipeline)
     all_errors += validate_agent_names_unique(pipeline)
     all_errors += validate_agent_phase_prefix(pipeline)

@@ -14,6 +14,11 @@
       "description": "Pipeline-wide entitlement and lifecycle defaults merged into every step. Unaffected by the flow work in PRODUCT.md; carried over from the current schema. Step budgets are a separate, sibling concern -- see the top-level budgets key -- so a repository overriding one does not have to restate the other.",
       "additionalProperties": false,
       "properties": {
+        "path_rules": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/pathRule" },
+          "description": "Path access rules. Each rule requires an access level (write, read, or none) and one or more path globs. Defaults apply to every step; a step-level rule overrides a default rule for the same glob. Within one level, the most-specific matching glob wins; ties resolve to the more restrictive access level."
+        },
         "extra_allowedTools": {
           "type": "array",
           "description": "Tools granted to every step in every flow. A step's effective permission is exactly this plus its own extra_allowedTools (AS-1) -- no other allow list contributes; deniedTools subtracts from this set (deny takes precedence over allow).",
@@ -89,6 +94,28 @@
   },
 
   "definitions": {
+    "pathRule": {
+      "type": "object",
+      "description": "A path access rule. Access levels are write (read and modify), read (read only), and none (no access).",
+      "required": ["access", "globs"],
+      "additionalProperties": false,
+      "properties": {
+        "access": {
+          "type": "string",
+          "enum": ["write", "read", "none"],
+          "description": "The permitted access level."
+        },
+        "globs": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "Non-empty path glob patterns using the extra_allowedTools glob convention."
+        }
+      }
+    },
     "flow": {
       "type": "object",
       "required": ["description", "trigger", "steps"],
@@ -346,6 +373,11 @@
           }
         },
 
+        "path_rules": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/pathRule" },
+          "description": "Path access rules. Each rule requires an access level (write, read, or none) and one or more path globs. Defaults apply to every step; a step-level rule overrides a default rule for the same glob. Within one level, the most-specific matching glob wins; ties resolve to the more restrictive access level."
+        },
         "extra_allowedTools": {
           "type": "array",
           "description": "Additional entitlements for this step beyond defaults.extra_allowedTools. Together these are this step's complete allowed-commands set; an action outside it is refused, not merely discouraged.",
