@@ -846,24 +846,26 @@ class TestPathRules:
         ]
         assert validate_path_rules(raw) == []
 
-    # Scenario: Step-level write rule overrides defaults read rule (R6)
-    def test_step_rule_overriding_defaults_rule_is_accepted(self):
+    # Scenarios R6-R8 (validation-passes half only):
+    # Effective-access resolution (step overrides defaults, specificity, tie-breaking)
+    # is not implemented in this sub-issue; those assertions belong in the enforcement
+    # sub-issue. These tests only verify that the declared combinations pass validation.
+
+    def test_step_and_defaults_rules_on_same_glob_pass_validation(self):
         raw = _step(path_rules=[{"glob": "pipeline/**", "access": "write"}])
         raw.setdefault("defaults", {})["path_rules"] = [
             {"glob": "pipeline/**", "access": "read"},
         ]
         assert validate_path_rules(raw) == []
 
-    # Scenario: Most specific glob wins within one level (R7)
-    def test_mixed_specificity_rules_are_accepted(self):
+    def test_mixed_specificity_rules_pass_validation(self):
         pipeline = _step(path_rules=[
             {"glob": "**", "access": "read"},
             {"glob": "pipeline/**", "access": "write"},
         ])
         assert validate_path_rules(pipeline) == []
 
-    # Scenario: Tie resolves to more restrictive access (R8)
-    def test_equally_specific_globs_are_accepted(self):
+    def test_equally_specific_conflicting_globs_pass_validation(self):
         pipeline = _step(path_rules=[
             {"glob": "pipeline/**", "access": "write"},
             {"glob": "pipeline/**", "access": "read"},
