@@ -1181,12 +1181,12 @@ happened. The attempt is still recorded — time passed and budget may
 have been spent — so a person reading the trail finds evidence, not
 silence.
 
-Two more states exist because a person put them there directly, not
-because a run produced them:
+Two more states advance the pipeline outside the automatic run-and-record
+sequence:
 
 | Status | Set by | Means |
 |---|---|---|
-| `requested` | a person | Run this step on this item now, whatever its normal trigger would say |
+| `requested` | a person, or the orchestrator on a route | Run this step on this item now, whatever its normal trigger would say. When the orchestrator sets it, it is the target of an `outcome_key` route being re-invoked |
 | `approved` | a person | The gate is crossed. This is the record of a human decision (MI-7) |
 
 `skipped` has two sources. A person sets it directly — meaning "this
@@ -1286,6 +1286,18 @@ prompt. This is a step-initiated route, distinct from the automatic
 round counting that `review_loop` applies when no key is returned. A
 key with no matching declared route is malformed; `outcome_key` on a
 `blocked` result is malformed.
+
+Routing by outcome carries its own governance limits. A route entry may
+declare `max_cycles`: when a `(step, key)` pair has been routed that
+many times in the current flow run, the next evaluation halts instead
+of routing — the routing step remains at `:review` with a comment
+naming the route key and cycle count, which a person can clear. A flow
+may also declare a `route_budget`: when the total number of route
+transitions taken in the current flow run reaches that budget, the
+routing step is left at `:review` with a comment stating the budget was
+spent. Both limits reuse the same `:review`-and-comment mechanism the
+`review_loop` round cap uses, so clearing either is the same operation
+as clearing any other halted routing step.
 
 ### What a step must never do
 
