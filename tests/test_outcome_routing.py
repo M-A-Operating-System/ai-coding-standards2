@@ -517,6 +517,26 @@ class TestApplyResultOutcomeRouting:
             "review_loop should clear coder :complete"
         )
 
+    def test_declared_key_without_route_is_not_failed(self):
+        """A declared key that has no route is valid: the step is not failed and falls back to review_loop."""
+        reviewer = _make_agent_def(
+            "03_execute/pr-reviewer",
+            review_loop={"re_invoke": "03_execute/coder", "max_cycles": 3},
+            outcomes=[{"key": "informational"}],
+        )
+        coder = _make_agent_def("03_execute/coder")
+        pipeline_map = {reviewer.agent: reviewer, coder.agent: coder}
+        step_result = self._make_base_step_result(outcome="review", outcome_key="informational")
+        gh = MagicMock()
+        gh.get_issue_labels.return_value = {reviewer.review_label, coder.complete_label}
+        wi = _make_work_item()
+        wi.labels = {reviewer.review_label, coder.complete_label}
+
+        self._apply(reviewer, wi, step_result, pipeline_map, labels={reviewer.review_label, coder.complete_label}, gh=gh)
+
+        added = [c[0][1] for c in gh.add_label.call_args_list]
+        assert reviewer.failed_label not in added, "a declared key without a route must not fail the step"
+
     def test_valid_outcome_key_triggers_outcome_route(self):
         """Scenario: Matching outcome_key triggers full routing label sequence."""
         route = {"re_invoke": "03_execute/coder", "max_cycles": 3}
@@ -588,6 +608,30 @@ class TestResolveAppliedStatusOutcomes:
         gh = MagicMock()
 
         result = _resolve_applied_status(step, self._wi(), STATUS_REVIEW, gh, step_result=step_result)
+
+        assert result == STATUS_REVIEW
+
+    def test_review_with_key_only_outcome_demotes_to_blocked(self):
+        """A declared key with no route is valid but routes nothing -> applied :blocked."""
+        step = _make_agent_def(
+            "03_execute/merge-conflict",
+            outcomes=[
+                {"key": "conflict-in-code", "route": {"re_invoke": "03_execute/coder", "max_cycles": 2}},
+                {"key": "informational"},
+            ],
+        )
+        step_result = StepResult(outcome=STATUS_REVIEW, summary="done", outcome_key="informational")
+
+        result = _resolve_applied_status(step, self._wi(), STATUS_REVIEW, MagicMock(), step_result=step_result)
+
+        assert result == STATUS_BLOCKED
+
+    def test_review_with_unknown_key_keeps_review_so_it_is_rejected(self):
+        """An undeclared key stays :review so the malformed check can fail the step."""
+        step = self._outcomes_step()
+        step_result = StepResult(outcome=STATUS_REVIEW, summary="done", outcome_key="mystery")
+
+        result = _resolve_applied_status(step, self._wi(), STATUS_REVIEW, MagicMock(), step_result=step_result)
 
         assert result == STATUS_REVIEW
 
@@ -853,6 +897,32 @@ class TestHandleOutcomeRouteCycleLimit:
         removed = [c[0][1] for c in gh.remove_label.call_args_list]
         assert old_budget_label not in removed, "old budget label must not be removed when the add failed"
         assert old_budget_label in result, "old budget label must stay in the returned label set"
+
+    def test_failed_review_removal_undoes_route_and_leaves_counters(self):
+        """If :review cannot be cleared the route is undone and no counter advances."""
+        routing = self._routing_step(max_cycles=3)
+        coder = self._coder_def()
+        wi = _make_work_item()
+        gh = MagicMock()
+        gh.remove_label.side_effect = lambda number, lbl: (_ for _ in ()).throw(
+            Exception("API error")
+        ) if lbl == routing.review_label else None
+        pipeline_map = {coder.agent: coder}
+        route = {"re_invoke": "03_execute/coder", "max_cycles": 3}
+        labels = {routing.review_label}
+
+        result = _handle_outcome_route(
+            gh, routing, wi, labels, pipeline_map,
+            route, "quality", "summary",
+        )
+
+        added = [c[0][1] for c in gh.add_label.call_args_list]
+        assert not any(l.startswith(ROUTE_CYCLE_LABEL_PREFIX) for l in added), "cycle counter must not advance"
+        assert not any(l.startswith(ROUTE_BUDGET_LABEL_PREFIX) for l in added), "budget counter must not advance"
+        removed = [c[0][1] for c in gh.remove_label.call_args_list]
+        assert coder.status_label(STATUS_REQUESTED) in removed, ":requested must be undone"
+        assert OUTCOME_ROUTED_PENDING_LABEL in removed, "pending label must be undone"
+        assert OUTCOME_ROUTED_PENDING_LABEL not in result
 
     def test_halt_comment_names_counter_label_for_reset(self):
         """Cycle-limit halt comment names the counter label the operator must remove to reset."""

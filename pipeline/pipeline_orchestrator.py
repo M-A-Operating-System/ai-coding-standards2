@@ -2474,6 +2474,16 @@ def _find_route_for_outcome_key(agent_def: "AgentDef", outcome_key: str) -> Opti
     return None
 
 
+def _outcome_key_is_declared_without_route(agent_def: "AgentDef", outcome_key: str) -> bool:
+    """True when outcome_key names a declared key whose entry carries no route.
+
+    Such a key is valid (not malformed) but gives the orchestrator nothing to
+    route on, so the step behaves as if it had emitted no outcome_key.
+    """
+    declared = [e for e in agent_def.outcomes if e.get("key") == outcome_key]
+    return bool(declared) and not any("route" in e for e in declared)
+
+
 def _fetch_routing_reason(
     gh: "GitHubClient",
     work_item: "WorkItem",
@@ -2817,7 +2827,7 @@ def _handle_outcome_route(
     )
 
     # Apply {target}:requested first. If this fails the routing step's :review
-    # remains in place and a later tick can retry cleanly (RV-001).
+    # remains in place and a later tick can retry cleanly.
     try:
         gh.add_label(work_item.number, target_def.status_label(STATUS_REQUESTED))
         labels.add(target_def.status_label(STATUS_REQUESTED))
@@ -2828,7 +2838,7 @@ def _handle_outcome_route(
         )
         return labels
 
-    # Apply the routing-pending signal so dispatch detects review mode (RV-002).
+    # Apply the routing-pending signal so dispatch detects review mode.
     # On failure, undo :requested and leave :review in place for a clean retry.
     try:
         gh.add_label(work_item.number, OUTCOME_ROUTED_PENDING_LABEL)
@@ -2851,16 +2861,26 @@ def _handle_outcome_route(
 
     # Clear routing step's :review so the pipeline is no longer halted.
     # Done after both add_label calls succeed so any add failure leaves :review
-    # intact for a clean retry (RV-001).
+    # intact for a clean retry.
     try:
         gh.remove_label(work_item.number, agent_def.review_label)
         labels.discard(agent_def.review_label)
     except Exception as exc:
-        log.warning(
-            "could not remove %s on #%d: %s", agent_def.review_label, work_item.number, exc
+        log.error(
+            "could not remove %s on #%d: %s -- undoing the route so counters stay accurate",
+            agent_def.review_label, work_item.number, exc,
         )
+        for _undo in (target_def.status_label(STATUS_REQUESTED), OUTCOME_ROUTED_PENDING_LABEL):
+            try:
+                gh.remove_label(work_item.number, _undo)
+                labels.discard(_undo)
+            except Exception as rollback_exc:
+                log.error(
+                    "could not undo %s on #%d: %s", _undo, work_item.number, rollback_exc,
+                )
+        return labels
 
-    # Clear also_clear steps' :complete and gate labels (RV-003: :skipped not in spec).
+    # Clear also_clear steps' :complete and gate labels (:skipped is not part of the spec).
     for also_name in route.get("also_clear", []):
         also_def = pipeline_map.get(also_name)
         if also_def is None:
@@ -8029,7 +8049,11 @@ def _resolve_applied_status(
         final_status == STATUS_REVIEW
         and not agent_def.human_gate_label
         and not agent_def.review_loop
-        and not (any("route" in e for e in agent_def.outcomes) and _outcome_key)
+        and not (
+            any("route" in e for e in agent_def.outcomes)
+            and _outcome_key
+            and not _outcome_key_is_declared_without_route(agent_def, _outcome_key)
+        )
     ):
         applied_status = STATUS_BLOCKED
         log.info(
@@ -8754,7 +8778,9 @@ def _apply_result(
     _outcome_key_route: Optional[dict] = None
     if step_result is not None and step_result.outcome_key and applied_status == STATUS_REVIEW:
         _outcome_key_route = _find_route_for_outcome_key(agent_def, step_result.outcome_key)
-        if _outcome_key_route is None:
+        if _outcome_key_route is None and not _outcome_key_is_declared_without_route(
+            agent_def, step_result.outcome_key,
+        ):
             _ok_reason = (
                 f"result.outcome_key {step_result.outcome_key!r} does not match any "
                 f"declared route for step {agent_def.agent!r}"
