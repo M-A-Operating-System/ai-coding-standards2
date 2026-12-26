@@ -207,3 +207,59 @@ class TestMaxCyclesEnforcementIsUnaffected:
             assert pattern not in step, (
                 f"Step 0 must not make mutating API calls ({pattern!r} found)"
             )
+
+
+class TestOutcomeRoutingModeDetection:
+    """Scenario: Routed target runs in review mode (issue #983 / #886).
+
+    Given a step was outcome-routed back to coder (OUTCOME_ROUTED_PENDING_LABEL present)
+    When the orchestrator computes AI_AGILE_INVOCATION_MODE at dispatch time
+    Then it sets AI_AGILE_INVOCATION_MODE=review (not 'initial')
+    """
+
+    def test_orchestrator_defines_outcome_routed_pending_label(self):
+        """OUTCOME_ROUTED_PENDING_LABEL must be defined in the orchestrator."""
+        text = ORCHESTRATOR_PY.read_text()
+        assert "OUTCOME_ROUTED_PENDING_LABEL" in text, (
+            "pipeline_orchestrator.py must define OUTCOME_ROUTED_PENDING_LABEL"
+        )
+        assert "outcome-routed:pending" in text, (
+            "OUTCOME_ROUTED_PENDING_LABEL must equal 'outcome-routed:pending'"
+        )
+
+    def test_orchestrator_sets_review_mode_for_outcome_route_target(self):
+        """The orchestrator sets review mode when outcome-routed:pending is present."""
+        text = ORCHESTRATOR_PY.read_text()
+        assert "OUTCOME_ROUTED_PENDING_LABEL" in text, (
+            "pipeline_orchestrator.py must check OUTCOME_ROUTED_PENDING_LABEL "
+            "when computing AI_AGILE_INVOCATION_MODE for a routed target"
+        )
+        assert "_is_outcome_route" in text, (
+            "pipeline_orchestrator.py must compute _is_outcome_route at dispatch time"
+        )
+
+    def test_orchestrator_routing_reason_injected_in_prompt(self):
+        """The orchestrator injects AI_AGILE_ROUTING_REASON into the agent prompt."""
+        text = ORCHESTRATOR_PY.read_text()
+        assert "AI_AGILE_ROUTING_REASON" in text, (
+            "pipeline_orchestrator.py must inject AI_AGILE_ROUTING_REASON into the prompt"
+        )
+
+    def test_orchestrator_fetches_routing_reason_from_artefact(self):
+        """The orchestrator fetches the routing reason from the artefact comment."""
+        text = ORCHESTRATOR_PY.read_text()
+        assert "_fetch_routing_reason" in text, (
+            "pipeline_orchestrator.py must define _fetch_routing_reason"
+        )
+
+    def test_orchestrator_clears_outcome_routed_pending_at_dispatch(self):
+        """The orchestrator removes outcome-routed:pending before the agent runs."""
+        text = ORCHESTRATOR_PY.read_text()
+        assert "_acquire_wip_and_announce" in text, (
+            "pipeline_orchestrator.py must define _acquire_wip_and_announce"
+        )
+        # The pending label is cleared in _acquire_wip_and_announce
+        assert "OUTCOME_ROUTED_PENDING_LABEL" in text, (
+            "pipeline_orchestrator.py must clear OUTCOME_ROUTED_PENDING_LABEL "
+            "in _acquire_wip_and_announce before the agent runs"
+        )

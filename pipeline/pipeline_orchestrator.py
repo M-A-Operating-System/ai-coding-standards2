@@ -151,6 +151,7 @@ TERMINAL_STATUSES = {STATUS_COMPLETE, STATUS_FAILED, STATUS_EXHAUSTED, STATUS_SK
 # feedback, and (2) guards against repeated free re-invokes (the edge-case check
 # in process_work_item skips a second free cycle when this label is present).
 HUMAN_REVIEW_PENDING_LABEL = "human-review-pending"
+OUTCOME_ROUTED_PENDING_LABEL = "outcome-routed:pending"
 
 STATUSES_JSON = Path(__file__).parent / "statuses.json"
 
@@ -256,6 +257,7 @@ class AgentDef:
     exclude_classifications: list = field(default_factory=list)  # skip if issue classification matches
     exclude_labels: list = field(default_factory=list)           # skip if any of these labels is on the work item
     review_loop: Optional[dict] = None  # {"re_invoke": str, "max_cycles": int, "also_clear": [...]} — auto-retry on :review
+    outcomes: list = field(default_factory=list)  # declared outcome entries; each may carry "key" and "route" for outcome-keyed routing (issue #886)
     outcome_policy: Optional[dict] = None  # {"kind": "review_findings", "schema": str} -- the orchestrator computes this step's outcome from result.review, never trusts the model's own outcome field (issue #512 Part 2)
     script_timeout_seconds: int = SCRIPT_TIMEOUT_SECONDS  # override default timeout for script-type steps
     self_gates: bool = False  # if True, the agent's own AI_AGILE_STATUS (review vs complete) decides whether the gate fires -- :complete is NOT force-overridden to :review. human_gate_after/human_gate_label still apply for promotion when the agent itself emits :review.
@@ -663,6 +665,7 @@ def _steps_from_flows(raw: dict) -> list[AgentDef]:
                 stop_on_level=int(entry.get("stopOnLevel", 1)),
                 epic_integration_after=bool(entry.get("epic_integration_after", False)),
                 skip_if=entry.get("skip_if") or None,
+                outcomes=list(entry.get("outcomes") or []),
                 parameters={
                     **((raw.get("defaults") or {}).get("parameters") or {}),
                     **(entry.get("parameters") or {}),
@@ -2422,6 +2425,62 @@ def _is_review_loop_reinvoke_target(
     )
 
 
+def _is_outcome_route_target(
+    agent_def: "AgentDef", pipeline_map: dict[str, "AgentDef"]
+) -> bool:
+    """True if some pipeline step's outcomes[].route.re_invoke names agent_def."""
+    return any(
+        any(
+            e.get("route", {}).get("re_invoke") == agent_def.agent
+            for e in ad.outcomes
+        )
+        for ad in pipeline_map.values()
+    )
+
+
+def _find_route_for_outcome_key(agent_def: "AgentDef", outcome_key: str) -> Optional[dict]:
+    """Return the route dict if outcome_key matches a declared route entry, else None."""
+    for entry in agent_def.outcomes:
+        if entry.get("key") == outcome_key and "route" in entry:
+            return entry["route"]
+    return None
+
+
+def _fetch_routing_reason(
+    gh: "GitHubClient",
+    work_item: "WorkItem",
+    agent_def: "AgentDef",
+    pipeline_map: dict[str, "AgentDef"],
+) -> str:
+    """Fetch the routing reason from the most recent routing artefact comment.
+
+    Scans the work item's comments in reverse order for the artefact marker
+    posted by any step that declares an outcomes route targeting agent_def.
+    Returns the comment content after the marker, or "" on any failure.
+    """
+    routing_step_names = {
+        ad.agent
+        for ad in pipeline_map.values()
+        if any(
+            e.get("route", {}).get("re_invoke") == agent_def.agent
+            for e in ad.outcomes
+        )
+    }
+    if not routing_step_names:
+        return ""
+    try:
+        bodies = gh.list_comment_bodies(work_item.number)
+    except Exception as exc:
+        log.debug("could not fetch comments for routing reason on #%d: %s", work_item.number, exc)
+        return ""
+    for body in reversed(bodies):
+        for step_name in routing_step_names:
+            marker = f"<!-- ai-agile/artefact/v1 by {step_name} -->"
+            if marker in body:
+                return body.split(marker, 1)[1].strip()
+    return ""
+
+
 NO_COMMIT_REVIEW_NOTE = (
     "No commit was made in this review cycle, so the blocking findings that "
     "triggered it are probably still open."
@@ -2623,6 +2682,108 @@ def _handle_review_loop(
         gh.post_comment(work_item.number, comment_text)
     except Exception as exc:
         log.warning("could not post loop comment on #%d: %s", work_item.number, exc)
+
+    return labels
+
+
+def _handle_outcome_route(
+    gh: "GitHubClient",
+    agent_def: "AgentDef",
+    work_item: "WorkItem",
+    labels: set[str],
+    pipeline_map: dict[str, "AgentDef"],
+    route: dict,
+    outcome_key: str,
+    summary: str,
+) -> set[str]:
+    """Execute the routing action for a matched outcome_key on a :review result.
+
+    Clears the routing step's :review label, clears also_clear steps' :complete
+    and gate labels, applies {target}:requested and outcome-routed:pending, and
+    posts an artefact comment whose heading combines the outcome key and routing
+    step name and whose body is the routing step's summary.
+
+    Returns the updated in-memory label set.
+    """
+    re_invoke_name = route.get("re_invoke", "")
+    target_def = pipeline_map.get(re_invoke_name)
+    if target_def is None:
+        log.error(
+            "outcome route re_invoke '%s' not found in pipeline — leaving :review",
+            re_invoke_name,
+        )
+        return labels
+
+    log.info(
+        "  ROUTE   %-38s  outcome_key=%r -> %s",
+        agent_def.agent, outcome_key, re_invoke_name,
+    )
+
+    # Clear routing step's :review so the pipeline is no longer halted
+    try:
+        gh.remove_label(work_item.number, agent_def.review_label)
+        labels.discard(agent_def.review_label)
+    except Exception as exc:
+        log.warning(
+            "could not remove %s on #%d: %s", agent_def.review_label, work_item.number, exc
+        )
+
+    # Clear also_clear steps' :complete and gate labels
+    for also_name in route.get("also_clear", []):
+        also_def = pipeline_map.get(also_name)
+        if also_def is None:
+            log.warning("outcome route also_clear '%s' not found in pipeline — skipping", also_name)
+            continue
+        for lbl in (also_def.complete_label, also_def.skipped_label):
+            if lbl not in labels:
+                continue
+            try:
+                gh.remove_label(work_item.number, lbl)
+                labels.discard(lbl)
+            except Exception as exc:
+                log.warning("could not remove %s on #%d: %s", lbl, work_item.number, exc)
+        if also_def.human_gate_label and also_def.human_gate_label in labels:
+            try:
+                gh.remove_label(work_item.number, also_def.human_gate_label)
+                labels.discard(also_def.human_gate_label)
+            except Exception as exc:
+                log.warning(
+                    "could not remove gate label %s on #%d: %s",
+                    also_def.human_gate_label, work_item.number, exc,
+                )
+
+    # Apply {target}:requested to trigger the target on the next tick
+    try:
+        gh.add_label(work_item.number, target_def.status_label(STATUS_REQUESTED))
+        labels.add(target_def.status_label(STATUS_REQUESTED))
+    except Exception as exc:
+        log.warning(
+            "could not apply %s on #%d: %s",
+            target_def.status_label(STATUS_REQUESTED), work_item.number, exc,
+        )
+        return labels
+
+    # Apply the routing-pending signal so dispatch detects review mode
+    try:
+        gh.add_label(work_item.number, OUTCOME_ROUTED_PENDING_LABEL)
+        labels.add(OUTCOME_ROUTED_PENDING_LABEL)
+    except Exception as exc:
+        log.warning(
+            "could not apply %s on #%d: %s", OUTCOME_ROUTED_PENDING_LABEL, work_item.number, exc
+        )
+
+    # Post artefact comment: heading = "{outcome_key} -- {routing_step_label_key}", body = summary
+    artefact_body = (
+        f"<!-- ai-agile/artefact/v1 by {agent_def.agent} -->\n\n"
+        f"{outcome_key} -- {agent_def.label_key}\n\n"
+        f"{summary}"
+    )
+    try:
+        gh.post_comment(work_item.number, artefact_body)
+    except Exception as exc:
+        log.warning(
+            "could not post routing artefact comment on #%d: %s", work_item.number, exc
+        )
 
     return labels
 
@@ -3083,6 +3244,7 @@ class StepResult:
     label_requests: list = field(default_factory=list)    # [{"issue": int|None, "add": [...], "remove": [...]}]
     body_write: dict = field(default_factory=dict)        # {} = none; see _read_step_result for the two shapes
     creates_issue: dict = field(default_factory=dict)     # {} = none; {"title": str, "body": str, "labels": [str]} -- a new work item for the orchestrator to raise and stamp
+    outcome_key: str = ""                                 # optional routing key; when non-empty and outcome is "review", the orchestrator routes to the declared re_invoke target (issue #886)
 
 
 def _result_file_path(scratch_dir: str) -> Path:
@@ -3185,6 +3347,15 @@ def _read_step_result(scratch_dir: str) -> tuple[Optional[StepResult], str]:
         if not isinstance(_ci_labels, list) or not all(isinstance(x, str) for x in _ci_labels):
             return None, "result.creates_issue.labels must be an array of strings"
 
+    outcome_key = raw.get("outcome_key", "")
+    if outcome_key != "" and outcome_key is not None:
+        if not isinstance(outcome_key, str):
+            return None, "result.outcome_key must be a string"
+        if outcome == STATUS_BLOCKED:
+            return None, "result.outcome_key must not be set when outcome is 'blocked'"
+    else:
+        outcome_key = ""
+
     return StepResult(
         outcome=outcome,
         summary=summary,
@@ -3197,6 +3368,7 @@ def _read_step_result(scratch_dir: str) -> tuple[Optional[StepResult], str]:
         label_requests=label_requests,
         body_write=body_write,
         creates_issue=creates_issue,
+        outcome_key=outcome_key,
     ), ""
 
 
@@ -4614,6 +4786,7 @@ def _resolve_agent_invocation(
     *,
     cwd: Optional[str] = None,
     invocation_mode: Optional[str] = None,
+    routing_reason: str = "",
 ) -> Optional["ResolvedInvocation"]:
     """Resolve an agent invocation's prompt and tool allowlist without spawning.
 
@@ -4659,6 +4832,7 @@ def _resolve_agent_invocation(
     kind_label = "Issue" if work_item.kind == "issue" else "PR"
     agent_session_id = _compute_agent_session_id(agent_def, work_item, repo)
     mode_line = f"AI_AGILE_INVOCATION_MODE={invocation_mode}\n" if invocation_mode else ""
+    routing_reason_line = f"AI_AGILE_ROUTING_REASON={routing_reason}\n" if routing_reason else ""
     params_lines = "".join(
         f"AI_AGILE_PARAM_{key.upper().replace('-', '_')}="
         f"{str(value).lower() if isinstance(value, bool) else value}\n"
@@ -4684,6 +4858,7 @@ def _resolve_agent_invocation(
         f"AI_AGILE_CONTEXT={str(AI_AGILE_CONTEXT).strip()}\n"
         f"AI_AGILE_SCRATCH={_scratch_path(agent_session_id).strip()}\n"
         f"{mode_line}"
+        f"{routing_reason_line}"
         f"{params_lines}\n"
         f"Before exiting, write your result to {_scratch_path(agent_session_id).strip()}/{_RESULT_FILENAME} "
         f"(the resolved AI_AGILE_SCRATCH path above — use the Write tool with this literal path; "
@@ -4759,6 +4934,7 @@ def invoke_agent(
         agent_def, work_item, repo, agent_text_override, default_extra_tools,
         cwd=cwd,
         invocation_mode=(flow_env or {}).get("AI_AGILE_INVOCATION_MODE"),
+        routing_reason=(flow_env or {}).get("AI_AGILE_ROUTING_REASON", ""),
     )
     if resolved is None:
         agent_file = SUBMODULE_ROOT / ".claude/agents" / f"{agent_def.agent}.md"
@@ -6354,6 +6530,18 @@ def _acquire_wip_and_announce(
                 agent_def.agent, work_item.number, exc,
             )
 
+        # Clear outcome-routed:pending once the target is dispatched, so the
+        # signal is consumed and does not affect subsequent invocations.
+        if OUTCOME_ROUTED_PENDING_LABEL in labels and _is_outcome_route_target(agent_def, pipeline_map):
+            try:
+                gh.remove_label(work_item.number, OUTCOME_ROUTED_PENDING_LABEL)
+                labels.discard(OUTCOME_ROUTED_PENDING_LABEL)
+            except Exception as exc:
+                log.debug(
+                    "could not remove %s on #%d: %s",
+                    OUTCOME_ROUTED_PENDING_LABEL, work_item.number, exc,
+                )
+
         # Increment review-cycle:N at dispatch for review_loop re_invoke targets.
         # The counter reflects the number of times this agent has started.
         _is_reinvoke_target = _is_review_loop_reinvoke_target(agent_def, pipeline_map)
@@ -6542,6 +6730,11 @@ def _run_agent(
     # increments the review-cycle counter, so the injected value reflects the mode
     # the agent is actually entering. None for steps that are not re_invoke targets.
     _is_reinvoke_target = _is_review_loop_reinvoke_target(agent_def, pipeline_map)
+    _is_outcome_route = (
+        not _is_reinvoke_target
+        and _is_outcome_route_target(agent_def, pipeline_map)
+        and OUTCOME_ROUTED_PENDING_LABEL in labels
+    )
     if _is_reinvoke_target:
         _pre_rc = _get_review_cycle(labels)
         _invocation_mode: Optional[str] = (
@@ -6549,6 +6742,8 @@ def _run_agent(
             if HUMAN_REVIEW_PENDING_LABEL in labels or _pre_rc >= 1
             else "initial"
         )
+    elif _is_outcome_route:
+        _invocation_mode = "review"
     else:
         _invocation_mode = None
 
@@ -6600,6 +6795,10 @@ def _run_agent(
     )
     if _invocation_mode is not None:
         _flow_env["AI_AGILE_INVOCATION_MODE"] = _invocation_mode
+    if _is_outcome_route and gh is not None:
+        _routing_reason = _fetch_routing_reason(gh, work_item, agent_def, pipeline_map)
+        if _routing_reason:
+            _flow_env["AI_AGILE_ROUTING_REASON"] = _routing_reason
 
     # Resolved once per run, for every invocation mode (issue #512
     # code-review): the same lookup _related_work_item_env's PR_NUMBER
@@ -7648,6 +7847,10 @@ def _resolve_applied_status(
     of the review_loop's target agent, no human or label involved. That
     :review is left untouched; only a step with neither a gate nor a review
     loop to clear its own :review is stranded.
+
+    Similarly, a step with declared outcome routes (issue #886) has an
+    automated resolution path via outcome-keyed routing; its :review must
+    also be left untouched so the routing dispatch fires.
     """
     applied_status = final_status
     if (
@@ -7661,6 +7864,7 @@ def _resolve_applied_status(
         final_status == STATUS_REVIEW
         and not agent_def.human_gate_label
         and not agent_def.review_loop
+        and not any("route" in e for e in agent_def.outcomes)
     ):
         applied_status = STATUS_BLOCKED
         log.info(
@@ -8471,15 +8675,48 @@ def _apply_result(
                     work_item.number, exc,
                 )
 
+    # Validate outcome_key: an unknown or inapplicable key is malformed.
+    # This check runs before the halt so a bad key fails the step rather than
+    # leaving :review in place unexplained.
+    _outcome_key_route: Optional[dict] = None
+    if step_result is not None and step_result.outcome_key and applied_status == STATUS_REVIEW:
+        _outcome_key_route = _find_route_for_outcome_key(agent_def, step_result.outcome_key)
+        if _outcome_key_route is None:
+            _ok_reason = (
+                f"result.outcome_key {step_result.outcome_key!r} does not match any "
+                f"declared route for step {agent_def.agent!r}"
+            )
+            _apply_failed(gh, agent_def, work_item, result, reason=_ok_reason)
+            log.error(
+                "  FAILED  %-38s  unknown outcome_key %r on #%d",
+                agent_def.agent, step_result.outcome_key, work_item.number,
+            )
+            _metrics_record = _build_step_metrics(
+                agent_def, work_item, result,
+                timestamp_start, timestamp_end, cycle_id,
+                is_error_override=True,
+            )
+            _post_cycle_metrics(gh, repo, work_item, _metrics_record, dry_run)
+            _remove_run_worktree(pre_agent_worktree)
+            return True
+
     # Halt if blocked, awaiting review, or failed — stop dispatching further agents.
     if applied_status in (STATUS_BLOCKED, STATUS_REVIEW, STATUS_FAILED):
-        if applied_status == STATUS_REVIEW and agent_def.review_loop:
-            labels_refreshed = _handle_review_loop(
-                gh, agent_def, work_item, labels_refreshed, pipeline_map,
-                skip_cycle_increment=_human_review_override,
-                human_reviews=_human_review_list if _human_review_override else None,
-            )
-            work_item.labels = labels_refreshed
+        if applied_status == STATUS_REVIEW:
+            if _outcome_key_route is not None and step_result is not None:
+                # Outcome-keyed routing: route to the declared earlier step.
+                labels_refreshed = _handle_outcome_route(
+                    gh, agent_def, work_item, labels_refreshed, pipeline_map,
+                    _outcome_key_route, step_result.outcome_key, step_result.summary,
+                )
+                work_item.labels = labels_refreshed
+            elif agent_def.review_loop:
+                labels_refreshed = _handle_review_loop(
+                    gh, agent_def, work_item, labels_refreshed, pipeline_map,
+                    skip_cycle_increment=_human_review_override,
+                    human_reviews=_human_review_list if _human_review_override else None,
+                )
+                work_item.labels = labels_refreshed
         _remove_run_worktree(pre_agent_worktree)
         return True
 
