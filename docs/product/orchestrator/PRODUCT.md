@@ -809,18 +809,20 @@ keeping those two things apart.
 
 Routing, state, sequencing and permission are computed by code from
 `pipeline.json` and the labels. Nothing an agent says influences what
-runs next, beyond the single terminal status it returns from a fixed
-set. Each agent is a black box: the orchestrator supplies a defined
-input, waits, and reads a defined output, without inspecting how the
-agent reached it. This is what makes agents replaceable — a step can be
-re-prompted, re-modelled, or reimplemented as a script without anything
-else changing.
+runs next, beyond the terminal status it returns from a fixed set and
+any `outcome_key` it declares — which can only select among routes
+already declared for that step in `pipeline.json`. Each agent is a black
+box: the orchestrator supplies a defined input, waits, and reads a
+defined output, without inspecting how the agent reached it. This is
+what makes agents replaceable — a step can be re-prompted, re-modelled,
+or reimplemented as a script without anything else changing.
 
-Because an agent's only influence on control flow is one status value, a
-bad run costs one step and is visible on the issue. It cannot corrupt
-the state machine, skip a gate, or change what happens next. That
-containment is only real if the boundary is precise, which is what the
-step contract states.
+Because an agent's influence on control flow is bounded by its declared
+result — a status from a fixed set, and optionally a key selecting among
+declared routes — a bad run costs one step and is visible on the issue.
+It cannot corrupt the state machine, skip a gate, or change what happens
+next. That containment is only real if the boundary is precise, which is
+what the step contract states.
 
 ### An agent's activity lives in one prompt file
 
@@ -957,6 +959,7 @@ has to parse back out.
 | Its output | Whatever the step produces — a review, a classification, a plan. Returned, not posted |
 | Its files, in the repository or scratch | Real work in the tree, working files in scratch. Nothing anywhere else |
 | Label changes it's requesting, if any | Which labels to add or remove, and on which issue — defaults to the item itself when the issue is omitted. Never applied directly; the orchestrator checks each request against the step's declared `allowed_labels` and applies only what clears, silently dropping the rest |
+| An `outcome_key`, when routing | Optional. When `outcome` is `review` and the key matches a route declared for that step in `pipeline.json`, the orchestrator routes to the target step: clears the routing step's label, clears `also_clear` steps' complete and gate labels, applies `{target}:requested`, and posts an artefact comment. The target runs with `AI_AGILE_INVOCATION_MODE=review`. An unknown key is malformed; a key on a `blocked` result is malformed |
 
 No result is a failure. A step that returns nothing has not returned a
 value, and nothing is inferred from a clean exit. The orchestrator
@@ -1270,6 +1273,19 @@ review. Nothing records a disposition, so a round in which nothing was
 addressed reads exactly like one in which everything was disputed.
 Giving findings durable identity, and requiring each to be disposed of
 explicitly, is unfinished target-state work.
+
+A step may also signal targeted routing directly by returning an
+`outcome_key` with its `review` result. When the key matches a route
+declared on that step in `pipeline.json`, the orchestrator applies the
+route immediately — clearing the routing step's label, clearing any
+`also_clear` steps' complete and gate labels, applying
+`{target}:requested`, and posting an artefact comment whose heading
+names the key and routing step. The target runs in `review` mode
+(`AI_AGILE_INVOCATION_MODE=review`) with the routing reason in its
+prompt. This is a step-initiated route, distinct from the automatic
+round counting that `review_loop` applies when no key is returned. A
+key with no matching declared route is malformed; `outcome_key` on a
+`blocked` result is malformed.
 
 ### What a step must never do
 
