@@ -797,6 +797,54 @@ class TestHandleOutcomeRouteCycleLimit:
             "stale old_cycle_label must be discarded from labels even when remove_label fails"
         )
 
+    def test_failed_add_keeps_old_cycle_label(self):
+        """If applying the new cycle counter fails, the old one is kept so the count is not reset."""
+        routing = self._routing_step(max_cycles=3)
+        coder = self._coder_def()
+        wi = _make_work_item()
+        gh = MagicMock()
+        old_cycle_label = f"{ROUTE_CYCLE_LABEL_PREFIX}merge-conflict.quality:1"
+        new_cycle_label = f"{ROUTE_CYCLE_LABEL_PREFIX}merge-conflict.quality:2"
+        gh.add_label.side_effect = lambda number, lbl: (_ for _ in ()).throw(
+            Exception("API error")
+        ) if lbl == new_cycle_label else None
+        pipeline_map = {coder.agent: coder}
+        route = {"re_invoke": "03_execute/coder", "max_cycles": 3}
+        labels = {routing.review_label, old_cycle_label}
+
+        result = _handle_outcome_route(
+            gh, routing, wi, labels, pipeline_map,
+            route, "quality", "summary",
+        )
+
+        removed = [c[0][1] for c in gh.remove_label.call_args_list]
+        assert old_cycle_label not in removed, "old cycle label must not be removed when the add failed"
+        assert old_cycle_label in result, "old cycle label must stay in the returned label set"
+
+    def test_failed_add_keeps_old_budget_label(self):
+        """If applying the new budget counter fails, the old one is kept so the spend is not reset."""
+        routing = self._routing_step(max_cycles=3)
+        coder = self._coder_def()
+        wi = _make_work_item()
+        gh = MagicMock()
+        old_budget_label = f"{ROUTE_BUDGET_LABEL_PREFIX}{routing.flow}:1"
+        new_budget_label = f"{ROUTE_BUDGET_LABEL_PREFIX}{routing.flow}:2"
+        gh.add_label.side_effect = lambda number, lbl: (_ for _ in ()).throw(
+            Exception("API error")
+        ) if lbl == new_budget_label else None
+        pipeline_map = {coder.agent: coder}
+        route = {"re_invoke": "03_execute/coder", "max_cycles": 3}
+        labels = {routing.review_label, old_budget_label}
+
+        result = _handle_outcome_route(
+            gh, routing, wi, labels, pipeline_map,
+            route, "quality", "summary",
+        )
+
+        removed = [c[0][1] for c in gh.remove_label.call_args_list]
+        assert old_budget_label not in removed, "old budget label must not be removed when the add failed"
+        assert old_budget_label in result, "old budget label must stay in the returned label set"
+
     def test_halt_comment_names_counter_label_for_reset(self):
         """Cycle-limit halt comment names the counter label the operator must remove to reset."""
         routing = self._routing_step(max_cycles=2)

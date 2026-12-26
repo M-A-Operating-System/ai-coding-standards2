@@ -2885,7 +2885,18 @@ def _handle_outcome_route(
     # Increment route cycle counter label for this (step, key) pair.
     old_cycle_label = f"{ROUTE_CYCLE_LABEL_PREFIX}{step_key}.{outcome_key}:{current_cycle}"
     new_cycle_label = f"{ROUTE_CYCLE_LABEL_PREFIX}{step_key}.{outcome_key}:{next_cycle}"
-    if current_cycle > 0 and old_cycle_label in labels:
+    # Apply the new counter first and drop the old one only once it is in place,
+    # so a failed add leaves the old counter on the item instead of resetting it.
+    try:
+        gh.add_label(work_item.number, new_cycle_label)
+        labels.add(new_cycle_label)
+        added = True
+    except Exception as exc:
+        added = False
+        log.warning(
+            "could not apply %s on #%d: %s", new_cycle_label, work_item.number, exc
+        )
+    if added and current_cycle > 0 and old_cycle_label in labels:
         try:
             gh.remove_label(work_item.number, old_cycle_label)
         except Exception as exc:
@@ -2893,18 +2904,22 @@ def _handle_outcome_route(
                 "could not remove %s on #%d: %s", old_cycle_label, work_item.number, exc
             )
         labels.discard(old_cycle_label)
-    try:
-        gh.add_label(work_item.number, new_cycle_label)
-        labels.add(new_cycle_label)
-    except Exception as exc:
-        log.warning(
-            "could not apply %s on #%d: %s", new_cycle_label, work_item.number, exc
-        )
 
     # Increment flow route budget label.
     old_budget_label = f"{ROUTE_BUDGET_LABEL_PREFIX}{agent_def.flow}:{budget_spent}"
     new_budget_label = f"{ROUTE_BUDGET_LABEL_PREFIX}{agent_def.flow}:{budget_spent + 1}"
-    if budget_spent > 0 and old_budget_label in labels:
+    # Apply the new counter first and drop the old one only once it is in place,
+    # so a failed add leaves the old counter on the item instead of resetting it.
+    try:
+        gh.add_label(work_item.number, new_budget_label)
+        labels.add(new_budget_label)
+        added = True
+    except Exception as exc:
+        added = False
+        log.warning(
+            "could not apply %s on #%d: %s", new_budget_label, work_item.number, exc
+        )
+    if added and budget_spent > 0 and old_budget_label in labels:
         try:
             gh.remove_label(work_item.number, old_budget_label)
         except Exception as exc:
@@ -2912,13 +2927,6 @@ def _handle_outcome_route(
                 "could not remove %s on #%d: %s", old_budget_label, work_item.number, exc
             )
         labels.discard(old_budget_label)
-    try:
-        gh.add_label(work_item.number, new_budget_label)
-        labels.add(new_budget_label)
-    except Exception as exc:
-        log.warning(
-            "could not apply %s on #%d: %s", new_budget_label, work_item.number, exc
-        )
 
     # Post artefact comment: heading = "{outcome_key} -- {routing_step_name}", body = summary
     artefact_body = (
