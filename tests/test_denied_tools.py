@@ -972,3 +972,39 @@ def test_step_without_path_rules_has_unaffected_deny_list():
         "a step with no path_rules must have the same deny list as before this change"
     )
     assert not any("Edit(" in p or "Write(" in p or "Read(" in p for p in coder.denied_tools)
+
+
+def test_deny_patterns_for_path_rules_mixed_access_no_duplicates():
+    """Mixed-access path_rules in a single step produce correct per-glob patterns with no duplicates.
+
+    Given a list with read, none, and write rules (and a duplicate glob),
+    the helper must yield Edit/Write for the read glob, all five for the none
+    glob, nothing for the write glob, and deduplicated output overall.
+    """
+    rules = [
+        {"glob": "standards/**", "access": "read"},
+        {"glob": "docs/**", "access": "none"},
+        {"glob": "pipeline/**", "access": "write"},
+        {"glob": "standards/**", "access": "read"},  # duplicate -- must collapse
+    ]
+    patterns = po._deny_patterns_for_path_rules(rules)
+
+    # read glob: Edit and Write only
+    assert "Edit(*standards/**)" in patterns
+    assert "Write(*standards/**)" in patterns
+    assert "Read(*standards/**)" not in patterns
+    assert "Glob(*standards/**)" not in patterns
+    assert "Grep(*standards/**)" not in patterns
+
+    # none glob: all five
+    assert "Edit(*docs/**)" in patterns
+    assert "Write(*docs/**)" in patterns
+    assert "Read(*docs/**)" in patterns
+    assert "Glob(*docs/**)" in patterns
+    assert "Grep(*docs/**)" in patterns
+
+    # write glob: nothing
+    assert not any("pipeline/**" in p for p in patterns)
+
+    # no duplicates
+    assert len(patterns) == len(set(patterns))
