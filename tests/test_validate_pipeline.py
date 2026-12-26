@@ -818,6 +818,14 @@ class TestPathRules:
         assert "execute" in errors[0]
         assert "03_execute/coder" in errors[0]
 
+    def test_non_object_entry_is_rejected_without_schema_validation(self):
+        errors = validate_path_rules(
+            _step(path_rules=[{"glob": "pipeline/**", "access": "write"}, "not-a-dict"])
+        )
+        assert len(errors) == 1
+        assert "path_rules[1]" in errors[0]
+        assert "str" in errors[0]
+
     # Scenario: Invalid glob pattern is rejected (R3)
     def test_invalid_glob_pattern_unmatched_bracket_is_rejected(self):
         errors = validate_path_rules(

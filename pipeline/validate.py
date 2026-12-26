@@ -405,6 +405,9 @@ def _path_rule_errors(rules: list, context: str) -> list[str]:
     errors = []
     for i, rule in enumerate(rules):
         if not isinstance(rule, dict):
+            errors.append(
+                f"{context}[{i}]: entry must be an object, got {type(rule).__name__}"
+            )
             continue
         access = rule.get("access")
         glob = rule.get("glob")
