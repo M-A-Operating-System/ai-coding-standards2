@@ -526,7 +526,14 @@ step's effective permission is exactly the global set plus its own
 `extra_allowedTools`, less anything the effective deny list refuses. The
 same two-level shape applies to `deniedTools`: `defaults.deniedTools` plus
 the step's own `deniedTools` form the effective deny list; deny takes
-precedence over allow; a step cannot remove a default deny rule. Budgets
+precedence over allow; a step cannot remove a default deny rule. A third
+source is added at step execution time: when a step has effective
+`path_rules`, the orchestrator injects tool deny patterns for each governed
+glob — editing and writing patterns for a `read` rule, reading and searching
+patterns as well for a `none` rule. Steps with no `path_rules` are
+unaffected. This injection is best-effort: it matches the command as written
+and does not inspect commands executed through an interpreter wrapper (see
+the prompt body section below). Budgets
 follow the same shape:
 declared once in `pipeline.json`'s top-level `budgets`, overridable per
 step where a step genuinely differs, one wall independent of the other.
@@ -894,9 +901,12 @@ deny pattern and an allow pattern is refused. The deny list is matched
 against the command string as written — a command reached through an
 interpreter wrapper (e.g. `bash -c '...'`) is seen by the matcher as
 the wrapper invocation, not its payload, so a deny rule for the inner
-command does not fire. What actually prevents a disallowed operation
-is the environment: for git pushes, the absent credential (see "What
-lands in git" below).
+command does not fire. This applies equally to deny patterns injected
+from `path_rules`: a Bash command that reads or writes a governed path
+through an interpreter wrapper bypasses the path deny patterns. Path
+entitlement enforcement is therefore best-effort at the tool layer.
+What actually prevents a disallowed operation is the environment: for
+git pushes, the absent credential (see "What lands in git" below).
 
 The body is seven required sections, in order:
 
