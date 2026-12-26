@@ -267,7 +267,7 @@ class TestHandleOutcomeRoute:
         comment_body = gh.post_comment.call_args[0][1]
         assert "<!-- ai-agile/artefact/v1 by 03_execute/merge-conflict -->" in comment_body
         assert "conflict-in-code" in comment_body
-        assert "merge-conflict" in comment_body
+        assert "conflict-in-code -- 03_execute/merge-conflict" in comment_body
         assert "fixture conflict found in test.feature" in comment_body
 
     def test_clears_also_clear_complete_label(self):
@@ -449,6 +449,10 @@ class TestApplyResultOutcomeRouting:
         assert routing_step.failed_label in added_labels, (
             f"step should have been marked {routing_step.failed_label!r} for unknown outcome_key; "
             f"got: {added_labels}"
+        )
+        # The bad key is caught before any terminal status is written: :review is never applied.
+        assert routing_step.review_label not in added_labels, (
+            f"unknown outcome_key must not apply {routing_step.review_label!r}; got: {added_labels}"
         )
 
     def test_unknown_outcome_key_error_names_the_key(self):

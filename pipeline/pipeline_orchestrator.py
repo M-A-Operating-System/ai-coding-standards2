@@ -2785,10 +2785,10 @@ def _handle_outcome_route(
                     also_def.human_gate_label, work_item.number, exc,
                 )
 
-    # Post artefact comment: heading = "{outcome_key} -- {routing_step_label_key}", body = summary
+    # Post artefact comment: heading = "{outcome_key} -- {routing_step_name}", body = summary
     artefact_body = (
         f"<!-- ai-agile/artefact/v1 by {agent_def.agent} -->\n\n"
-        f"{outcome_key} -- {agent_def.label_key}\n\n"
+        f"{outcome_key} -- {agent_def.agent}\n\n"
         f"{summary}"
     )
     try:
@@ -8601,6 +8601,32 @@ def _apply_result(
         gh, agent_def, work_item, step_result, repo, applied_status,
     )
 
+    # Validate outcome_key: an unknown or inapplicable key is malformed.
+    # This check runs before any terminal status or announcement is written, so a
+    # bad key fails the step without ever applying :review (the same shape as the
+    # outcome_policy check above).
+    _outcome_key_route: Optional[dict] = None
+    if step_result is not None and step_result.outcome_key and applied_status == STATUS_REVIEW:
+        _outcome_key_route = _find_route_for_outcome_key(agent_def, step_result.outcome_key)
+        if _outcome_key_route is None:
+            _ok_reason = (
+                f"result.outcome_key {step_result.outcome_key!r} does not match any "
+                f"declared route for step {agent_def.agent!r}"
+            )
+            _apply_failed(gh, agent_def, work_item, result, reason=_ok_reason)
+            log.error(
+                "  FAILED  %-38s  unknown outcome_key %r on #%d",
+                agent_def.agent, step_result.outcome_key, work_item.number,
+            )
+            _metrics_record = _build_step_metrics(
+                agent_def, work_item, result,
+                timestamp_start, timestamp_end, cycle_id,
+                is_error_override=True,
+            )
+            _post_cycle_metrics(gh, repo, work_item, _metrics_record, dry_run)
+            _remove_run_worktree(pre_agent_worktree)
+            return True
+
     _apply_terminal_status(gh, agent_def, work_item, applied_status)
 
     _own_summary = (step_result.summary if step_result is not None else "").strip()
@@ -8693,31 +8719,6 @@ def _apply_result(
                     "  could not post post_steps warning comment on #%d: %s",
                     work_item.number, exc,
                 )
-
-    # Validate outcome_key: an unknown or inapplicable key is malformed.
-    # This check runs before the halt so a bad key fails the step rather than
-    # leaving :review in place unexplained.
-    _outcome_key_route: Optional[dict] = None
-    if step_result is not None and step_result.outcome_key and applied_status == STATUS_REVIEW:
-        _outcome_key_route = _find_route_for_outcome_key(agent_def, step_result.outcome_key)
-        if _outcome_key_route is None:
-            _ok_reason = (
-                f"result.outcome_key {step_result.outcome_key!r} does not match any "
-                f"declared route for step {agent_def.agent!r}"
-            )
-            _apply_failed(gh, agent_def, work_item, result, reason=_ok_reason)
-            log.error(
-                "  FAILED  %-38s  unknown outcome_key %r on #%d",
-                agent_def.agent, step_result.outcome_key, work_item.number,
-            )
-            _metrics_record = _build_step_metrics(
-                agent_def, work_item, result,
-                timestamp_start, timestamp_end, cycle_id,
-                is_error_override=True,
-            )
-            _post_cycle_metrics(gh, repo, work_item, _metrics_record, dry_run)
-            _remove_run_worktree(pre_agent_worktree)
-            return True
 
     # Halt if blocked, awaiting review, or failed — stop dispatching further agents.
     if applied_status in (STATUS_BLOCKED, STATUS_REVIEW, STATUS_FAILED):
