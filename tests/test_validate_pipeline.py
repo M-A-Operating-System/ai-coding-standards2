@@ -29,6 +29,7 @@ from validate import (  # noqa: E402
     validate_no_step_grants_itself_a_lifecycle_or_gate_label,
     validate_parameters,
     validate_routing_config,
+    validate_path_rules,
     validate_skip_if_scripts,
 )
 
@@ -790,3 +791,148 @@ class TestRoutingConfig:
             }
         )
         assert validate_routing_config(pipeline) == []
+
+
+# ---------------------------------------------------------------------------
+# path_rules JSON Schema
+# ---------------------------------------------------------------------------
+
+class TestPathRulesSchema:
+    """Verify path_rules is recognised under defaults and individual steps."""
+
+    @staticmethod
+    def _path_rules_errors(pipeline):
+        schema = json.loads(SCHEMA_PATH.read_text())
+        validator = jsonschema.Draft7Validator(schema)
+        return [
+            error for error in validator.iter_errors(pipeline)
+            if "path_rules" in "/".join(str(part) for part in error.absolute_path)
+        ]
+
+    @staticmethod
+    def _rules():
+        return [
+            {"access": "read", "globs": ["tests/**", "docs/**"]},
+            {"access": "write", "globs": ["src/**"]},
+            {"access": "none", "globs": ["secrets/**"]},
+        ]
+
+    def test_valid_path_rules_on_a_step_pass_schema(self):
+        assert self._path_rules_errors(
+            _step(path_rules=self._rules())
+        ) == []
+
+    def test_valid_path_rules_in_defaults_pass_schema(self):
+        pipeline = _step()
+        pipeline["defaults"] = {"path_rules": self._rules()}
+        assert self._path_rules_errors(pipeline) == []
+
+    def test_unknown_access_level_fails_schema(self):
+        errors = self._path_rules_errors(
+            _step(path_rules=[{"access": "admin", "globs": ["src/**"]}])
+        )
+        assert errors
+
+    def test_missing_access_fails_schema(self):
+        errors = self._path_rules_errors(
+            _step(path_rules=[{"globs": ["src/**"]}])
+        )
+        assert errors
+
+    def test_missing_globs_fails_schema(self):
+        errors = self._path_rules_errors(
+            _step(path_rules=[{"access": "read"}])
+        )
+        assert errors
+
+    def test_empty_globs_fails_schema(self):
+        errors = self._path_rules_errors(
+            _step(path_rules=[{"access": "read", "globs": []}])
+        )
+        assert errors
+
+    def test_non_string_glob_fails_schema(self):
+        errors = self._path_rules_errors(
+            _step(path_rules=[{"access": "read", "globs": [123]}])
+        )
+        assert errors
+
+    def test_unknown_rule_property_fails_schema(self):
+        errors = self._path_rules_errors(
+            _step(path_rules=[
+                {"access": "read", "globs": ["src/**"], "extra": True}
+            ])
+        )
+        assert errors
+
+    def test_path_rules_are_optional_for_backward_compatibility(self):
+        assert self._path_rules_errors(_step()) == []
+
+
+# ---------------------------------------------------------------------------
+# validate_path_rules
+# ---------------------------------------------------------------------------
+
+class TestValidatePathRules:
+    """Validate path glob patterns in defaults and individual steps."""
+
+    @pytest.mark.parametrize("pattern", [
+        "src/**",
+        "tests/*.py",
+        "docs/file?.md",
+        "src/[a-z]*.py",
+    ])
+    def test_valid_globs_are_accepted(self, pattern):
+        pipeline = _step(
+            path_rules=[{"access": "read", "globs": [pattern]}]
+        )
+        assert validate_path_rules(pipeline) == []
+
+    @pytest.mark.parametrize("pattern", [
+        "/etc/passwd",
+        "../secrets/**",
+        "src/../secrets/**",
+        "src\\\\private/**",
+        "src/[abc",
+        "src/[]",
+    ])
+    def test_invalid_globs_are_rejected(self, pattern):
+        pipeline = _step(
+            path_rules=[{"access": "read", "globs": [pattern]}]
+        )
+        errors = validate_path_rules(pipeline)
+        assert len(errors) == 1
+        assert pattern in errors[0]
+
+    def test_invalid_glob_in_defaults_is_rejected(self):
+        pipeline = _step()
+        pipeline["defaults"] = {
+            "path_rules": [
+                {"access": "none", "globs": ["../private/**"]}
+            ]
+        }
+        errors = validate_path_rules(pipeline)
+        assert len(errors) == 1
+        assert "defaults.path_rules" in errors[0]
+
+    def test_invalid_glob_on_step_is_rejected(self):
+        pipeline = _step(
+            path_rules=[{"access": "write", "globs": ["../private/**"]}]
+        )
+        errors = validate_path_rules(pipeline)
+        assert len(errors) == 1
+        assert "03_execute/coder" in errors[0]
+
+    def test_valid_globs_in_defaults_and_steps_are_accepted(self):
+        pipeline = _step(
+            path_rules=[{"access": "write", "globs": ["src/**"]}]
+        )
+        pipeline["defaults"] = {
+            "path_rules": [
+                {"access": "read", "globs": ["docs/**"]}
+            ]
+        }
+        assert validate_path_rules(pipeline) == []
+
+    def test_missing_path_rules_remains_valid(self):
+        assert validate_path_rules(_step()) == []
