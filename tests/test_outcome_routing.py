@@ -685,13 +685,14 @@ class TestHandleOutcomeRouteCycleLimit:
         assert coder.status_label(STATUS_REQUESTED) not in add_calls
 
     def test_max_cycles_exceeded_posts_comment_naming_route_and_count(self):
-        """Comment names the route key and cycle count when limit is reached."""
+        """Comment names the route key and actual fire count (current_cycle, not next_cycle)."""
         routing = self._routing_step(max_cycles=2)
         coder = self._coder_def()
         wi = _make_work_item()
         gh = MagicMock()
         pipeline_map = {coder.agent: coder}
         route = {"re_invoke": "03_execute/coder", "max_cycles": 2}
+        # current_cycle=2 means it has fired 2 times; max_cycles=2 so next would be 3 > 2 => halt
         cycle_label = f"{ROUTE_CYCLE_LABEL_PREFIX}merge-conflict.quality:2"
         labels = {routing.review_label, cycle_label}
 
@@ -703,8 +704,13 @@ class TestHandleOutcomeRouteCycleLimit:
         comment_bodies = [str(c) for c in gh.post_comment.call_args_list]
         # Comment must name the route key
         assert any("quality" in b for b in comment_bodies)
-        # Comment must mention the cycle count (3 is next_cycle when current=2, max=2)
-        assert any("3" in b for b in comment_bodies)
+        # Comment must mention current_cycle=2 (the actual fire count), not 3 (next_cycle)
+        assert any("2 cycle(s) of 2" in b for b in comment_bodies), (
+            "comment should say '2 cycle(s) of 2' naming current_cycle not next_cycle"
+        )
+        assert not any("3 cycle(s)" in b for b in comment_bodies), (
+            "comment must not use next_cycle=3; that overstates the fire count"
+        )
 
     def test_within_max_cycles_routes_normally(self):
         """Below max_cycles, routing fires and :requested is applied."""

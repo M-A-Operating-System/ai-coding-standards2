@@ -503,6 +503,7 @@ def validate_routing_config(pipeline: dict) -> list[str]:
     - an outcome entry that declares route must also declare key
     - route.re_invoke names an earlier step (by position) in the same flow
     - each route.also_clear entry names a step in the same flow
+    - a step that declares outcomes with routes must not also declare review_loop
     """
     errors = []
     for flow_name, flow in (pipeline.get("flows") or {}).items():
@@ -524,6 +525,13 @@ def validate_routing_config(pipeline: dict) -> list[str]:
 
             seen_keys: set[str] = set()
             earlier_steps = {s.get("agent", "") for s in flow_steps[:step_index]} - {""}
+
+            has_route = any(o.get("route") for o in outcomes)
+            if has_route and entry.get("review_loop"):
+                errors.append(
+                    f"step '{agent}' declares outcomes with routes and review_loop; "
+                    f"these are mutually exclusive"
+                )
 
             for outcome in outcomes:
                 key = outcome.get("key")

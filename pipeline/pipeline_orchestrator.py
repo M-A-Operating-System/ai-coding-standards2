@@ -2752,16 +2752,16 @@ def _handle_outcome_route(
     if next_cycle > max_cycles:
         log.info(
             "  ROUTE   %-38s  outcome_key=%r cycle %d/%d — halting at :review",
-            agent_def.agent, outcome_key, next_cycle, max_cycles,
+            agent_def.agent, outcome_key, current_cycle, max_cycles,
         )
         try:
             gh.post_comment(
                 work_item.number,
                 (
-                    f"**Route `{outcome_key}` reached {next_cycle} cycle(s) of {max_cycles} "
+                    f"**Route `{outcome_key}` reached {current_cycle} cycle(s) of {max_cycles} "
                     f"— human review required.**\n\n"
                     f"`{agent_def.agent}` has fired route `{outcome_key}` "
-                    f"{next_cycle} time(s). Please review and remove the "
+                    f"{current_cycle} time(s). Please review and remove the "
                     f"`{agent_def.review_label}` label to re-trigger when resolved."
                 ),
             )
