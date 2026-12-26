@@ -378,8 +378,17 @@ class TestPromptRoutingReason:
                 routing_reason=reason,
             )
         assert resolved is not None
-        assert "AI_AGILE_ROUTING_REASON=" in resolved.prompt
-        assert "conflict-in-code" in resolved.prompt
+        # env var line must be single-line (no embedded newlines)
+        env_line = next(
+            (ln for ln in resolved.prompt.splitlines() if ln.startswith("AI_AGILE_ROUTING_REASON=")),
+            None,
+        )
+        assert env_line is not None, "AI_AGILE_ROUTING_REASON= not found in prompt"
+        assert "conflict-in-code" in env_line
+        assert "\n" not in env_line
+        # full multi-line reason appears in the dedicated section
+        assert "## Routing reason" in resolved.prompt
+        assert "fixture conflict in test.feature" in resolved.prompt
 
     def test_invocation_mode_review_set_for_outcome_route(self, tmp_path):
         agent = _make_agent_def("03_execute/coder")
