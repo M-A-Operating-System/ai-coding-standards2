@@ -2744,8 +2744,12 @@ def _handle_outcome_route(
         try:
             gh.remove_label(work_item.number, target_def.status_label(STATUS_REQUESTED))
             labels.discard(target_def.status_label(STATUS_REQUESTED))
-        except Exception:
-            pass
+        except Exception as rollback_exc:
+            log.error(
+                "could not undo %s on #%d after failed %s apply: %s",
+                target_def.status_label(STATUS_REQUESTED), work_item.number,
+                OUTCOME_ROUTED_PENDING_LABEL, rollback_exc,
+            )
         return labels
 
     # Clear routing step's :review so the pipeline is no longer halted.
@@ -7831,6 +7835,8 @@ def _resolve_applied_status(
     work_item: WorkItem,
     final_status: str,
     gh: "GitHubClient",
+    *,
+    step_result: Optional["StepResult"] = None,
 ) -> str:
     """Map final_status to the status label actually applied.
 
@@ -7858,9 +7864,13 @@ def _resolve_applied_status(
     loop to clear its own :review is stranded.
 
     Similarly, a step with declared outcome routes (issue #886) has an
-    automated resolution path via outcome-keyed routing; its :review must
-    also be left untouched so the routing dispatch fires.
+    automated resolution path via outcome-keyed routing, but only when the
+    step actually emitted a non-empty outcome_key (meaning routing will fire).
+    A step that emits :review with no outcome_key and no review_loop is still
+    demoted to :blocked -- the declared routes were not used, so there is no
+    automated resolution path for this :review.
     """
+    _outcome_key = (step_result.outcome_key if step_result is not None else "") or ""
     applied_status = final_status
     if (
         final_status == STATUS_COMPLETE
@@ -7873,7 +7883,7 @@ def _resolve_applied_status(
         final_status == STATUS_REVIEW
         and not agent_def.human_gate_label
         and not agent_def.review_loop
-        and not any("route" in e for e in agent_def.outcomes)
+        and not (any("route" in e for e in agent_def.outcomes) and _outcome_key)
     ):
         applied_status = STATUS_BLOCKED
         log.info(
@@ -8582,7 +8592,7 @@ def _apply_result(
     # When an agent with a human gate completes, apply :review rather than
     # :complete so the "needs human action" state is visible consistently.
     # promote_gated_agents advances to :complete once the gate label is applied.
-    applied_status = _resolve_applied_status(agent_def, work_item, final_status, gh)
+    applied_status = _resolve_applied_status(agent_def, work_item, final_status, gh, step_result=step_result)
 
     # A decomposition step creates the epic integration branch and applies
     # epic+blocked (issue #823) before its status is committed, so a failure

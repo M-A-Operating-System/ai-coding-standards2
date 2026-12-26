@@ -31,6 +31,7 @@ from pipeline_orchestrator import (
     _is_outcome_route_target,
     _handle_outcome_route,
     _resolve_agent_invocation,
+    _resolve_applied_status,
     _apply_result,
     _run_agent,
     _compute_agent_session_id,
@@ -527,3 +528,64 @@ class TestApplyResultOutcomeRouting:
         # artefact comment posted
         comment_bodies = [str(c) for c in gh.post_comment.call_args_list]
         assert any("conflict-in-code" in b for b in comment_bodies)
+
+
+# ---------------------------------------------------------------------------
+# _resolve_applied_status -- outcomes step without outcome_key => :blocked
+# ---------------------------------------------------------------------------
+
+class TestResolveAppliedStatusOutcomes:
+    """Scenario: Outcomes-bearing step emits :review with no outcome_key => :blocked (RV-001).
+
+    A step that declares outcome routes but emits :review without an outcome_key
+    has no automated resolution path. It must be demoted to :blocked, not left
+    stuck at :review with no way to progress.
+    """
+
+    def _outcomes_step(self):
+        return _make_agent_def(
+            "03_execute/merge-conflict",
+            outcomes=[{"key": "conflict-in-code", "route": {"re_invoke": "03_execute/coder", "max_cycles": 2}}],
+        )
+
+    def _wi(self):
+        return _make_work_item()
+
+    def test_review_with_no_outcome_key_demotes_to_blocked(self):
+        """Step with declared routes + :review + no outcome_key -> applied :blocked."""
+        step = self._outcomes_step()
+        step_result = StepResult(outcome=STATUS_REVIEW, summary="done", outcome_key="")
+        gh = MagicMock()
+
+        result = _resolve_applied_status(step, self._wi(), STATUS_REVIEW, gh, step_result=step_result)
+
+        assert result == STATUS_BLOCKED
+
+    def test_review_with_outcome_key_keeps_review(self):
+        """Step with declared routes + :review + non-empty outcome_key -> applied :review."""
+        step = self._outcomes_step()
+        step_result = StepResult(outcome=STATUS_REVIEW, summary="done", outcome_key="conflict-in-code")
+        gh = MagicMock()
+
+        result = _resolve_applied_status(step, self._wi(), STATUS_REVIEW, gh, step_result=step_result)
+
+        assert result == STATUS_REVIEW
+
+    def test_review_without_step_result_demotes_to_blocked(self):
+        """Step with declared routes + :review + no step_result -> applied :blocked."""
+        step = self._outcomes_step()
+        gh = MagicMock()
+
+        result = _resolve_applied_status(step, self._wi(), STATUS_REVIEW, gh, step_result=None)
+
+        assert result == STATUS_BLOCKED
+
+    def test_step_without_outcomes_still_demotes_to_blocked(self):
+        """Step with no declared routes + :review -> applied :blocked (pre-existing behaviour)."""
+        step = _make_agent_def("03_execute/coder")
+        step_result = StepResult(outcome=STATUS_REVIEW, summary="done", outcome_key="")
+        gh = MagicMock()
+
+        result = _resolve_applied_status(step, self._wi(), STATUS_REVIEW, gh, step_result=step_result)
+
+        assert result == STATUS_BLOCKED
