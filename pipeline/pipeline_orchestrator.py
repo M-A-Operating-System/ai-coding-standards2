@@ -2719,40 +2719,8 @@ def _handle_outcome_route(
         agent_def.agent, outcome_key, re_invoke_name,
     )
 
-    # Clear routing step's :review so the pipeline is no longer halted
-    try:
-        gh.remove_label(work_item.number, agent_def.review_label)
-        labels.discard(agent_def.review_label)
-    except Exception as exc:
-        log.warning(
-            "could not remove %s on #%d: %s", agent_def.review_label, work_item.number, exc
-        )
-
-    # Clear also_clear steps' :complete and gate labels
-    for also_name in route.get("also_clear", []):
-        also_def = pipeline_map.get(also_name)
-        if also_def is None:
-            log.warning("outcome route also_clear '%s' not found in pipeline — skipping", also_name)
-            continue
-        for lbl in (also_def.complete_label, also_def.skipped_label):
-            if lbl not in labels:
-                continue
-            try:
-                gh.remove_label(work_item.number, lbl)
-                labels.discard(lbl)
-            except Exception as exc:
-                log.warning("could not remove %s on #%d: %s", lbl, work_item.number, exc)
-        if also_def.human_gate_label and also_def.human_gate_label in labels:
-            try:
-                gh.remove_label(work_item.number, also_def.human_gate_label)
-                labels.discard(also_def.human_gate_label)
-            except Exception as exc:
-                log.warning(
-                    "could not remove gate label %s on #%d: %s",
-                    also_def.human_gate_label, work_item.number, exc,
-                )
-
-    # Apply {target}:requested to trigger the target on the next tick
+    # Apply {target}:requested first. If this fails the routing step's :review
+    # remains in place and a later tick can retry cleanly (RV-001).
     try:
         gh.add_label(work_item.number, target_def.status_label(STATUS_REQUESTED))
         labels.add(target_def.status_label(STATUS_REQUESTED))
@@ -2763,14 +2731,55 @@ def _handle_outcome_route(
         )
         return labels
 
-    # Apply the routing-pending signal so dispatch detects review mode
+    # Apply the routing-pending signal so dispatch detects review mode (RV-002).
+    # On failure, undo :requested and leave :review in place for a clean retry.
     try:
         gh.add_label(work_item.number, OUTCOME_ROUTED_PENDING_LABEL)
         labels.add(OUTCOME_ROUTED_PENDING_LABEL)
     except Exception as exc:
-        log.warning(
-            "could not apply %s on #%d: %s", OUTCOME_ROUTED_PENDING_LABEL, work_item.number, exc
+        log.error(
+            "could not apply %s on #%d: %s -- undoing :requested to allow clean retry",
+            OUTCOME_ROUTED_PENDING_LABEL, work_item.number, exc,
         )
+        try:
+            gh.remove_label(work_item.number, target_def.status_label(STATUS_REQUESTED))
+            labels.discard(target_def.status_label(STATUS_REQUESTED))
+        except Exception:
+            pass
+        return labels
+
+    # Clear routing step's :review so the pipeline is no longer halted.
+    # Done after both add_label calls succeed so any add failure leaves :review
+    # intact for a clean retry (RV-001).
+    try:
+        gh.remove_label(work_item.number, agent_def.review_label)
+        labels.discard(agent_def.review_label)
+    except Exception as exc:
+        log.warning(
+            "could not remove %s on #%d: %s", agent_def.review_label, work_item.number, exc
+        )
+
+    # Clear also_clear steps' :complete and gate labels (RV-003: :skipped not in spec).
+    for also_name in route.get("also_clear", []):
+        also_def = pipeline_map.get(also_name)
+        if also_def is None:
+            log.warning("outcome route also_clear '%s' not found in pipeline — skipping", also_name)
+            continue
+        if also_def.complete_label in labels:
+            try:
+                gh.remove_label(work_item.number, also_def.complete_label)
+                labels.discard(also_def.complete_label)
+            except Exception as exc:
+                log.warning("could not remove %s on #%d: %s", also_def.complete_label, work_item.number, exc)
+        if also_def.human_gate_label and also_def.human_gate_label in labels:
+            try:
+                gh.remove_label(work_item.number, also_def.human_gate_label)
+                labels.discard(also_def.human_gate_label)
+            except Exception as exc:
+                log.warning(
+                    "could not remove gate label %s on #%d: %s",
+                    also_def.human_gate_label, work_item.number, exc,
+                )
 
     # Post artefact comment: heading = "{outcome_key} -- {routing_step_label_key}", body = summary
     artefact_body = (
