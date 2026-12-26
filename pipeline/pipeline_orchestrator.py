@@ -2754,6 +2754,9 @@ def _handle_outcome_route(
             "  ROUTE   %-38s  outcome_key=%r cycle %d/%d — halting at :review",
             agent_def.agent, outcome_key, current_cycle, max_cycles,
         )
+        cycle_counter_label = (
+            f"{ROUTE_CYCLE_LABEL_PREFIX}{step_key}.{outcome_key}:{current_cycle}"
+        )
         try:
             gh.post_comment(
                 work_item.number,
@@ -2761,8 +2764,12 @@ def _handle_outcome_route(
                     f"**Route `{outcome_key}` reached {current_cycle} cycle(s) of {max_cycles} "
                     f"— human review required.**\n\n"
                     f"`{agent_def.agent}` has fired route `{outcome_key}` "
-                    f"{current_cycle} time(s). Please review and remove the "
-                    f"`{agent_def.review_label}` label to re-trigger when resolved."
+                    f"{current_cycle} time(s). Please fix the underlying issue that causes "
+                    f"route `{outcome_key}` to be returned, then remove the "
+                    f"`{agent_def.review_label}` label to re-trigger. "
+                    f"If the same outcome is returned again the route will halt here again. "
+                    f"To reset the cycle counter without fixing the root cause, also remove "
+                    f"the `{cycle_counter_label}` label before re-triggering."
                 ),
             )
         except Exception as exc:
@@ -2779,6 +2786,9 @@ def _handle_outcome_route(
             "  ROUTE   %-38s  flow route_budget %d spent — halting at :review",
             agent_def.agent, flow_route_budget,
         )
+        budget_counter_label = (
+            f"{ROUTE_BUDGET_LABEL_PREFIX}{agent_def.flow}:{budget_spent}"
+        )
         try:
             gh.post_comment(
                 work_item.number,
@@ -2786,8 +2796,12 @@ def _handle_outcome_route(
                     f"**Flow route budget of {flow_route_budget} spent "
                     f"— human review required.**\n\n"
                     f"The `{agent_def.flow}` flow has exhausted its `route_budget` of "
-                    f"{flow_route_budget} routing transition(s). Please review and remove the "
-                    f"`{agent_def.review_label}` label to re-trigger when resolved."
+                    f"{flow_route_budget} routing transition(s). Please fix the underlying "
+                    f"issue causing repeated routing before re-triggering. "
+                    f"Remove the `{agent_def.review_label}` label to re-trigger once resolved. "
+                    f"If routing continues to cycle the flow will halt here again. "
+                    f"To reset the budget counter without fixing the root cause, also remove "
+                    f"the `{budget_counter_label}` label before re-triggering."
                 ),
             )
         except Exception as exc:
@@ -2874,11 +2888,11 @@ def _handle_outcome_route(
     if current_cycle > 0 and old_cycle_label in labels:
         try:
             gh.remove_label(work_item.number, old_cycle_label)
-            labels.discard(old_cycle_label)
         except Exception as exc:
             log.warning(
                 "could not remove %s on #%d: %s", old_cycle_label, work_item.number, exc
             )
+        labels.discard(old_cycle_label)
     try:
         gh.add_label(work_item.number, new_cycle_label)
         labels.add(new_cycle_label)
@@ -2893,11 +2907,11 @@ def _handle_outcome_route(
     if budget_spent > 0 and old_budget_label in labels:
         try:
             gh.remove_label(work_item.number, old_budget_label)
-            labels.discard(old_budget_label)
         except Exception as exc:
             log.warning(
                 "could not remove %s on #%d: %s", old_budget_label, work_item.number, exc
             )
+        labels.discard(old_budget_label)
     try:
         gh.add_label(work_item.number, new_budget_label)
         labels.add(new_budget_label)

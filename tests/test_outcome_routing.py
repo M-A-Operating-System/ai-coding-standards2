@@ -772,6 +772,55 @@ class TestHandleOutcomeRouteCycleLimit:
         add_calls = [c[0][1] for c in gh.add_label.call_args_list]
         assert cycle_label_1 in add_calls
 
+    def test_old_cycle_label_discarded_even_if_remove_label_raises(self):
+        """Old cycle counter label is removed from in-memory set even when remove_label API fails."""
+        routing = self._routing_step(max_cycles=3)
+        coder = self._coder_def()
+        wi = _make_work_item()
+        gh = MagicMock()
+        # remove_label raises on the old cycle label
+        old_cycle_label = f"{ROUTE_CYCLE_LABEL_PREFIX}merge-conflict.quality:1"
+        gh.remove_label.side_effect = lambda number, lbl: (_ for _ in ()).throw(
+            Exception("API error")
+        ) if lbl == old_cycle_label else None
+        pipeline_map = {coder.agent: coder}
+        route = {"re_invoke": "03_execute/coder", "max_cycles": 3}
+        labels = {routing.review_label, old_cycle_label}
+
+        result = _handle_outcome_route(
+            gh, routing, wi, labels, pipeline_map,
+            route, "quality", "summary",
+        )
+
+        # Old label must be discarded from the in-memory set despite the API error
+        assert old_cycle_label not in result, (
+            "stale old_cycle_label must be discarded from labels even when remove_label fails"
+        )
+
+    def test_halt_comment_names_counter_label_for_reset(self):
+        """Cycle-limit halt comment names the counter label the operator must remove to reset."""
+        routing = self._routing_step(max_cycles=2)
+        coder = self._coder_def()
+        wi = _make_work_item()
+        gh = MagicMock()
+        pipeline_map = {coder.agent: coder}
+        route = {"re_invoke": "03_execute/coder", "max_cycles": 2}
+        cycle_label = f"{ROUTE_CYCLE_LABEL_PREFIX}merge-conflict.quality:2"
+        labels = {routing.review_label, cycle_label}
+
+        _handle_outcome_route(
+            gh, routing, wi, labels, pipeline_map,
+            route, "quality", "summary",
+        )
+
+        comment_bodies = [str(c) for c in gh.post_comment.call_args_list]
+        assert any("route-cycle:" in b for b in comment_bodies), (
+            "halt comment should name the counter label so operator knows what to remove"
+        )
+        assert any("fix" in b.lower() or "underlying" in b.lower() for b in comment_bodies), (
+            "halt comment should guide operator to fix the underlying issue"
+        )
+
 
 class TestHandleOutcomeRouteFlowBudget:
     """Scenario: Route budget exhaustion halts routing and leaves routing step under review."""
@@ -919,3 +968,51 @@ class TestHandleOutcomeRouteFlowBudget:
         comment_body = str(gh.post_comment.call_args[0][1])
         # Cycle limit comment names the route key
         assert "quality" in comment_body
+
+    def test_old_budget_label_discarded_even_if_remove_label_raises(self):
+        """Old budget counter label is removed from in-memory set even when remove_label API fails."""
+        routing = self._routing_step(route_budget=5)
+        coder = self._coder_def()
+        wi = _make_work_item()
+        gh = MagicMock()
+        old_budget_label = f"{ROUTE_BUDGET_LABEL_PREFIX}standard-delivery:3"
+        gh.remove_label.side_effect = lambda number, lbl: (_ for _ in ()).throw(
+            Exception("API error")
+        ) if lbl == old_budget_label else None
+        pipeline_map = {coder.agent: coder}
+        route = {"re_invoke": "03_execute/coder", "max_cycles": 10}
+        labels = {routing.review_label, old_budget_label}
+
+        result = _handle_outcome_route(
+            gh, routing, wi, labels, pipeline_map,
+            route, "quality", "summary",
+        )
+
+        # Old label must be discarded from the in-memory set despite the API error
+        assert old_budget_label not in result, (
+            "stale old_budget_label must be discarded from labels even when remove_label fails"
+        )
+
+    def test_budget_halt_comment_names_counter_label_for_reset(self):
+        """Budget-exhaustion halt comment names the counter label the operator must remove to reset."""
+        routing = self._routing_step(route_budget=5)
+        coder = self._coder_def()
+        wi = _make_work_item()
+        gh = MagicMock()
+        pipeline_map = {coder.agent: coder}
+        route = {"re_invoke": "03_execute/coder", "max_cycles": 10}
+        budget_label = f"{ROUTE_BUDGET_LABEL_PREFIX}standard-delivery:5"
+        labels = {routing.review_label, budget_label}
+
+        _handle_outcome_route(
+            gh, routing, wi, labels, pipeline_map,
+            route, "quality", "summary",
+        )
+
+        comment_bodies = [str(c) for c in gh.post_comment.call_args_list]
+        assert any("route-budget-spent:" in b for b in comment_bodies), (
+            "halt comment should name the budget counter label so operator knows what to remove"
+        )
+        assert any("fix" in b.lower() or "underlying" in b.lower() for b in comment_bodies), (
+            "halt comment should guide operator to fix the underlying issue"
+        )
