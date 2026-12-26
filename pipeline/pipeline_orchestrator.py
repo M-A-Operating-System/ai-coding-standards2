@@ -152,6 +152,8 @@ TERMINAL_STATUSES = {STATUS_COMPLETE, STATUS_FAILED, STATUS_EXHAUSTED, STATUS_SK
 # in process_work_item skips a second free cycle when this label is present).
 HUMAN_REVIEW_PENDING_LABEL = "human-review-pending"
 OUTCOME_ROUTED_PENDING_LABEL = "outcome-routed:pending"
+ROUTE_CYCLE_LABEL_PREFIX = "route-cycle:"
+ROUTE_BUDGET_LABEL_PREFIX = "route-budget-spent:"
 
 STATUSES_JSON = Path(__file__).parent / "statuses.json"
 
@@ -246,6 +248,7 @@ class AgentDef:
     # every branch/PR name is resolved from the declaration (flow_naming),
     # never computed in orchestrator code.
     flow: str = ""                        # the flow's stable name (pipeline.json's flows key)
+    flow_route_budget: int = 10           # flow's route_budget; default 10 when absent per schema
     flow_naming: dict = field(default_factory=dict)   # the flow's naming block: {"branch": ..., "base": ..., "pull_requests": [...]}; {} when the flow declares none
     flow_labels: list = field(default_factory=list)   # flow trigger.labels -- every one must be present for an item to enter this flow
     flow_classifications: list = field(default_factory=list)  # flow trigger.classification -- item must carry one of these classification: labels; [] means every classification
@@ -635,6 +638,7 @@ def _steps_from_flows(raw: dict) -> list[AgentDef]:
                 commit_after=bool(_git_ops.get("commit_after", False)),
                 resolve_pr_number=bool(entry.get("resolve_pr_number", False)),
                 flow=flow_name,
+                flow_route_budget=int(flow.get("route_budget", 10)),
                 flow_naming=flow_naming,
                 flow_labels=list(flow_trigger.get("labels") or []),
                 flow_classifications=list(flow_trigger.get("classification") or []),
@@ -2405,6 +2409,30 @@ def _get_review_cycle(labels: set[str]) -> int:
     return 0
 
 
+def _get_route_cycle_count(labels: set[str], step_key: str, outcome_key: str) -> int:
+    """Return the current cycle count for a (step, outcome_key) route from labels."""
+    prefix = f"{ROUTE_CYCLE_LABEL_PREFIX}{step_key}.{outcome_key}:"
+    for label in labels:
+        if label.startswith(prefix):
+            try:
+                return int(label[len(prefix):])
+            except ValueError:
+                pass
+    return 0
+
+
+def _get_route_budget_spent(labels: set[str], flow_name: str) -> int:
+    """Return the total route budget consumed by this flow from labels."""
+    prefix = f"{ROUTE_BUDGET_LABEL_PREFIX}{flow_name}:"
+    for label in labels:
+        if label.startswith(prefix):
+            try:
+                return int(label[len(prefix):])
+            except ValueError:
+                pass
+    return 0
+
+
 def _is_manual_trigger(agent_def: "AgentDef", labels: set[str]) -> bool:
     """True if a person applied {agent}:requested.
 
@@ -2698,10 +2726,12 @@ def _handle_outcome_route(
 ) -> set[str]:
     """Execute the routing action for a matched outcome_key on a :review result.
 
-    Clears the routing step's :review label, clears also_clear steps' :complete
-    and gate labels, applies {target}:requested and outcome-routed:pending, and
-    posts an artefact comment whose heading combines the outcome key and routing
-    step name and whose body is the routing step's summary.
+    Checks per-route cycle limit (route.max_cycles) and per-flow route_budget
+    before routing. When either limit is reached the routing step stays at
+    :review with a human-readable comment. Otherwise clears the routing step's
+    :review, clears also_clear steps' :complete and gate labels, applies
+    {target}:requested and outcome-routed:pending, increments both counters,
+    and posts an artefact comment.
 
     Returns the updated in-memory label set.
     """
@@ -2714,9 +2744,76 @@ def _handle_outcome_route(
         )
         return labels
 
+    # Check per-route cycle limit.
+    max_cycles = int(route.get("max_cycles", 1))
+    step_key = agent_def.label_key
+    current_cycle = _get_route_cycle_count(labels, step_key, outcome_key)
+    next_cycle = current_cycle + 1
+    if next_cycle > max_cycles:
+        log.info(
+            "  ROUTE   %-38s  outcome_key=%r cycle %d/%d — halting at :review",
+            agent_def.agent, outcome_key, current_cycle, max_cycles,
+        )
+        cycle_counter_label = (
+            f"{ROUTE_CYCLE_LABEL_PREFIX}{step_key}.{outcome_key}:{current_cycle}"
+        )
+        try:
+            gh.post_comment(
+                work_item.number,
+                (
+                    f"**Route `{outcome_key}` reached {current_cycle} cycle(s) of {max_cycles} "
+                    f"— human review required.**\n\n"
+                    f"`{agent_def.agent}` has fired route `{outcome_key}` "
+                    f"{current_cycle} time(s). Please fix the underlying issue that causes "
+                    f"route `{outcome_key}` to be returned, then remove the "
+                    f"`{agent_def.review_label}` label to re-trigger. "
+                    f"If the same outcome is returned again the route will halt here again. "
+                    f"To reset the cycle counter without fixing the root cause, also remove "
+                    f"the `{cycle_counter_label}` label before re-triggering."
+                ),
+            )
+        except Exception as exc:
+            log.warning(
+                "could not post route-cycle-limit comment on #%d: %s", work_item.number, exc
+            )
+        return labels
+
+    # Check per-flow route budget.
+    flow_route_budget = agent_def.flow_route_budget
+    budget_spent = _get_route_budget_spent(labels, agent_def.flow)
+    if budget_spent + 1 > flow_route_budget:
+        log.info(
+            "  ROUTE   %-38s  flow route_budget %d spent — halting at :review",
+            agent_def.agent, flow_route_budget,
+        )
+        budget_counter_label = (
+            f"{ROUTE_BUDGET_LABEL_PREFIX}{agent_def.flow}:{budget_spent}"
+        )
+        try:
+            gh.post_comment(
+                work_item.number,
+                (
+                    f"**Flow route budget of {flow_route_budget} spent "
+                    f"— human review required.**\n\n"
+                    f"The `{agent_def.flow}` flow has exhausted its `route_budget` of "
+                    f"{flow_route_budget} routing transition(s). Please fix the underlying "
+                    f"issue causing repeated routing before re-triggering. "
+                    f"Remove the `{agent_def.review_label}` label to re-trigger once resolved. "
+                    f"If routing continues to cycle the flow will halt here again. "
+                    f"To reset the budget counter without fixing the root cause, also remove "
+                    f"the `{budget_counter_label}` label before re-triggering."
+                ),
+            )
+        except Exception as exc:
+            log.warning(
+                "could not post route-budget-spent comment on #%d: %s", work_item.number, exc
+            )
+        return labels
+
     log.info(
-        "  ROUTE   %-38s  outcome_key=%r -> %s",
+        "  ROUTE   %-38s  outcome_key=%r -> %s (cycle %d/%d, budget %d/%d)",
         agent_def.agent, outcome_key, re_invoke_name,
+        next_cycle, max_cycles, budget_spent + 1, flow_route_budget,
     )
 
     # Apply {target}:requested first. If this fails the routing step's :review
@@ -2784,6 +2881,52 @@ def _handle_outcome_route(
                     "could not remove gate label %s on #%d: %s",
                     also_def.human_gate_label, work_item.number, exc,
                 )
+
+    # Increment route cycle counter label for this (step, key) pair.
+    old_cycle_label = f"{ROUTE_CYCLE_LABEL_PREFIX}{step_key}.{outcome_key}:{current_cycle}"
+    new_cycle_label = f"{ROUTE_CYCLE_LABEL_PREFIX}{step_key}.{outcome_key}:{next_cycle}"
+    # Apply the new counter first and drop the old one only once it is in place,
+    # so a failed add leaves the old counter on the item instead of resetting it.
+    try:
+        gh.add_label(work_item.number, new_cycle_label)
+        labels.add(new_cycle_label)
+        added = True
+    except Exception as exc:
+        added = False
+        log.warning(
+            "could not apply %s on #%d: %s", new_cycle_label, work_item.number, exc
+        )
+    if added and current_cycle > 0 and old_cycle_label in labels:
+        try:
+            gh.remove_label(work_item.number, old_cycle_label)
+        except Exception as exc:
+            log.warning(
+                "could not remove %s on #%d: %s", old_cycle_label, work_item.number, exc
+            )
+        labels.discard(old_cycle_label)
+
+    # Increment flow route budget label.
+    old_budget_label = f"{ROUTE_BUDGET_LABEL_PREFIX}{agent_def.flow}:{budget_spent}"
+    new_budget_label = f"{ROUTE_BUDGET_LABEL_PREFIX}{agent_def.flow}:{budget_spent + 1}"
+    # Apply the new counter first and drop the old one only once it is in place,
+    # so a failed add leaves the old counter on the item instead of resetting it.
+    try:
+        gh.add_label(work_item.number, new_budget_label)
+        labels.add(new_budget_label)
+        added = True
+    except Exception as exc:
+        added = False
+        log.warning(
+            "could not apply %s on #%d: %s", new_budget_label, work_item.number, exc
+        )
+    if added and budget_spent > 0 and old_budget_label in labels:
+        try:
+            gh.remove_label(work_item.number, old_budget_label)
+        except Exception as exc:
+            log.warning(
+                "could not remove %s on #%d: %s", old_budget_label, work_item.number, exc
+            )
+        labels.discard(old_budget_label)
 
     # Post artefact comment: heading = "{outcome_key} -- {routing_step_name}", body = summary
     artefact_body = (

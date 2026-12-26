@@ -741,3 +741,52 @@ class TestRoutingConfig:
             if "outcomes" in "/".join(str(p) for p in e.absolute_path)
         ]
         assert len(outcomes_errors) >= 1
+
+    # Scenario: step declaring outcomes with routes AND review_loop is rejected (RV-002)
+    def test_outcomes_with_route_and_review_loop_is_rejected(self):
+        """A step must not declare both an outcomes route and review_loop."""
+        pipeline = _two_step_pipeline(
+            step_b_overrides={
+                "outcomes": [
+                    {
+                        "key": "needs-rework",
+                        "route": {"re_invoke": "03_execute/builder", "max_cycles": 2},
+                    }
+                ],
+                "review_loop": {
+                    "re_invoke": "03_execute/builder",
+                    "max_cycles": 3,
+                },
+            }
+        )
+        errors = validate_routing_config(pipeline)
+        assert len(errors) == 1
+        assert "mutually exclusive" in errors[0]
+        assert "03_execute/reviewer" in errors[0]
+
+    def test_outcomes_route_without_review_loop_is_accepted(self):
+        """A step with outcomes routes but no review_loop passes validation."""
+        pipeline = _two_step_pipeline(
+            step_b_overrides={
+                "outcomes": [
+                    {
+                        "key": "needs-rework",
+                        "route": {"re_invoke": "03_execute/builder", "max_cycles": 2},
+                    }
+                ],
+            }
+        )
+        assert validate_routing_config(pipeline) == []
+
+    def test_outcomes_key_only_with_review_loop_is_accepted(self):
+        """A step with outcome keys (no routes) may also declare review_loop."""
+        pipeline = _two_step_pipeline(
+            step_b_overrides={
+                "outcomes": [{"key": "approved"}],
+                "review_loop": {
+                    "re_invoke": "03_execute/builder",
+                    "max_cycles": 3,
+                },
+            }
+        )
+        assert validate_routing_config(pipeline) == []

@@ -1,9 +1,10 @@
-"""Tests for outcome-keyed routing (issue #886 sub-issue 2/#983).
+"""Tests for outcome-keyed routing (issue #886 sub-issue 2/#983 and #984).
 
 Covers _read_step_result outcome_key validation, _find_route_for_outcome_key,
 _is_outcome_route_target, _handle_outcome_route label changes and artefact
-comment, prompt injection of AI_AGILE_ROUTING_REASON, and _apply_result
-routing dispatch vs. the existing review_loop path.
+comment, prompt injection of AI_AGILE_ROUTING_REASON, _apply_result
+routing dispatch vs. the existing review_loop path, per-route cycle counters,
+and per-flow route_budget enforcement.
 
 Gherkin scenarios traced:
   - unknown_outcome_key_is_rejected_as_malformed_with_the_key_named_in_the_error
@@ -12,6 +13,8 @@ Gherkin scenarios traced:
   - routed_target_runs_in_review_mode_with_routing_reason_in_its_prompt
   - result_with_no_outcome_key_follows_existing_review_loop_path_unchanged
   - headless_and_interactive_result_paths_produce_the_same_outcome_for_a_routed_result
+  - max_cycles_limit_halts_route_and_leaves_step_under_review (issue #984)
+  - route_budget_exhaustion_halts_routing_and_leaves_routing_step_under_review (issue #984)
 """
 import sys, os
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "pipeline"))
@@ -26,10 +29,14 @@ from pipeline_orchestrator import (
     AgentDef, AgentRunResult, StepResult, WorkItem,
     STATUS_COMPLETE, STATUS_REVIEW, STATUS_BLOCKED, STATUS_REQUESTED,
     OUTCOME_ROUTED_PENDING_LABEL,
+    ROUTE_CYCLE_LABEL_PREFIX,
+    ROUTE_BUDGET_LABEL_PREFIX,
     _read_step_result,
     _find_route_for_outcome_key,
     _is_outcome_route_target,
     _handle_outcome_route,
+    _get_route_cycle_count,
+    _get_route_budget_spent,
     _resolve_agent_invocation,
     _resolve_applied_status,
     _apply_result,
@@ -593,3 +600,467 @@ class TestResolveAppliedStatusOutcomes:
         result = _resolve_applied_status(step, self._wi(), STATUS_REVIEW, gh, step_result=step_result)
 
         assert result == STATUS_BLOCKED
+
+
+# ---------------------------------------------------------------------------
+# _get_route_cycle_count and _get_route_budget_spent
+# ---------------------------------------------------------------------------
+
+class TestGetRouteCycleCount:
+    def test_no_labels_returns_zero(self):
+        assert _get_route_cycle_count(set(), "merge-conflict", "conflict-in-code") == 0
+
+    def test_matching_label_returns_count(self):
+        label = f"{ROUTE_CYCLE_LABEL_PREFIX}merge-conflict.conflict-in-code:2"
+        assert _get_route_cycle_count({label}, "merge-conflict", "conflict-in-code") == 2
+
+    def test_unrelated_label_ignored(self):
+        label = f"{ROUTE_CYCLE_LABEL_PREFIX}other-step.other-key:5"
+        assert _get_route_cycle_count({label}, "merge-conflict", "conflict-in-code") == 0
+
+    def test_malformed_count_ignored(self):
+        label = f"{ROUTE_CYCLE_LABEL_PREFIX}merge-conflict.conflict-in-code:notanumber"
+        assert _get_route_cycle_count({label}, "merge-conflict", "conflict-in-code") == 0
+
+
+class TestGetRouteBudgetSpent:
+    def test_no_labels_returns_zero(self):
+        assert _get_route_budget_spent(set(), "standard-delivery") == 0
+
+    def test_matching_label_returns_count(self):
+        label = f"{ROUTE_BUDGET_LABEL_PREFIX}standard-delivery:4"
+        assert _get_route_budget_spent({label}, "standard-delivery") == 4
+
+    def test_different_flow_ignored(self):
+        label = f"{ROUTE_BUDGET_LABEL_PREFIX}other-flow:3"
+        assert _get_route_budget_spent({label}, "standard-delivery") == 0
+
+    def test_malformed_count_ignored(self):
+        label = f"{ROUTE_BUDGET_LABEL_PREFIX}standard-delivery:bad"
+        assert _get_route_budget_spent({label}, "standard-delivery") == 0
+
+
+# ---------------------------------------------------------------------------
+# _handle_outcome_route -- cycle counter and budget enforcement (issue #984)
+# ---------------------------------------------------------------------------
+
+class TestHandleOutcomeRouteCycleLimit:
+    """Scenario: Max-cycles limit halts route and leaves step under review."""
+
+    def _routing_step(self, max_cycles=3, flow="standard-delivery", route_budget=10):
+        return _make_agent_def(
+            "03_execute/merge-conflict",
+            flow=flow,
+            flow_route_budget=route_budget,
+            outcomes=[{
+                "key": "quality",
+                "route": {"re_invoke": "03_execute/coder", "max_cycles": max_cycles},
+            }],
+        )
+
+    def _coder_def(self):
+        return _make_agent_def("03_execute/coder")
+
+    def test_max_cycles_exceeded_leaves_review_label_intact(self):
+        """Scenario: reaching max_cycles leaves routing step at :review."""
+        routing = self._routing_step(max_cycles=3)
+        coder = self._coder_def()
+        wi = _make_work_item()
+        gh = MagicMock()
+        pipeline_map = {coder.agent: coder}
+        route = {"re_invoke": "03_execute/coder", "max_cycles": 3}
+        # Simulate 3 prior cycles: label shows count 3
+        cycle_label = f"{ROUTE_CYCLE_LABEL_PREFIX}merge-conflict.quality:3"
+        labels = {routing.review_label, cycle_label}
+
+        result = _handle_outcome_route(
+            gh, routing, wi, labels, pipeline_map,
+            route, "quality", "still failing",
+        )
+
+        # :review must remain
+        assert routing.review_label in result
+        # target :requested must NOT have been applied
+        add_calls = [c[0][1] for c in gh.add_label.call_args_list]
+        assert coder.status_label(STATUS_REQUESTED) not in add_calls
+
+    def test_max_cycles_exceeded_posts_comment_naming_route_and_count(self):
+        """Comment names the route key and actual fire count (current_cycle, not next_cycle)."""
+        routing = self._routing_step(max_cycles=2)
+        coder = self._coder_def()
+        wi = _make_work_item()
+        gh = MagicMock()
+        pipeline_map = {coder.agent: coder}
+        route = {"re_invoke": "03_execute/coder", "max_cycles": 2}
+        # current_cycle=2 means it has fired 2 times; max_cycles=2 so next would be 3 > 2 => halt
+        cycle_label = f"{ROUTE_CYCLE_LABEL_PREFIX}merge-conflict.quality:2"
+        labels = {routing.review_label, cycle_label}
+
+        _handle_outcome_route(
+            gh, routing, wi, labels, pipeline_map,
+            route, "quality", "summary",
+        )
+
+        comment_bodies = [str(c) for c in gh.post_comment.call_args_list]
+        # Comment must name the route key
+        assert any("quality" in b for b in comment_bodies)
+        # Comment must mention current_cycle=2 (the actual fire count), not 3 (next_cycle)
+        assert any("2 cycle(s) of 2" in b for b in comment_bodies), (
+            "comment should say '2 cycle(s) of 2' naming current_cycle not next_cycle"
+        )
+        assert not any("3 cycle(s)" in b for b in comment_bodies), (
+            "comment must not use next_cycle=3; that overstates the fire count"
+        )
+
+    def test_within_max_cycles_routes_normally(self):
+        """Below max_cycles, routing fires and :requested is applied."""
+        routing = self._routing_step(max_cycles=3)
+        coder = self._coder_def()
+        wi = _make_work_item()
+        gh = MagicMock()
+        pipeline_map = {coder.agent: coder}
+        route = {"re_invoke": "03_execute/coder", "max_cycles": 3}
+        cycle_label = f"{ROUTE_CYCLE_LABEL_PREFIX}merge-conflict.quality:1"
+        labels = {routing.review_label, cycle_label}
+
+        result = _handle_outcome_route(
+            gh, routing, wi, labels, pipeline_map,
+            route, "quality", "summary",
+        )
+
+        add_calls = [c[0][1] for c in gh.add_label.call_args_list]
+        assert coder.status_label(STATUS_REQUESTED) in add_calls
+
+    def test_within_max_cycles_increments_cycle_counter_label(self):
+        """Successful route increments the route-cycle label for the (step, key) pair."""
+        routing = self._routing_step(max_cycles=3)
+        coder = self._coder_def()
+        wi = _make_work_item()
+        gh = MagicMock()
+        pipeline_map = {coder.agent: coder}
+        route = {"re_invoke": "03_execute/coder", "max_cycles": 3}
+        # Current cycle count is 1
+        cycle_label = f"{ROUTE_CYCLE_LABEL_PREFIX}merge-conflict.quality:1"
+        labels = {routing.review_label, cycle_label}
+
+        result = _handle_outcome_route(
+            gh, routing, wi, labels, pipeline_map,
+            route, "quality", "summary",
+        )
+
+        new_cycle_label = f"{ROUTE_CYCLE_LABEL_PREFIX}merge-conflict.quality:2"
+        add_calls = [c[0][1] for c in gh.add_label.call_args_list]
+        assert new_cycle_label in add_calls
+        assert new_cycle_label in result
+
+    def test_first_route_sets_cycle_counter_to_one(self):
+        """First route (no prior label) sets cycle counter to 1."""
+        routing = self._routing_step(max_cycles=3)
+        coder = self._coder_def()
+        wi = _make_work_item()
+        gh = MagicMock()
+        pipeline_map = {coder.agent: coder}
+        route = {"re_invoke": "03_execute/coder", "max_cycles": 3}
+        labels = {routing.review_label}
+
+        result = _handle_outcome_route(
+            gh, routing, wi, labels, pipeline_map,
+            route, "quality", "summary",
+        )
+
+        cycle_label_1 = f"{ROUTE_CYCLE_LABEL_PREFIX}merge-conflict.quality:1"
+        add_calls = [c[0][1] for c in gh.add_label.call_args_list]
+        assert cycle_label_1 in add_calls
+
+    def test_old_cycle_label_discarded_even_if_remove_label_raises(self):
+        """Old cycle counter label is removed from in-memory set even when remove_label API fails."""
+        routing = self._routing_step(max_cycles=3)
+        coder = self._coder_def()
+        wi = _make_work_item()
+        gh = MagicMock()
+        # remove_label raises on the old cycle label
+        old_cycle_label = f"{ROUTE_CYCLE_LABEL_PREFIX}merge-conflict.quality:1"
+        gh.remove_label.side_effect = lambda number, lbl: (_ for _ in ()).throw(
+            Exception("API error")
+        ) if lbl == old_cycle_label else None
+        pipeline_map = {coder.agent: coder}
+        route = {"re_invoke": "03_execute/coder", "max_cycles": 3}
+        labels = {routing.review_label, old_cycle_label}
+
+        result = _handle_outcome_route(
+            gh, routing, wi, labels, pipeline_map,
+            route, "quality", "summary",
+        )
+
+        # Old label must be discarded from the in-memory set despite the API error
+        assert old_cycle_label not in result, (
+            "stale old_cycle_label must be discarded from labels even when remove_label fails"
+        )
+
+    def test_failed_add_keeps_old_cycle_label(self):
+        """If applying the new cycle counter fails, the old one is kept so the count is not reset."""
+        routing = self._routing_step(max_cycles=3)
+        coder = self._coder_def()
+        wi = _make_work_item()
+        gh = MagicMock()
+        old_cycle_label = f"{ROUTE_CYCLE_LABEL_PREFIX}merge-conflict.quality:1"
+        new_cycle_label = f"{ROUTE_CYCLE_LABEL_PREFIX}merge-conflict.quality:2"
+        gh.add_label.side_effect = lambda number, lbl: (_ for _ in ()).throw(
+            Exception("API error")
+        ) if lbl == new_cycle_label else None
+        pipeline_map = {coder.agent: coder}
+        route = {"re_invoke": "03_execute/coder", "max_cycles": 3}
+        labels = {routing.review_label, old_cycle_label}
+
+        result = _handle_outcome_route(
+            gh, routing, wi, labels, pipeline_map,
+            route, "quality", "summary",
+        )
+
+        removed = [c[0][1] for c in gh.remove_label.call_args_list]
+        assert old_cycle_label not in removed, "old cycle label must not be removed when the add failed"
+        assert old_cycle_label in result, "old cycle label must stay in the returned label set"
+
+    def test_failed_add_keeps_old_budget_label(self):
+        """If applying the new budget counter fails, the old one is kept so the spend is not reset."""
+        routing = self._routing_step(max_cycles=3)
+        coder = self._coder_def()
+        wi = _make_work_item()
+        gh = MagicMock()
+        old_budget_label = f"{ROUTE_BUDGET_LABEL_PREFIX}{routing.flow}:1"
+        new_budget_label = f"{ROUTE_BUDGET_LABEL_PREFIX}{routing.flow}:2"
+        gh.add_label.side_effect = lambda number, lbl: (_ for _ in ()).throw(
+            Exception("API error")
+        ) if lbl == new_budget_label else None
+        pipeline_map = {coder.agent: coder}
+        route = {"re_invoke": "03_execute/coder", "max_cycles": 3}
+        labels = {routing.review_label, old_budget_label}
+
+        result = _handle_outcome_route(
+            gh, routing, wi, labels, pipeline_map,
+            route, "quality", "summary",
+        )
+
+        removed = [c[0][1] for c in gh.remove_label.call_args_list]
+        assert old_budget_label not in removed, "old budget label must not be removed when the add failed"
+        assert old_budget_label in result, "old budget label must stay in the returned label set"
+
+    def test_halt_comment_names_counter_label_for_reset(self):
+        """Cycle-limit halt comment names the counter label the operator must remove to reset."""
+        routing = self._routing_step(max_cycles=2)
+        coder = self._coder_def()
+        wi = _make_work_item()
+        gh = MagicMock()
+        pipeline_map = {coder.agent: coder}
+        route = {"re_invoke": "03_execute/coder", "max_cycles": 2}
+        cycle_label = f"{ROUTE_CYCLE_LABEL_PREFIX}merge-conflict.quality:2"
+        labels = {routing.review_label, cycle_label}
+
+        _handle_outcome_route(
+            gh, routing, wi, labels, pipeline_map,
+            route, "quality", "summary",
+        )
+
+        comment_bodies = [str(c) for c in gh.post_comment.call_args_list]
+        assert any("route-cycle:" in b for b in comment_bodies), (
+            "halt comment should name the counter label so operator knows what to remove"
+        )
+        assert any("fix" in b.lower() or "underlying" in b.lower() for b in comment_bodies), (
+            "halt comment should guide operator to fix the underlying issue"
+        )
+
+
+class TestHandleOutcomeRouteFlowBudget:
+    """Scenario: Route budget exhaustion halts routing and leaves routing step under review."""
+
+    def _routing_step(self, max_cycles=3, flow="standard-delivery", route_budget=5):
+        return _make_agent_def(
+            "03_execute/merge-conflict",
+            flow=flow,
+            flow_route_budget=route_budget,
+            outcomes=[{
+                "key": "quality",
+                "route": {"re_invoke": "03_execute/coder", "max_cycles": max_cycles},
+            }],
+        )
+
+    def _coder_def(self):
+        return _make_agent_def("03_execute/coder")
+
+    def test_budget_exhausted_leaves_review_label_intact(self):
+        """Scenario: reaching route_budget leaves routing step at :review."""
+        routing = self._routing_step(route_budget=5)
+        coder = self._coder_def()
+        wi = _make_work_item()
+        gh = MagicMock()
+        pipeline_map = {coder.agent: coder}
+        route = {"re_invoke": "03_execute/coder", "max_cycles": 10}
+        # Simulate budget fully spent: 5 of 5 used
+        budget_label = f"{ROUTE_BUDGET_LABEL_PREFIX}standard-delivery:5"
+        labels = {routing.review_label, budget_label}
+
+        result = _handle_outcome_route(
+            gh, routing, wi, labels, pipeline_map,
+            route, "quality", "summary",
+        )
+
+        # :review must remain
+        assert routing.review_label in result
+        # target :requested must NOT have been applied
+        add_calls = [c[0][1] for c in gh.add_label.call_args_list]
+        assert coder.status_label(STATUS_REQUESTED) not in add_calls
+
+    def test_budget_exhausted_posts_comment_stating_budget_spent(self):
+        """Comment states the route budget was spent when budget is exhausted."""
+        routing = self._routing_step(route_budget=5)
+        coder = self._coder_def()
+        wi = _make_work_item()
+        gh = MagicMock()
+        pipeline_map = {coder.agent: coder}
+        route = {"re_invoke": "03_execute/coder", "max_cycles": 10}
+        budget_label = f"{ROUTE_BUDGET_LABEL_PREFIX}standard-delivery:5"
+        labels = {routing.review_label, budget_label}
+
+        _handle_outcome_route(
+            gh, routing, wi, labels, pipeline_map,
+            route, "quality", "summary",
+        )
+
+        comment_bodies = [str(c) for c in gh.post_comment.call_args_list]
+        # Comment must name the budget value
+        assert any("5" in b for b in comment_bodies)
+        # Comment must indicate budget was spent
+        assert any("budget" in b.lower() for b in comment_bodies)
+
+    def test_within_budget_routes_normally(self):
+        """Below route_budget, routing fires normally."""
+        routing = self._routing_step(route_budget=5)
+        coder = self._coder_def()
+        wi = _make_work_item()
+        gh = MagicMock()
+        pipeline_map = {coder.agent: coder}
+        route = {"re_invoke": "03_execute/coder", "max_cycles": 10}
+        # 4 of 5 used
+        budget_label = f"{ROUTE_BUDGET_LABEL_PREFIX}standard-delivery:4"
+        labels = {routing.review_label, budget_label}
+
+        result = _handle_outcome_route(
+            gh, routing, wi, labels, pipeline_map,
+            route, "quality", "summary",
+        )
+
+        add_calls = [c[0][1] for c in gh.add_label.call_args_list]
+        assert coder.status_label(STATUS_REQUESTED) in add_calls
+
+    def test_within_budget_increments_budget_label(self):
+        """Successful route increments the route-budget-spent label for the flow."""
+        routing = self._routing_step(route_budget=5)
+        coder = self._coder_def()
+        wi = _make_work_item()
+        gh = MagicMock()
+        pipeline_map = {coder.agent: coder}
+        route = {"re_invoke": "03_execute/coder", "max_cycles": 10}
+        # 3 of 5 used
+        budget_label = f"{ROUTE_BUDGET_LABEL_PREFIX}standard-delivery:3"
+        labels = {routing.review_label, budget_label}
+
+        result = _handle_outcome_route(
+            gh, routing, wi, labels, pipeline_map,
+            route, "quality", "summary",
+        )
+
+        new_budget_label = f"{ROUTE_BUDGET_LABEL_PREFIX}standard-delivery:4"
+        add_calls = [c[0][1] for c in gh.add_label.call_args_list]
+        assert new_budget_label in add_calls
+        assert new_budget_label in result
+
+    def test_first_route_sets_budget_to_one(self):
+        """First route (no prior budget label) sets budget spent to 1."""
+        routing = self._routing_step(route_budget=5)
+        coder = self._coder_def()
+        wi = _make_work_item()
+        gh = MagicMock()
+        pipeline_map = {coder.agent: coder}
+        route = {"re_invoke": "03_execute/coder", "max_cycles": 10}
+        labels = {routing.review_label}
+
+        result = _handle_outcome_route(
+            gh, routing, wi, labels, pipeline_map,
+            route, "quality", "summary",
+        )
+
+        budget_label_1 = f"{ROUTE_BUDGET_LABEL_PREFIX}standard-delivery:1"
+        add_calls = [c[0][1] for c in gh.add_label.call_args_list]
+        assert budget_label_1 in add_calls
+
+    def test_cycle_limit_checked_before_budget(self):
+        """Cycle limit is checked before budget; cycle-limit comment is posted when both would trigger."""
+        routing = self._routing_step(max_cycles=1, route_budget=5)
+        coder = self._coder_def()
+        wi = _make_work_item()
+        gh = MagicMock()
+        pipeline_map = {coder.agent: coder}
+        route = {"re_invoke": "03_execute/coder", "max_cycles": 1}
+        # Both limits would trigger: cycle at max (1), budget at 4 of 5
+        cycle_label = f"{ROUTE_CYCLE_LABEL_PREFIX}merge-conflict.quality:1"
+        budget_label = f"{ROUTE_BUDGET_LABEL_PREFIX}standard-delivery:4"
+        labels = {routing.review_label, cycle_label, budget_label}
+
+        _handle_outcome_route(
+            gh, routing, wi, labels, pipeline_map,
+            route, "quality", "summary",
+        )
+
+        # Only one halting comment should be posted (cycle limit wins)
+        assert gh.post_comment.call_count == 1
+        comment_body = str(gh.post_comment.call_args[0][1])
+        # Cycle limit comment names the route key
+        assert "quality" in comment_body
+
+    def test_old_budget_label_discarded_even_if_remove_label_raises(self):
+        """Old budget counter label is removed from in-memory set even when remove_label API fails."""
+        routing = self._routing_step(route_budget=5)
+        coder = self._coder_def()
+        wi = _make_work_item()
+        gh = MagicMock()
+        old_budget_label = f"{ROUTE_BUDGET_LABEL_PREFIX}standard-delivery:3"
+        gh.remove_label.side_effect = lambda number, lbl: (_ for _ in ()).throw(
+            Exception("API error")
+        ) if lbl == old_budget_label else None
+        pipeline_map = {coder.agent: coder}
+        route = {"re_invoke": "03_execute/coder", "max_cycles": 10}
+        labels = {routing.review_label, old_budget_label}
+
+        result = _handle_outcome_route(
+            gh, routing, wi, labels, pipeline_map,
+            route, "quality", "summary",
+        )
+
+        # Old label must be discarded from the in-memory set despite the API error
+        assert old_budget_label not in result, (
+            "stale old_budget_label must be discarded from labels even when remove_label fails"
+        )
+
+    def test_budget_halt_comment_names_counter_label_for_reset(self):
+        """Budget-exhaustion halt comment names the counter label the operator must remove to reset."""
+        routing = self._routing_step(route_budget=5)
+        coder = self._coder_def()
+        wi = _make_work_item()
+        gh = MagicMock()
+        pipeline_map = {coder.agent: coder}
+        route = {"re_invoke": "03_execute/coder", "max_cycles": 10}
+        budget_label = f"{ROUTE_BUDGET_LABEL_PREFIX}standard-delivery:5"
+        labels = {routing.review_label, budget_label}
+
+        _handle_outcome_route(
+            gh, routing, wi, labels, pipeline_map,
+            route, "quality", "summary",
+        )
+
+        comment_bodies = [str(c) for c in gh.post_comment.call_args_list]
+        assert any("route-budget-spent:" in b for b in comment_bodies), (
+            "halt comment should name the budget counter label so operator knows what to remove"
+        )
+        assert any("fix" in b.lower() or "underlying" in b.lower() for b in comment_bodies), (
+            "halt comment should guide operator to fix the underlying issue"
+        )
