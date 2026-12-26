@@ -201,6 +201,14 @@
           }
         },
 
+        "route_budget": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 30,
+          "default": 10,
+          "description": "Maximum total outcome-keyed routing transitions across all outcome routes in this flow's steps. When reached, the routing step stays at :review with a comment that a person can clear. Absent means 10. Range 1-30 enforced by validate.py."
+        },
+
         "steps": {
           "type": "array",
           "minItems": 1,
@@ -429,6 +437,46 @@
               "items": { "type": "string" },
               "uniqueItems": true,
               "description": "Other steps whose complete label is also cleared when the loop fires, so intermediate steps re-run."
+            }
+          }
+        },
+
+        "outcomes": {
+          "type": "array",
+          "description": "Declared outcome entries for outcome-keyed routing. When a step returns review with an outcome_key matching one of these entries, the orchestrator routes immediately to the declared re_invoke target. Each (step, key) route is governed by max_cycles; the flow's route_budget caps total routing transitions. A step declaring outcomes with routes must not also declare review_loop.",
+          "items": {
+            "type": "object",
+            "required": ["key"],
+            "additionalProperties": false,
+            "properties": {
+              "key": {
+                "type": "string",
+                "description": "The outcome_key value that triggers this entry. Must be unique within the step's outcomes list."
+              },
+              "route": {
+                "type": "object",
+                "description": "Routing configuration that re-invokes an earlier step when this outcome fires.",
+                "required": ["re_invoke", "max_cycles"],
+                "additionalProperties": false,
+                "properties": {
+                  "re_invoke": {
+                    "type": "string",
+                    "description": "The step to re-invoke. Must be an earlier step in the same flow (enforced by validate.py)."
+                  },
+                  "max_cycles": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 10,
+                    "description": "Maximum times this (step, key) route may fire before the routing step is left at :review for human intervention."
+                  },
+                  "also_clear": {
+                    "type": "array",
+                    "items": { "type": "string" },
+                    "uniqueItems": true,
+                    "description": "Other steps whose complete and gate labels are also cleared when the route fires."
+                  }
+                }
+              }
             }
           }
         },

@@ -13,7 +13,7 @@ Labels take the form `{agent-name}:{status}`.
 
 | Status | Meaning | Terminal | Blocks | Needs a human | Cleared by |
 |---|---|---|---|---|---|
-| `:requested` | A human (or upstream automation) has explicitly requested this agent to run on this item. The orchestrator will pick it up on its next tick, apply :wip, remove :requested, and invoke the agent. Useful as a manual ad-hoc trigger for agents that are not in the standard dependency chain. | no | no | no | orchestrator |
+| `:requested` | A human (or upstream automation) has explicitly requested this agent to run on this item. Also applied by the orchestrator itself when outcome-keyed routing fires: the routing step emits a matching outcome_key and the orchestrator applies {target}:requested to trigger the target step. The orchestrator will pick it up on its next tick, apply :wip, remove :requested, and invoke the agent. Useful as a manual ad-hoc trigger for agents that are not in the standard dependency chain. | no | no | no | orchestrator |
 | `:wip` | Agent is actively running. Applied by the orchestrator at the moment the agent is invoked. Removed and replaced with the outcome status when the agent finishes. | no | yes | no | orchestrator |
 | `:complete` | Agent completed its work successfully. All automated checks passed. If the agent has a human_gate_label configured, the pipeline still waits for that gate before the next agent fires. A :complete records the subject its conclusion was reached against. When that subject is no longer the current one the record is superseded, not wrong, and the step runs again and replaces it -- the step correcting itself, which needs no permission. A record naming no subject is never treated as superseded. | yes | no | no | the owning step, when the subject its record named is no longer the current one; otherwise a human correcting a record that is wrong |
 | `:review` | Agent has completed its automated work and is explicitly requesting formal human review and approval before the pipeline advances. Used when the agent produces an artefact (PRD, design doc, test spec, build plan) that must be read and signed off by a person. Distinct from human_gate_label in pipeline.json -- this is raised by the agent itself, not pre-configured. | no | yes | yes | orchestrator (on gate-label application) or human (removes label to reject) |
@@ -28,7 +28,7 @@ Labels take the form `{agent-name}:{status}`.
 
 | Status | Set by | Behaviour |
 |---|---|---|
-| `:requested` | human | Treat as an eligible trigger regardless of the agent's configured trigger conditions. Apply :wip and invoke the agent. |
+| `:requested` | human or orchestrator (on outcome-keyed route) | Treat as an eligible trigger regardless of the agent's configured trigger conditions. Apply :wip and invoke the agent. |
 | `:wip` | orchestrator | Skip -- another process is already handling this agent on this item. Do not trigger again. |
 | `:complete` | orchestrator | Treat as a satisfied dependency for downstream agents. Before skipping a completed step, compare the subject its last closing record named against the current one; re-run the step when both are established and they differ. Not being able to establish either is not evidence of staleness -- leave the record alone. |
 | `:review` | orchestrator | Halt pipeline for this item. Do not trigger any further agents until the label is removed by a human. |
