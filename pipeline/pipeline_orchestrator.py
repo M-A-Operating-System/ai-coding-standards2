@@ -766,6 +766,7 @@ def load_pipeline(path: Path) -> tuple[list[AgentDef], list[str]]:
             + _resolve_pattern_groups(
                 _defaults.get("deny_groups"), _entitlement_groups, "defaults.deny_groups"
             )
+            + _deny_patterns_for_path_rules(_defaults.get("path_rules") or [])
         ))
         for _agent in agents:
             _agent.denied_tools = list(dict.fromkeys(

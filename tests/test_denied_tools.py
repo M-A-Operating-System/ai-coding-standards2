@@ -227,6 +227,7 @@ def _load_from_raw(raw):
     _default_denied = list(dict.fromkeys(
         po._coerce_tools(defaults.get("deniedTools"))
         + po._resolve_pattern_groups(defaults.get("deny_groups"), entitlement_groups, "defaults.deny_groups")
+        + po._deny_patterns_for_path_rules(defaults.get("path_rules") or [])
     ))
     for _agent in agents:
         _agent.denied_tools = list(dict.fromkeys(_default_denied + _agent.denied_tools))
@@ -1008,3 +1009,80 @@ def test_deny_patterns_for_path_rules_mixed_access_no_duplicates():
 
     # no duplicates
     assert len(patterns) == len(set(patterns))
+
+
+def test_step_with_both_denied_tools_and_path_rules_produces_union():
+    """A step that declares both deniedTools and path_rules gets the deduplicated union.
+
+    RV-003: verifies that the _steps_from_flows integration correctly merges
+    path_rules-derived patterns with literal deniedTools in a single step.
+    """
+    raw = {
+        "budgets": {"max_turns": 10, "max_wall_seconds": 60},
+        "defaults": {"extra_allowedTools": []},
+        "flows": {
+            "test-flow": {
+                "description": "d",
+                "trigger": {"kind": "issue"},
+                "steps": [
+                    {
+                        "agent": "03_execute/coder",
+                        "phase": "03_execute",
+                        "trigger": {"label": "create-pr:complete"},
+                        "dependencies": [],
+                        "human_gate_after": False,
+                        "description": "d",
+                        "expected_effect": {"commits": True},
+                        "deniedTools": ["Bash(git push --force*)"],
+                        "path_rules": [{"glob": "standards/**", "access": "read"}],
+                    }
+                ],
+            }
+        },
+    }
+    agents, _ = _load_from_raw(raw)
+    coder = next(a for a in agents if a.agent == "03_execute/coder")
+    assert "Bash(git push --force*)" in coder.denied_tools
+    assert "Edit(*standards/**)" in coder.denied_tools
+    assert "Write(*standards/**)" in coder.denied_tools
+    assert coder.denied_tools.count("Bash(git push --force*)") == 1
+    assert coder.denied_tools.count("Edit(*standards/**)") == 1
+
+
+def test_defaults_path_rules_applied_to_step_without_step_level_path_rules():
+    """defaults.path_rules patterns are injected into every step, same as defaults.deniedTools.
+
+    RV-001: a step with no step-level path_rules must still receive deny patterns
+    from defaults.path_rules.
+    """
+    raw = {
+        "budgets": {"max_turns": 10, "max_wall_seconds": 60},
+        "defaults": {
+            "extra_allowedTools": [],
+            "path_rules": [{"glob": "docs/**", "access": "none"}],
+        },
+        "flows": {
+            "test-flow": {
+                "description": "d",
+                "trigger": {"kind": "issue"},
+                "steps": [
+                    {
+                        "agent": "03_execute/coder",
+                        "phase": "03_execute",
+                        "trigger": {"label": "create-pr:complete"},
+                        "dependencies": [],
+                        "human_gate_after": False,
+                        "description": "d",
+                        "expected_effect": {"commits": True},
+                        # No step-level path_rules
+                    }
+                ],
+            }
+        },
+    }
+    agents, _ = _load_from_raw(raw)
+    coder = next(a for a in agents if a.agent == "03_execute/coder")
+    for pattern in ("Edit(*docs/**)", "Write(*docs/**)", "Read(*docs/**)", "Glob(*docs/**)", "Grep(*docs/**)"):
+        assert pattern in coder.denied_tools, (
+            f"defaults.path_rules must inject {pattern!r} even when the step declares no path_rules"
+        )
