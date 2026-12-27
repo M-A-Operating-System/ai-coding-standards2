@@ -601,6 +601,40 @@ class TestFinalizeRunExhaustionSupervision:
         assert not apply_exhausted_called, ":exhausted must not apply on supervision block"
         assert STATUS_BLOCKED in applied_statuses
 
+    # Scenario: Artefact comment and step record carry supervision results (salvage path)
+    def test_salvage_violation_posts_artefact_with_paths_checked(self, tmp_path, monkeypatch):
+        """Salvage violation posts an artefact listing paths checked and violations (issue #998 R3)."""
+        work = _make_bare_repo(tmp_path)
+        (work / "standards").mkdir()
+        (work / "standards" / "foo.json").write_text("{}\n")
+        _git(work, "add", "standards/foo.json")
+        _git(work, "commit", "-m", "uncommitted in worktree -- not yet pushed")
+        monkeypatch.setattr(po, "SUBMODULE_ROOT", work)
+
+        agent = _make_agent(
+            path_rules=[{"glob": "standards/**", "access": "read"}],
+        )
+        wi = _make_work_item()
+        result = self._make_result()
+        gh = self._make_gh()
+
+        artefact_calls = []
+        monkeypatch.setattr(po, "_post_artefact_if_present",
+                            lambda *a, **kw: artefact_calls.append(a) or True)
+        monkeypatch.setattr(po, "_apply_terminal_status", MagicMock())
+        monkeypatch.setattr(po, "_emit_audit_event", MagicMock())
+
+        _finalize_run_exhaustion(
+            agent, wi, result, 0.0, gh, "sid", "test/repo",
+            worktree=str(work),
+        )
+
+        assert artefact_calls, "_post_artefact_if_present must have been called on salvage violation"
+        sv_output = artefact_calls[0][3].output or ""
+        assert "standards/**" in sv_output, "artefact must list the supervised glob"
+        assert "standards/foo.json" in sv_output, "artefact must name the violating path"
+        assert "Paths checked" in sv_output
+
     # Scenario: Guard failure during salvage blocks the push (STD-ARCH-014)
     def test_guard_failure_applies_blocked_in_salvage(self, tmp_path, monkeypatch):
         """When the guard returns None during salvage, salvage is blocked (STD-ARCH-014)."""

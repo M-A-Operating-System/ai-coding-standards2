@@ -583,17 +583,18 @@ def _check_path_rule_violations(
 def _make_supervision_artefact_body(path_rules: list, violations: list[str]) -> str:
     """Format commit-supervision results for an artefact comment (issue #998).
 
-    Lists the glob patterns that were supervised (read/none access), then
-    either the violating file paths or a "no violations" note.
+    Returns only the paths-checked / violations section, without a top-level
+    heading, so callers that already supply a context-specific header (e.g.
+    "blocked the push") do not produce a duplicate "Commit supervision" line.
     """
     checked = [
         r["glob"] for r in path_rules
         if isinstance(r, dict) and r.get("access") in ("read", "none")
         and isinstance(r.get("glob"), str) and r.get("glob")
     ]
-    lines = ["**Commit supervision**"]
+    lines = []
     if checked:
-        lines.append("\nPaths checked:")
+        lines.append("Paths checked:")
         lines.extend(f"- `{g}`" for g in checked)
     if violations:
         lines.append("\nViolating paths:")
@@ -9133,7 +9134,8 @@ def _apply_result(
             _post_artefact_if_present(gh, agent_def, work_item, StepResult(
                 outcome=STATUS_COMPLETE,
                 summary="commit supervision: no violations found",
-                output=_make_supervision_artefact_body(agent_def.path_rules, []),
+                output="**Commit supervision**\n\n"
+                + _make_supervision_artefact_body(agent_def.path_rules, []),
             ))
 
     # Edge case (issue #100): pr-reviewer APPROVEs (STATUS_COMPLETE) but
