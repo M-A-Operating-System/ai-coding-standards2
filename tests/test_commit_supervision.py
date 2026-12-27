@@ -384,6 +384,46 @@ class TestApplyResultSupervision:
             "artefact output must name the violating path"
         )
 
+    # Scenario: Cycle cap reached ends the step blocked without pushing
+    def test_violation_at_cycle_cap_applies_blocked(self, tmp_path, monkeypatch):
+        """A violation after the review_loop has used all its cycles applies :blocked."""
+        work = _make_bare_repo(tmp_path)
+        (work / "standards").mkdir()
+        (work / "standards" / "foo.json").write_text("{}\n")
+        _git(work, "add", "standards/foo.json")
+        _git(work, "commit", "-m", "step commit")
+        monkeypatch.setattr(po, "SUBMODULE_ROOT", work)
+
+        agent = _make_agent(
+            path_rules=[{"glob": "standards/foo.json", "access": "read"}],
+            review_loop={"re_invoke": "03_execute/coder", "max_cycles": 3},
+        )
+        wi = _make_work_item()
+        result = self._make_result()
+        step_result = self._make_step_result()
+        gh = self._make_gh()
+        gh.get_issue_labels.return_value = {"review-cycle:3"}
+
+        push_called = []
+        monkeypatch.setattr(po, "_push_step_branch",
+                            lambda *a, **kw: push_called.append(True) or None)
+        applied_statuses = []
+        monkeypatch.setattr(po, "_apply_terminal_status",
+                            lambda *a, **kw: applied_statuses.append(a[3]))
+        monkeypatch.setattr(po, "_build_step_metrics", MagicMock(return_value={}))
+        monkeypatch.setattr(po, "_post_cycle_metrics", MagicMock())
+        monkeypatch.setattr(po, "_remove_run_worktree", MagicMock())
+
+        stop = _apply_result(
+            agent, wi, result, STATUS_COMPLETE, "",
+            str(work), 0.0, 0, set(), None, gh, "sid", "test/repo", {},
+            step_result=step_result,
+        )
+
+        assert stop is True, "should stop dispatching"
+        assert not push_called, "push must not be called on violation"
+        assert applied_statuses == [STATUS_BLOCKED]
+
     # Scenario: No review_loop present ends the step blocked without pushing
     def test_violation_without_review_loop_applies_blocked(self, tmp_path, monkeypatch):
         """A violation on a step with no review_loop applies :blocked."""

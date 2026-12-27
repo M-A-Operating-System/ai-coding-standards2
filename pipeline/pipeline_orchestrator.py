@@ -9003,7 +9003,13 @@ def _apply_result(
                 "  commit-supervision: %s violated protected path(s) on #%d: %s",
                 agent_def.agent, work_item.number, ", ".join(_path_violations),
             )
-            if agent_def.review_loop:
+            # A loop that has used all its cycles cannot re-invoke the step again:
+            # the violation ends the step :blocked, not at :review.
+            _loop_exhausted = bool(agent_def.review_loop) and (
+                _get_review_cycle(gh.get_issue_labels(work_item.number)) + 1
+                > int(agent_def.review_loop.get("max_cycles", 3))
+            )
+            if agent_def.review_loop and not _loop_exhausted:
                 # Synthesize a :review result so _handle_review_loop fires below.
                 final_status = STATUS_REVIEW
                 step_result = StepResult(
@@ -9025,8 +9031,14 @@ def _apply_result(
                             f"<!-- ai-agile/announcement/v1 by {agent_def.agent} -->\n"
                             f"**`{agent_def.agent}` blocked by commit supervision.**\n\n"
                             + _viol_body
-                            + "\n\nNo `review_loop` is configured. Human intervention "
-                            "is required: fix the branch, then re-trigger the step."
+                            + (
+                                "\n\nThe `review_loop` has used all its cycles and the "
+                                "violation is still present."
+                                if _loop_exhausted
+                                else "\n\nNo `review_loop` is configured."
+                            )
+                            + " Human intervention is required: fix the branch, "
+                            "then re-trigger the step."
                         ),
                     )
                 except Exception as exc:
