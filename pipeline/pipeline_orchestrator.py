@@ -480,6 +480,36 @@ def _allowed_tools_from_entry(
     return list(dict.fromkeys(patterns))
 
 
+def _deny_patterns_for_path_rules(rules: list) -> list[str]:
+    """Generate tool deny patterns from a step's path_rules declarations.
+
+    read: deny editing and writing tools (Edit, Write) for the governed path.
+    none: also deny reading and searching tools (Read, Glob, Grep).
+    write: no additional deny patterns at the tool layer.
+
+    The leading '*' in each pattern matches any path prefix so both relative
+    and absolute file paths are covered. This is best-effort: Bash commands
+    that reach a governed path through an interpreter wrapper bypass these
+    patterns because the matcher sees the wrapper invocation, not its payload.
+    """
+    patterns: list[str] = []
+    for rule in rules:
+        if not isinstance(rule, dict):
+            continue
+        access = rule.get("access")
+        glob = rule.get("glob")
+        if not isinstance(glob, str) or not glob:
+            continue
+        if access in ("read", "none"):
+            patterns.append(f"Edit(*{glob})")
+            patterns.append(f"Write(*{glob})")
+        if access == "none":
+            patterns.append(f"Read(*{glob})")
+            patterns.append(f"Glob(*{glob})")
+            patterns.append(f"Grep(*{glob})")
+    return list(dict.fromkeys(patterns))
+
+
 def _coerce_tools(val: object) -> list[str]:
     """Coerce an extra_allowedTools value to a list of strings.
 
@@ -660,7 +690,10 @@ def _steps_from_flows(raw: dict) -> list[AgentDef]:
                 ),
                 self_gates=bool(entry.get("self_gates", False)),
                 extra_allowedTools=_allowed_tools_from_entry(entry, entitlement_groups),
-                denied_tools=_denied_tools_from_entry(entry, entitlement_groups),
+                denied_tools=list(dict.fromkeys(
+                    _denied_tools_from_entry(entry, entitlement_groups)
+                    + _deny_patterns_for_path_rules(entry.get("path_rules") or [])
+                )),
                 model=entry.get("model"),
                 max_turns=_budgets.get("max_turns"),
                 max_wall_seconds=_budgets.get("max_wall_seconds"),
@@ -733,6 +766,7 @@ def load_pipeline(path: Path) -> tuple[list[AgentDef], list[str]]:
             + _resolve_pattern_groups(
                 _defaults.get("deny_groups"), _entitlement_groups, "defaults.deny_groups"
             )
+            + _deny_patterns_for_path_rules(_defaults.get("path_rules") or [])
         ))
         for _agent in agents:
             _agent.denied_tools = list(dict.fromkeys(
