@@ -1093,9 +1093,13 @@ blocks the push: if the step has a `review_loop`, it is re-invoked with a
 finding that names each violating path; if no loop exists or the cycle cap
 is reached, the outcome is set to blocked. A net-zero change — a violation
 followed by a full revert — passes. Uncommitted worktree changes on a
-protected path are caught the same way. Salvage commits created by the
-exhaustion path are supervised before they are pushed. Steps with no
-`path_rules` are not supervised and push normally.
+protected path are caught the same way. Supervision runs in all three
+execution paths — the headless result-application path, the
+`--interactive-result` path, and the salvage exhaustion path — so the
+outcome for the same violation is consistent regardless of how the
+orchestrator was invoked. The step artefact comment lists the paths checked
+and any violating paths; the step record carries a violation count. Steps
+with no `path_rules` are not supervised and push normally.
 
 **Exhaustion is the case where there is no later tick to rely on.** A
 step killed at its budget ceiling never writes a result, so nothing
