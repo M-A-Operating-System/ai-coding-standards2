@@ -1,0 +1,533 @@
+"""Tests for commit-supervision and violation lifecycle (issue #997).
+
+Covers _check_path_rule_violations unit tests and integration tests for
+_apply_result and _finalize_run_exhaustion with path_rules configured.
+"""
+import sys
+import os
+import subprocess
+import tempfile
+from pathlib import Path
+from unittest.mock import MagicMock, patch, call
+
+import pytest
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "pipeline"))
+import pipeline_orchestrator as po
+from pipeline_orchestrator import (
+    STATUS_COMPLETE,
+    STATUS_REVIEW,
+    STATUS_BLOCKED,
+    STATUS_FAILED,
+    AgentDef,
+    AgentRunResult,
+    WorkItem,
+    StepResult,
+    _check_path_rule_violations,
+    _finalize_run_exhaustion,
+    _apply_result,
+)
+
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+
+def _git(cwd: Path, *args: str) -> None:
+    subprocess.run(["git", *args], cwd=str(cwd), check=True,
+                   capture_output=True)
+
+
+def _make_bare_repo(tmp_path: Path) -> Path:
+    """Create a bare repo (remote) and a worktree clone with an initial commit."""
+    bare = tmp_path / "bare.git"
+    bare.mkdir()
+    _git(bare, "init", "--bare", "-b", "main")
+
+    work = tmp_path / "work"
+    work.mkdir()
+    _git(work, "init", "-b", "main")
+    _git(work, "remote", "add", "origin", str(bare))
+    _git(work, "config", "user.email", "test@test.com")
+    _git(work, "config", "user.name", "Test")
+
+    # Initial commit on main
+    (work / "readme.txt").write_text("hello\n")
+    _git(work, "add", "readme.txt")
+    _git(work, "commit", "-m", "initial")
+    _git(work, "push", "origin", "main")
+
+    # Create and push the issue branch
+    _git(work, "checkout", "-b", "issue-42")
+    _git(work, "push", "origin", "issue-42")
+
+    return work
+
+
+def _make_agent(path_rules=None, review_loop=None, commit_after=True,
+                name="03_execute/coder") -> AgentDef:
+    return AgentDef(
+        agent=name,
+        phase=name.split("/")[0],
+        objects=["issue"],
+        trigger={},
+        dependencies=[],
+        human_gate_after=False,
+        human_gate_label=None,
+        description="test",
+        commit_after=commit_after,
+        flow="standard-delivery",
+        flow_naming={"branch": "issue-{number}"},
+        path_rules=path_rules or [],
+        review_loop=review_loop,
+    )
+
+
+def _make_work_item(number: int = 42) -> WorkItem:
+    return WorkItem(
+        number=number, kind="issue", title="T",
+        labels=set(),
+        url=f"https://github.com/test/repo/issues/{number}",
+    )
+
+
+# ---------------------------------------------------------------------------
+# _check_path_rule_violations unit tests
+# ---------------------------------------------------------------------------
+
+class TestCheckPathRuleViolations:
+    """Unit tests for _check_path_rule_violations.
+
+    Feature: Commit Supervision And Violation Lifecycle
+    """
+
+    def _setup_repo(self, tmp_path: Path):
+        """Return a worktree with an initial commit on issue-42."""
+        return _make_bare_repo(tmp_path)
+
+    # Scenario: Detect net non-zero change on a read path
+    def test_committed_change_on_read_path_is_violation(self, tmp_path):
+        """A commit that modifies a file on a read path is a violation."""
+        work = self._setup_repo(tmp_path)
+        (work / "standards").mkdir()
+        (work / "standards" / "foo.json").write_text("{}\n")
+        _git(work, "add", "standards/foo.json")
+        _git(work, "commit", "-m", "add standards file")
+
+        rules = [{"glob": "standards/foo.json", "access": "read"}]
+        violations = _check_path_rule_violations(
+            str(work), rules, "origin/issue-42",
+        )
+        assert violations == ["standards/foo.json"]
+
+    # Scenario: Net-zero change passes supervision
+    def test_net_zero_change_passes(self, tmp_path):
+        """A file changed and then reverted is not a violation."""
+        work = self._setup_repo(tmp_path)
+        (work / "standards").mkdir()
+        (work / "standards" / "foo.json").write_text("{}\n")
+        _git(work, "add", "standards/foo.json")
+        _git(work, "commit", "-m", "add standards file")
+
+        # Push that commit as the branch baseline
+        _git(work, "push", "origin", "issue-42")
+
+        # Now change and revert: net diff is zero
+        (work / "standards" / "foo.json").write_text('{"x": 1}\n')
+        _git(work, "add", "standards/foo.json")
+        _git(work, "commit", "-m", "change")
+        (work / "standards" / "foo.json").write_text("{}\n")
+        _git(work, "add", "standards/foo.json")
+        _git(work, "commit", "-m", "revert")
+
+        rules = [{"glob": "standards/foo.json", "access": "read"}]
+        violations = _check_path_rule_violations(
+            str(work), rules, "origin/issue-42",
+        )
+        assert violations == []
+
+    # Scenario: Finding names every violating path
+    def test_multiple_violating_paths_all_reported(self, tmp_path):
+        """When two protected paths are modified, both appear in the result."""
+        work = self._setup_repo(tmp_path)
+        (work / "standards").mkdir()
+        (work / "standards" / "foo.json").write_text("{}\n")
+        (work / "standards" / "bar.json").write_text("{}\n")
+        _git(work, "add", "standards/foo.json", "standards/bar.json")
+        _git(work, "commit", "-m", "add both files")
+
+        rules = [
+            {"glob": "standards/foo.json", "access": "read"},
+            {"glob": "standards/bar.json", "access": "read"},
+        ]
+        violations = _check_path_rule_violations(
+            str(work), rules, "origin/issue-42",
+        )
+        assert sorted(violations) == ["standards/bar.json", "standards/foo.json"]
+
+    # Scenario: Steps with no path_rules are not supervised and push normally
+    def test_empty_path_rules_returns_no_violations(self, tmp_path):
+        """Empty path_rules means no supervision."""
+        work = self._setup_repo(tmp_path)
+        (work / "standards").mkdir()
+        (work / "standards" / "foo.json").write_text("{}\n")
+        _git(work, "add", "standards/foo.json")
+        _git(work, "commit", "-m", "add file")
+
+        violations = _check_path_rule_violations(str(work), [], "origin/issue-42")
+        assert violations == []
+
+    # write-access rules do not trigger supervision
+    def test_write_access_rule_is_not_supervised(self, tmp_path):
+        """'write' access rules produce no supervision violations."""
+        work = self._setup_repo(tmp_path)
+        (work / "standards").mkdir()
+        (work / "standards" / "foo.json").write_text("{}\n")
+        _git(work, "add", "standards/foo.json")
+        _git(work, "commit", "-m", "add file")
+
+        rules = [{"glob": "standards/foo.json", "access": "write"}]
+        violations = _check_path_rule_violations(
+            str(work), rules, "origin/issue-42",
+        )
+        assert violations == []
+
+    # Scenario: Detect uncommitted worktree changes on a protected path
+    def test_uncommitted_worktree_change_on_none_path_is_violation(self, tmp_path):
+        """An uncommitted change to a 'none' path is a violation."""
+        work = self._setup_repo(tmp_path)
+        (work / ".claude").mkdir()
+        (work / ".claude" / "agents").mkdir(parents=True)
+        (work / ".claude" / "agents" / "new.md").write_text("agent\n")
+        # NOT committed -- left in working tree
+
+        rules = [{"glob": ".claude/agents/*", "access": "none"}]
+        violations = _check_path_rule_violations(
+            str(work), rules, "origin/issue-42",
+        )
+        assert ".claude/agents/new.md" in violations
+
+    def test_glob_wildcard_matches_subdirectory(self, tmp_path):
+        """A glob like 'standards/**' matches files in subdirectories."""
+        work = self._setup_repo(tmp_path)
+        (work / "standards" / "sub").mkdir(parents=True)
+        (work / "standards" / "sub" / "nested.json").write_text("{}\n")
+        _git(work, "add", "standards/sub/nested.json")
+        _git(work, "commit", "-m", "add nested")
+
+        # fnmatch: 'standards/**' matches 'standards/sub/nested.json'
+        rules = [{"glob": "standards/**", "access": "read"}]
+        violations = _check_path_rule_violations(
+            str(work), rules, "origin/issue-42",
+        )
+        assert "standards/sub/nested.json" in violations
+
+    def test_non_dict_rule_entries_skipped(self, tmp_path):
+        """Non-dict entries in path_rules are skipped (resilience)."""
+        work = self._setup_repo(tmp_path)
+        (work / "standards").mkdir()
+        (work / "standards" / "foo.json").write_text("{}\n")
+        _git(work, "add", "standards/foo.json")
+        _git(work, "commit", "-m", "add file")
+
+        rules = ["not-a-dict", {"glob": "standards/foo.json", "access": "read"}]
+        violations = _check_path_rule_violations(
+            str(work), rules, "origin/issue-42",
+        )
+        # The valid dict rule still fires
+        assert violations == ["standards/foo.json"]
+
+
+# ---------------------------------------------------------------------------
+# _apply_result supervision integration tests
+# ---------------------------------------------------------------------------
+
+class TestApplyResultSupervision:
+    """Integration tests for path-rule supervision in _apply_result.
+
+    Feature: Commit Supervision And Violation Lifecycle
+    """
+
+    def _make_gh(self):
+        gh = MagicMock()
+        gh.repo = "test/repo"
+        gh.get_issue_labels.return_value = set()
+        return gh
+
+    def _make_result(self, outcome="complete", output="", captured=""):
+        return AgentRunResult(
+            returncode=0, success=True, captured_tail=captured,
+            timed_out=False, rate_limited=False,
+        )
+
+    def _make_step_result(self, outcome="complete"):
+        return StepResult(outcome=outcome, summary="done")
+
+    # Scenario: Steps with no path_rules are not supervised and push normally
+    def test_no_path_rules_push_proceeds_normally(self, tmp_path, monkeypatch):
+        """When a step has no path_rules, supervision is skipped."""
+        work = _make_bare_repo(tmp_path)
+        (work / "src").mkdir()
+        (work / "src" / "app.py").write_text("x=1\n")
+        _git(work, "add", "src/app.py")
+        _git(work, "commit", "-m", "step commit")
+        monkeypatch.setattr(po, "SUBMODULE_ROOT", work)
+
+        agent = _make_agent(path_rules=[])
+        wi = _make_work_item()
+        result = self._make_result()
+        step_result = self._make_step_result()
+        gh = self._make_gh()
+
+        pushed_shas = []
+
+        def fake_push(a, w, *, cwd=None, pushed=None):
+            if pushed is not None:
+                pushed["sha"] = "abc123"
+                pushed_shas.append("abc123")
+            return None
+
+        monkeypatch.setattr(po, "_push_step_branch", fake_push)
+        monkeypatch.setattr(po, "_apply_terminal_status", MagicMock())
+        monkeypatch.setattr(po, "_announce_and_prompt", MagicMock())
+        monkeypatch.setattr(po, "_build_step_metrics", MagicMock(return_value={}))
+        monkeypatch.setattr(po, "_post_cycle_metrics", MagicMock())
+        monkeypatch.setattr(po, "_remove_run_worktree", MagicMock())
+        monkeypatch.setattr(po, "_compute_human_review_override",
+                            MagicMock(return_value=(STATUS_COMPLETE, False, [])))
+        monkeypatch.setattr(po, "_resolve_applied_status",
+                            MagicMock(return_value=STATUS_COMPLETE))
+        monkeypatch.setattr(po, "_apply_epic_integration",
+                            MagicMock(return_value=STATUS_COMPLETE))
+        monkeypatch.setattr(po, "_emit_terminal_audit", MagicMock())
+
+        _apply_result(
+            agent, wi, result, STATUS_COMPLETE, "",
+            str(work), 0.0, 0, set(), None, gh, "sid", "test/repo", {},
+            step_result=step_result,
+        )
+        assert len(pushed_shas) == 1, "push should have been called once"
+
+    # Scenario: Block push and re-invoke via review_loop on violation
+    def test_violation_with_review_loop_triggers_review_status(self, tmp_path, monkeypatch):
+        """A violation on a step with review_loop sets final_status to :review."""
+        work = _make_bare_repo(tmp_path)
+        (work / "standards").mkdir()
+        (work / "standards" / "foo.json").write_text("{}\n")
+        _git(work, "add", "standards/foo.json")
+        _git(work, "commit", "-m", "step commit")
+        monkeypatch.setattr(po, "SUBMODULE_ROOT", work)
+
+        agent = _make_agent(
+            path_rules=[{"glob": "standards/foo.json", "access": "read"}],
+            review_loop={"re_invoke": "03_execute/coder", "max_cycles": 3},
+        )
+        wi = _make_work_item()
+        result = self._make_result()
+        step_result = self._make_step_result()
+        gh = self._make_gh()
+
+        push_called = []
+
+        def fake_push(a, w, *, cwd=None, pushed=None):
+            push_called.append(True)
+            return None
+
+        monkeypatch.setattr(po, "_push_step_branch", fake_push)
+        applied_statuses = []
+        monkeypatch.setattr(po, "_apply_terminal_status",
+                            lambda *a, **kw: applied_statuses.append(a[3]))
+        monkeypatch.setattr(po, "_announce_and_prompt", MagicMock())
+        monkeypatch.setattr(po, "_build_step_metrics", MagicMock(return_value={}))
+        monkeypatch.setattr(po, "_post_cycle_metrics", MagicMock())
+        monkeypatch.setattr(po, "_remove_run_worktree", MagicMock())
+        monkeypatch.setattr(po, "_compute_human_review_override",
+                            MagicMock(return_value=(STATUS_REVIEW, False, [])))
+        monkeypatch.setattr(po, "_resolve_applied_status",
+                            MagicMock(return_value=STATUS_REVIEW))
+        monkeypatch.setattr(po, "_apply_epic_integration",
+                            MagicMock(return_value=STATUS_REVIEW))
+        monkeypatch.setattr(po, "_emit_terminal_audit", MagicMock())
+        monkeypatch.setattr(po, "_handle_review_loop",
+                            MagicMock(return_value=set()))
+        monkeypatch.setattr(po, "_post_artefact_if_present", MagicMock(return_value=True))
+
+        _apply_result(
+            agent, wi, result, STATUS_COMPLETE, "",
+            str(work), 0.0, 0, set(), None, gh, "sid", "test/repo", {},
+            step_result=step_result,
+        )
+
+        # Push must NOT have been called (blocked by supervision)
+        assert not push_called, "push should not be called on violation"
+        # Terminal status should include :review
+        assert STATUS_REVIEW in applied_statuses
+
+    # Scenario: No review_loop present ends the step blocked without pushing
+    def test_violation_without_review_loop_applies_blocked(self, tmp_path, monkeypatch):
+        """A violation on a step with no review_loop applies :blocked."""
+        work = _make_bare_repo(tmp_path)
+        (work / "standards").mkdir()
+        (work / "standards" / "foo.json").write_text("{}\n")
+        _git(work, "add", "standards/foo.json")
+        _git(work, "commit", "-m", "step commit")
+        monkeypatch.setattr(po, "SUBMODULE_ROOT", work)
+
+        agent = _make_agent(
+            path_rules=[{"glob": "standards/foo.json", "access": "read"}],
+            review_loop=None,
+        )
+        wi = _make_work_item()
+        result = self._make_result()
+        step_result = self._make_step_result()
+        gh = self._make_gh()
+
+        push_called = []
+        monkeypatch.setattr(po, "_push_step_branch",
+                            lambda *a, **kw: push_called.append(True) or None)
+        applied_statuses = []
+        monkeypatch.setattr(po, "_apply_terminal_status",
+                            lambda *a, **kw: applied_statuses.append(a[3]))
+        monkeypatch.setattr(po, "_build_step_metrics", MagicMock(return_value={}))
+        monkeypatch.setattr(po, "_post_cycle_metrics", MagicMock())
+        monkeypatch.setattr(po, "_remove_run_worktree", MagicMock())
+
+        stop = _apply_result(
+            agent, wi, result, STATUS_COMPLETE, "",
+            str(work), 0.0, 0, set(), None, gh, "sid", "test/repo", {},
+            step_result=step_result,
+        )
+
+        assert stop is True, "should stop dispatching"
+        assert not push_called, "push must not be called on violation"
+        assert STATUS_BLOCKED in applied_statuses
+
+    # Scenario: Finding names every violating path
+    def test_violation_finding_names_all_violating_paths(self, tmp_path, monkeypatch):
+        """The violation comment names all protected paths that were modified."""
+        work = _make_bare_repo(tmp_path)
+        (work / "standards").mkdir()
+        (work / "standards" / "foo.json").write_text("{}\n")
+        (work / "standards" / "bar.json").write_text("{}\n")
+        _git(work, "add", "standards/foo.json", "standards/bar.json")
+        _git(work, "commit", "-m", "step commits both")
+        monkeypatch.setattr(po, "SUBMODULE_ROOT", work)
+
+        agent = _make_agent(
+            path_rules=[
+                {"glob": "standards/foo.json", "access": "read"},
+                {"glob": "standards/bar.json", "access": "read"},
+            ],
+            review_loop=None,
+        )
+        wi = _make_work_item()
+        result = self._make_result()
+        step_result = self._make_step_result()
+        gh = self._make_gh()
+        posted_bodies = []
+        gh.post_comment.side_effect = lambda n, body: posted_bodies.append(body)
+
+        monkeypatch.setattr(po, "_apply_terminal_status", MagicMock())
+        monkeypatch.setattr(po, "_build_step_metrics", MagicMock(return_value={}))
+        monkeypatch.setattr(po, "_post_cycle_metrics", MagicMock())
+        monkeypatch.setattr(po, "_remove_run_worktree", MagicMock())
+
+        _apply_result(
+            agent, wi, result, STATUS_COMPLETE, "",
+            str(work), 0.0, 0, set(), None, gh, "sid", "test/repo", {},
+            step_result=step_result,
+        )
+
+        combined = " ".join(posted_bodies)
+        assert "standards/foo.json" in combined
+        assert "standards/bar.json" in combined
+
+
+# ---------------------------------------------------------------------------
+# _finalize_run_exhaustion supervision tests (salvage path)
+# ---------------------------------------------------------------------------
+
+class TestFinalizeRunExhaustionSupervision:
+    """Supervision of salvage commits created for budget-exhausted steps.
+
+    Feature: Commit Supervision And Violation Lifecycle
+    Scenario: Salvage commit on a protected path blocks the push
+    """
+
+    def _make_result(self):
+        return AgentRunResult(
+            returncode=0, success=False, captured_tail="",
+            timed_out=False, rate_limited=False,
+        )
+
+    def _make_gh(self):
+        gh = MagicMock()
+        gh.repo = "test/repo"
+        gh.get_issue_labels.return_value = set()
+        return gh
+
+    # Scenario: Salvage commit on a protected path blocks the push
+    def test_salvage_violation_applies_blocked_not_exhausted(self, tmp_path, monkeypatch):
+        """When the worktree has protected-path changes, salvage is blocked."""
+        work = _make_bare_repo(tmp_path)
+        (work / "standards").mkdir()
+        (work / "standards" / "foo.json").write_text("{}\n")
+        _git(work, "add", "standards/foo.json")
+        _git(work, "commit", "-m", "uncommitted in worktree -- not yet pushed")
+        # The commit exists in the worktree but NOT yet on origin/issue-42
+        monkeypatch.setattr(po, "SUBMODULE_ROOT", work)
+
+        agent = _make_agent(
+            path_rules=[{"glob": "standards/**", "access": "read"}],
+        )
+        wi = _make_work_item()
+        result = self._make_result()
+        gh = self._make_gh()
+
+        salvage_called = []
+        monkeypatch.setattr(po, "_salvage_exhausted_worktree",
+                            lambda *a, **kw: salvage_called.append(True) or None)
+        apply_exhausted_called = []
+        monkeypatch.setattr(po, "_apply_exhausted",
+                            lambda *a, **kw: apply_exhausted_called.append(True))
+        applied_statuses = []
+        monkeypatch.setattr(po, "_apply_terminal_status",
+                            lambda *a, **kw: applied_statuses.append(a[3]))
+        monkeypatch.setattr(po, "_emit_audit_event", MagicMock())
+
+        _finalize_run_exhaustion(
+            agent, wi, result, 0.0, gh, "sid", "test/repo",
+            worktree=str(work),
+        )
+
+        assert not salvage_called, "salvage must not run when supervision blocks"
+        assert not apply_exhausted_called, ":exhausted must not apply on supervision block"
+        assert STATUS_BLOCKED in applied_statuses
+
+    # Steps with no path_rules proceed normally through salvage
+    def test_no_path_rules_salvage_proceeds_normally(self, tmp_path, monkeypatch):
+        """Without path_rules, salvage runs as usual."""
+        work = _make_bare_repo(tmp_path)
+        (work / "src").mkdir()
+        (work / "src" / "app.py").write_text("x=1\n")
+        _git(work, "add", "src/app.py")
+        _git(work, "commit", "-m", "step commit")
+        monkeypatch.setattr(po, "SUBMODULE_ROOT", work)
+
+        agent = _make_agent(path_rules=[])
+        wi = _make_work_item()
+        result = self._make_result()
+        gh = self._make_gh()
+
+        salvage_called = []
+        monkeypatch.setattr(po, "_salvage_exhausted_worktree",
+                            lambda *a, **kw: salvage_called.append(True) or None)
+        monkeypatch.setattr(po, "_apply_exhausted", MagicMock())
+        monkeypatch.setattr(po, "_emit_audit_event", MagicMock())
+
+        _finalize_run_exhaustion(
+            agent, wi, result, 0.0, gh, "sid", "test/repo",
+            worktree=str(work),
+        )
+
+        assert salvage_called, "salvage should run when no path_rules"
