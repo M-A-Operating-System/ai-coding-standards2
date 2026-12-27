@@ -275,6 +275,7 @@ class AgentDef:
     stop_on_level: int = 1  # halt eligibility when the active stop level >= this value (pipeline.json: stopOnLevel); default 1 when omitted
     skip_if: Optional[dict] = None  # {"script": "<repo-relative path>"} -- evaluated before the step runs in both headless and interactive mode (not on --interactive-result); exit 0 skips, exit 1 runs, other/timeout/missing blocks
     parameters: dict = field(default_factory=dict)  # merged effective parameters: defaults.parameters overridden by step parameters
+    path_rules: list = field(default_factory=list)  # supervision rules: [{"glob": str, "access": "read"|"none"|"write"}]; checked after step returns, before push (issue #997)
 
     @property
     def label_key(self) -> str:
@@ -510,6 +511,75 @@ def _deny_patterns_for_path_rules(rules: list) -> list[str]:
     return list(dict.fromkeys(patterns))
 
 
+def _check_path_rule_violations(
+    cwd: str, path_rules: list, base_ref: str,
+) -> Optional[list[str]]:
+    """Return paths that violate 'read' or 'none' path_rules (issue #997).
+
+    Checks the net diff of commits since base_ref plus any uncommitted
+    worktree changes.
+
+    Returns:
+      None          -- supervision could not run (a git subprocess failed);
+                       the caller must block the push (STD-ARCH-014 fail-closed).
+      []            -- no violations; the push may proceed.
+      ["p1", ...]   -- violating paths; the caller must block the push.
+
+    A net-zero change (modified and then fully reverted) passes because
+    git diff base_ref..HEAD only reports paths where the final content
+    differs from base_ref.
+    """
+    supervised = [
+        r for r in path_rules
+        if isinstance(r, dict) and r.get("access") in ("read", "none")
+        and isinstance(r.get("glob"), str) and r.get("glob")
+    ]
+    if not supervised:
+        return []
+
+    def _matches(path: str) -> bool:
+        return any(fnmatch.fnmatch(path, r["glob"]) for r in supervised)
+
+    violations: set[str] = set()
+
+    # Net diff of commits: a file changed and then fully reverted does not appear.
+    _diff = _git_in(cwd, "diff", "--name-only", f"{base_ref}..HEAD")
+    if _diff.returncode != 0:
+        log.warning(
+            "  commit-supervision: could not read net diff against %s: %s "
+            "-- supervision guard cannot run; blocking push (STD-ARCH-014)",
+            base_ref, (_diff.stderr or _diff.stdout).strip()[:300],
+        )
+        return None
+    for _p in _diff.stdout.splitlines():
+        _p = _p.strip()
+        if _p and _matches(_p):
+            violations.add(_p)
+
+    # Uncommitted worktree changes (index + working tree).
+    # -u/--untracked-files=all expands untracked directories to individual file
+    # paths so glob matching works; without it, git shows only the directory.
+    _status = _git_in(cwd, "status", "--porcelain", "-u")
+    if _status.returncode != 0:
+        log.warning(
+            "  commit-supervision: could not check worktree status: %s "
+            "-- supervision guard cannot run; blocking push (STD-ARCH-014)",
+            (_status.stderr or _status.stdout).strip()[:300],
+        )
+        return None
+    for _line in _status.stdout.splitlines():
+        if len(_line) < 3:
+            continue
+        _p = _line[3:].strip()
+        # git status uses "old -> new" for renames; supervise the destination.
+        if " -> " in _p:
+            _p = _p.split(" -> ", 1)[1].strip()
+        if _p and _matches(_p):
+            violations.add(_p)
+
+    return sorted(violations)
+
+
 def _coerce_tools(val: object) -> list[str]:
     """Coerce an extra_allowedTools value to a list of strings.
 
@@ -707,6 +777,7 @@ def _steps_from_flows(raw: dict) -> list[AgentDef]:
                     **((raw.get("defaults") or {}).get("parameters") or {}),
                     **(entry.get("parameters") or {}),
                 },
+                path_rules=list(entry.get("path_rules") or []),
             ))
     return agents
 
@@ -7901,7 +7972,108 @@ def _finalize_run_exhaustion(
     Salvages whatever the worktree still holds before the terminal label is
     applied (issue #445) -- the caller removes that worktree unconditionally
     right after this returns, so this is the last chance to keep it.
+
+    Path-rule supervision (issue #997): when path_rules are configured,
+    check the worktree BEFORE salvaging. A violation blocks the push and
+    ends the step :blocked instead of :exhausted; the worktree work is
+    discarded without being pushed.
     """
+    # Supervision runs before salvage so a violating worktree is never pushed.
+    if agent_def.path_rules and worktree and agent_def.commit_after:
+        try:
+            _sv_branch = step_branch(agent_def, work_item) or ""
+        except ValueError:
+            _sv_branch = ""
+            log.warning(
+                "  commit-supervision: could not resolve branch for %s on #%d "
+                "-- guard did not run",
+                agent_def.agent, work_item.number,
+            )
+        if _sv_branch:
+            _sv_violations: Optional[list[str]] = _check_path_rule_violations(
+                worktree, agent_def.path_rules, f"origin/{_sv_branch}",
+            )
+        else:
+            log.warning(
+                "  commit-supervision: empty branch for %s on #%d "
+                "-- guard did not run",
+                agent_def.agent, work_item.number,
+            )
+            _sv_violations = None
+        if _sv_violations is None:
+            # git subprocess failed or branch was empty; guard could not run --
+            # block salvage (STD-ARCH-014 fail-closed)
+            log.warning(
+                "  commit-supervision: salvage guard failed for %s on #%d "
+                "-- blocking salvage push (STD-ARCH-014)",
+                agent_def.agent, work_item.number,
+            )
+            _apply_terminal_status(gh, agent_def, work_item, STATUS_BLOCKED)
+            try:
+                gh.post_comment(
+                    work_item.number,
+                    (
+                        f"<!-- ai-agile/announcement/v1 by {agent_def.agent} -->\n"
+                        f"**`{agent_def.agent}` blocked: commit supervision guard "
+                        f"failed (budget-exhausted salvage).**\n\n"
+                        "Supervision could not run (a git subprocess failed or no branch "
+                        "was available). The worktree was not pushed to preserve the "
+                        "'read'/'none' path rule guarantee (STD-ARCH-014).\n\n"
+                        "Check the orchestrator log for details. Once resolved, "
+                        "re-trigger the step."
+                    ),
+                )
+            except Exception as exc:
+                log.warning(
+                    "  could not post salvage-supervision guard-failed comment on #%d: %s",
+                    work_item.number, exc,
+                )
+            if session_id:
+                _emit_audit_event(_make_audit_event(
+                    session_id, "agent.blocked", repo,
+                    work_item=work_item, agent=agent_def.agent,
+                    outcome_status=STATUS_BLOCKED,
+                    outcome_detail="commit supervision guard failed during salvage",
+                    duration_ms=int((time.monotonic() - invoked_at) * 1000),
+                ))
+            return  # skip salvage and :exhausted path
+        elif _sv_violations:
+            log.warning(
+                "  commit-supervision: salvage blocked for %s on #%d: %s",
+                agent_def.agent, work_item.number, ", ".join(_sv_violations),
+            )
+            _apply_terminal_status(gh, agent_def, work_item, STATUS_BLOCKED)
+            try:
+                gh.post_comment(
+                    work_item.number,
+                    (
+                        f"<!-- ai-agile/announcement/v1 by {agent_def.agent} -->\n"
+                        f"**`{agent_def.agent}` blocked by commit supervision "
+                        f"(budget-exhausted salvage).**\n\n"
+                        "The step ran out of budget. Its uncommitted/committed work "
+                        "in the worktree touches path(s) protected by a `read` or "
+                        "`none` path rule:\n\n"
+                        + "\n".join(f"- `{p}`" for p in _sv_violations)
+                        + "\n\nThe work was not pushed. Human intervention is required."
+                    ),
+                )
+            except Exception as exc:
+                log.warning(
+                    "  could not post salvage-supervision blocked comment on #%d: %s",
+                    work_item.number, exc,
+                )
+            if session_id:
+                _emit_audit_event(_make_audit_event(
+                    session_id, "agent.blocked", repo,
+                    work_item=work_item, agent=agent_def.agent,
+                    outcome_status=STATUS_BLOCKED,
+                    outcome_detail=(
+                        "commit supervision blocked salvage: "
+                        + ", ".join(_sv_violations)
+                    ),
+                    duration_ms=int((time.monotonic() - invoked_at) * 1000),
+                ))
+            return  # skip salvage and :exhausted path
     _salvage = _salvage_exhausted_worktree(agent_def, work_item, worktree)
     _apply_exhausted(gh, agent_def, work_item, result, salvage=_salvage)
     log.error(
@@ -8756,7 +8928,133 @@ def _apply_result(
             _push_cwd, _commit_fail_reason = _interactive_push_cwd(
                 agent_def, work_item, step_result,
             )
-        if _push_cwd or performed_by != "human":
+        # Path-rule supervision (issue #997): check committed and uncommitted
+        # changes against the step's path_rules before pushing. A violation
+        # on a 'read' or 'none' rule blocks the push; the step is re-invoked
+        # via its review_loop with a finding, or ended blocked when no loop
+        # is configured or the cycle cap is reached.
+        _path_violations: Optional[list[str]] = []
+        if agent_def.path_rules and _push_cwd and not _commit_fail_reason:
+            try:
+                _sv_branch = step_branch(agent_def, work_item) or ""
+            except ValueError:
+                _sv_branch = ""
+                log.warning(
+                    "  commit-supervision: could not resolve branch for %s on #%d "
+                    "-- guard did not run",
+                    agent_def.agent, work_item.number,
+                )
+            if _sv_branch:
+                _path_violations = _check_path_rule_violations(
+                    _push_cwd, agent_def.path_rules, f"origin/{_sv_branch}",
+                )
+            else:
+                log.warning(
+                    "  commit-supervision: empty branch for %s on #%d "
+                    "-- guard did not run",
+                    agent_def.agent, work_item.number,
+                )
+                _path_violations = None
+        if _path_violations is None:
+            # git subprocess failed; guard could not run -- block push (STD-ARCH-014)
+            _guard_msg = (
+                f"commit supervision guard could not run for `{agent_def.agent}` "
+                f"(a git subprocess failed) -- blocking push to preserve the "
+                f"'read'/'none' path rule guarantee (STD-ARCH-014)"
+            )
+            log.warning(
+                "  commit-supervision: guard failed for %s on #%d -- blocking push",
+                agent_def.agent, work_item.number,
+            )
+            _apply_terminal_status(gh, agent_def, work_item, STATUS_BLOCKED)
+            try:
+                gh.post_comment(
+                    work_item.number,
+                    (
+                        f"<!-- ai-agile/announcement/v1 by {agent_def.agent} -->\n"
+                        f"**`{agent_def.agent}` blocked: commit supervision guard failed.**\n\n"
+                        f"{_guard_msg}\n\n"
+                        "Check the orchestrator log for the git error. Once resolved, "
+                        "re-trigger the step."
+                    ),
+                )
+            except Exception as exc:
+                log.warning(
+                    "  could not post supervision guard-failed comment on #%d: %s",
+                    work_item.number, exc,
+                )
+            _metrics_record = _build_step_metrics(
+                agent_def, work_item, result,
+                timestamp_start, timestamp_end, cycle_id,
+                is_error_override=True,
+            )
+            _post_cycle_metrics(gh, repo, work_item, _metrics_record, dry_run)
+            _remove_run_worktree(pre_agent_worktree)
+            return True
+        elif _path_violations:
+            _viol_body = (
+                "**Commit supervision blocked the push -- protected path(s) modified.**\n\n"
+                "The following path(s) are covered by a `read` or `none` path rule "
+                "and must not be changed by this step:\n\n"
+                + "\n".join(f"- `{p}`" for p in _path_violations)
+                + "\n\nFix the commit to avoid modifying these paths."
+            )
+            log.warning(
+                "  commit-supervision: %s violated protected path(s) on #%d: %s",
+                agent_def.agent, work_item.number, ", ".join(_path_violations),
+            )
+            # A loop that has used all its cycles cannot re-invoke the step again:
+            # the violation ends the step :blocked, not at :review.
+            _loop_exhausted = bool(agent_def.review_loop) and (
+                _get_review_cycle(gh.get_issue_labels(work_item.number)) + 1
+                > int(agent_def.review_loop.get("max_cycles", 3))
+            )
+            if agent_def.review_loop and not _loop_exhausted:
+                # Synthesize a :review result so _handle_review_loop fires below.
+                final_status = STATUS_REVIEW
+                step_result = StepResult(
+                    outcome=STATUS_REVIEW,
+                    summary="commit supervision: modified protected path(s): "
+                    + ", ".join(_path_violations),
+                    message="path_rules violation: "
+                    + ", ".join(_path_violations),
+                    output=_viol_body,
+                )
+                _post_artefact_if_present(gh, agent_def, work_item, step_result)
+                # Push is skipped; fall through to the normal :review path.
+            else:
+                _apply_terminal_status(gh, agent_def, work_item, STATUS_BLOCKED)
+                try:
+                    gh.post_comment(
+                        work_item.number,
+                        (
+                            f"<!-- ai-agile/announcement/v1 by {agent_def.agent} -->\n"
+                            f"**`{agent_def.agent}` blocked by commit supervision.**\n\n"
+                            + _viol_body
+                            + (
+                                "\n\nThe `review_loop` has used all its cycles and the "
+                                "violation is still present."
+                                if _loop_exhausted
+                                else "\n\nNo `review_loop` is configured."
+                            )
+                            + " Human intervention is required: fix the branch, "
+                            "then re-trigger the step."
+                        ),
+                    )
+                except Exception as exc:
+                    log.warning(
+                        "  could not post supervision blocked comment on #%d: %s",
+                        work_item.number, exc,
+                    )
+                _metrics_record = _build_step_metrics(
+                    agent_def, work_item, result,
+                    timestamp_start, timestamp_end, cycle_id,
+                    is_error_override=True,
+                )
+                _post_cycle_metrics(gh, repo, work_item, _metrics_record, dry_run)
+                _remove_run_worktree(pre_agent_worktree)
+                return True
+        elif _push_cwd or performed_by != "human":
             _commit_fail_reason = _push_step_branch(
                 agent_def, work_item, cwd=_push_cwd, pushed=_pushed,
             )
