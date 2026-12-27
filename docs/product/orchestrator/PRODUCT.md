@@ -533,7 +533,11 @@ glob — editing and writing patterns for a `read` rule, reading and searching
 patterns as well for a `none` rule. Steps with no `path_rules` are
 unaffected. This injection is best-effort: it matches the command as written
 and does not inspect commands executed through an interpreter wrapper (see
-the prompt body section below). Budgets
+the prompt body section below). The authoritative path-rule enforcement
+runs after the step returns: before pushing, the orchestrator evaluates
+the net diff of the step's commits and worktree against its effective
+`path_rules`; a net non-zero change on a `read` or `none` path blocks
+the push (see [What lands in git](#what-lands-in-git)). Budgets
 follow the same shape:
 declared once in `pipeline.json`'s top-level `budgets`, overridable per
 step where a step genuinely differs, one wall independent of the other.
@@ -904,9 +908,13 @@ the wrapper invocation, not its payload, so a deny rule for the inner
 command does not fire. This applies equally to deny patterns injected
 from `path_rules`: a Bash command that reads or writes a governed path
 through an interpreter wrapper bypasses the path deny patterns. Path
-entitlement enforcement is therefore best-effort at the tool layer.
-What actually prevents a disallowed operation is the environment: for
-git pushes, the absent credential (see "What lands in git" below).
+entitlement enforcement is therefore best-effort at the tool layer: a
+command reaching a governed path through an interpreter wrapper is not
+caught. The authoritative check runs after the step returns: before the
+orchestrator pushes, it evaluates the net diff of the step's commits and
+worktree against its effective `path_rules`, and blocks the push on a net
+non-zero change on a `read` or `none` path (see [What lands in
+git](#what-lands-in-git)).
 
 The body is seven required sections, in order:
 
@@ -1076,6 +1084,18 @@ shared store. The orchestrator pushes the branch after the step returns.
 If the step never returns, the branch is still ahead of its remote, and a
 later tick pushes it — recovering by reading what is actually there
 rather than what a record claims.
+
+**Commit supervision enforces `path_rules` at the push boundary.** When a
+step has effective `path_rules`, the orchestrator inspects the net diff of
+all commits and any uncommitted worktree changes against those rules before
+the branch is pushed. A net non-zero change on a `read` or `none` path
+blocks the push: if the step has a `review_loop`, it is re-invoked with a
+finding that names each violating path; if no loop exists or the cycle cap
+is reached, the outcome is set to blocked. A net-zero change — a violation
+followed by a full revert — passes. Uncommitted worktree changes on a
+protected path are caught the same way. Salvage commits created by the
+exhaustion path are supervised before they are pushed. Steps with no
+`path_rules` are not supervised and push normally.
 
 **Exhaustion is the case where there is no later tick to rely on.** A
 step killed at its budget ceiling never writes a result, so nothing
