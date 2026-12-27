@@ -664,3 +664,288 @@ class TestFinalizeRunExhaustionSupervision:
         )
 
         assert salvage_called, "salvage should run when no path_rules"
+
+
+# ---------------------------------------------------------------------------
+# Mode parity, reporting, and violation count tests (issue #998)
+# ---------------------------------------------------------------------------
+
+class TestModeParity:
+    """Mode parity: interactive-result blocks on the same violation as headless.
+
+    Feature: Mode Parity Violation Lifecycle Completion Reporting And Documentation
+    Scenario: Interactive-result mode blocks on the same path violation as headless
+    """
+
+    def _make_gh(self):
+        gh = MagicMock()
+        gh.repo = "test/repo"
+        gh.get_issue_labels.return_value = set()
+        return gh
+
+    def _make_result(self):
+        return AgentRunResult(
+            returncode=0, success=True, captured_tail="",
+            timed_out=False, rate_limited=False,
+        )
+
+    def _make_step_result(self):
+        return StepResult(outcome=STATUS_COMPLETE, summary="done")
+
+    # Scenario: Interactive-result mode blocks on the same path violation as headless
+    def test_interactive_result_violation_applies_blocked(self, tmp_path, monkeypatch):
+        """--interactive-result blocks on a path violation the same as headless."""
+        work = _make_bare_repo(tmp_path)
+        (work / "standards").mkdir()
+        (work / "standards" / "foo.json").write_text("{}\n")
+        _git(work, "add", "standards/foo.json")
+        _git(work, "commit", "-m", "step commit")
+        monkeypatch.setattr(po, "SUBMODULE_ROOT", work)
+
+        agent = _make_agent(
+            path_rules=[{"glob": "standards/foo.json", "access": "read"}],
+        )
+        wi = _make_work_item()
+        result = self._make_result()
+        step_result = self._make_step_result()
+        gh = self._make_gh()
+
+        push_called = []
+        monkeypatch.setattr(po, "_push_step_branch",
+                            lambda *a, **kw: push_called.append(True) or None)
+        applied_statuses = []
+        monkeypatch.setattr(po, "_apply_terminal_status",
+                            lambda *a, **kw: applied_statuses.append(a[3]))
+        monkeypatch.setattr(po, "_build_step_metrics", MagicMock(return_value={}))
+        monkeypatch.setattr(po, "_post_cycle_metrics", MagicMock())
+        monkeypatch.setattr(po, "_remove_run_worktree", MagicMock())
+        # Simulate --interactive-result: no pre-agent worktree; push from current dir.
+        monkeypatch.setattr(po, "_interactive_push_cwd",
+                            lambda *a, **kw: (str(work), None))
+
+        stop = _apply_result(
+            agent, wi, result, STATUS_COMPLETE, "",
+            "",  # no pre_agent_worktree -- interactive path
+            0.0, 0, set(), None, gh, "sid", "test/repo", {},
+            step_result=step_result,
+            performed_by="human",
+        )
+
+        assert stop is True, "should stop dispatching"
+        assert not push_called, "push must not be called on violation"
+        assert STATUS_BLOCKED in applied_statuses
+
+
+class TestSupervisionReporting:
+    """Supervision results appear in the artefact comment and step record.
+
+    Feature: Mode Parity Violation Lifecycle Completion Reporting And Documentation
+    Scenario: Artefact comment and step record carry supervision results
+    """
+
+    def _make_gh(self):
+        gh = MagicMock()
+        gh.repo = "test/repo"
+        gh.get_issue_labels.return_value = set()
+        return gh
+
+    def _make_result(self):
+        return AgentRunResult(
+            returncode=0, success=True, captured_tail="",
+            timed_out=False, rate_limited=False,
+        )
+
+    def _make_step_result(self):
+        return StepResult(outcome=STATUS_COMPLETE, summary="done")
+
+    # Scenario: Artefact comment lists paths checked when no violations found
+    def test_no_violation_supervision_artefact_lists_paths_checked(self, tmp_path, monkeypatch):
+        """When supervision runs and finds no violations, an artefact lists the paths checked."""
+        work = _make_bare_repo(tmp_path)
+        (work / "src").mkdir()
+        (work / "src" / "app.py").write_text("x=1\n")
+        _git(work, "add", "src/app.py")
+        _git(work, "commit", "-m", "step commit")
+        monkeypatch.setattr(po, "SUBMODULE_ROOT", work)
+
+        agent = _make_agent(
+            path_rules=[{"glob": "standards/**", "access": "read"}],
+        )
+        wi = _make_work_item()
+        result = self._make_result()
+        step_result = self._make_step_result()
+        gh = self._make_gh()
+
+        artefact_calls = []
+        monkeypatch.setattr(po, "_post_artefact_if_present",
+                            lambda *a, **kw: artefact_calls.append(a) or True)
+        monkeypatch.setattr(po, "_push_step_branch",
+                            lambda *a, **kw: (kw.get("pushed") or {}).update({"sha": "abc"}) or None)
+        monkeypatch.setattr(po, "_apply_terminal_status", MagicMock())
+        monkeypatch.setattr(po, "_announce_and_prompt", MagicMock())
+        monkeypatch.setattr(po, "_build_step_metrics", MagicMock(return_value={}))
+        monkeypatch.setattr(po, "_post_cycle_metrics", MagicMock())
+        monkeypatch.setattr(po, "_remove_run_worktree", MagicMock())
+        monkeypatch.setattr(po, "_compute_human_review_override",
+                            MagicMock(return_value=(STATUS_COMPLETE, False, [])))
+        monkeypatch.setattr(po, "_resolve_applied_status",
+                            MagicMock(return_value=STATUS_COMPLETE))
+        monkeypatch.setattr(po, "_apply_epic_integration",
+                            MagicMock(return_value=STATUS_COMPLETE))
+        monkeypatch.setattr(po, "_emit_terminal_audit", MagicMock())
+
+        _apply_result(
+            agent, wi, result, STATUS_COMPLETE, "",
+            str(work), 0.0, 0, set(), None, gh, "sid", "test/repo", {},
+            step_result=step_result,
+        )
+
+        # Find the supervision artefact (the one with "Commit supervision" in output).
+        supervision_artefacts = [
+            call for call in artefact_calls
+            if call[3] is not None and "Commit supervision" in (call[3].output or "")
+        ]
+        assert supervision_artefacts, "supervision artefact must be posted after a no-violation run"
+        sv_output = supervision_artefacts[0][3].output
+        assert "standards/**" in sv_output, "artefact must list the supervised glob"
+        assert "No violations found" in sv_output
+
+    # Scenario: Artefact comment lists paths checked when violations found (blocked)
+    def test_blocked_violation_artefact_lists_paths_checked(self, tmp_path, monkeypatch):
+        """When supervision blocks the step, the artefact lists paths checked and violations."""
+        work = _make_bare_repo(tmp_path)
+        (work / "standards").mkdir()
+        (work / "standards" / "foo.json").write_text("{}\n")
+        _git(work, "add", "standards/foo.json")
+        _git(work, "commit", "-m", "step commit")
+        monkeypatch.setattr(po, "SUBMODULE_ROOT", work)
+
+        agent = _make_agent(
+            path_rules=[{"glob": "standards/foo.json", "access": "read"}],
+        )
+        wi = _make_work_item()
+        result = self._make_result()
+        step_result = self._make_step_result()
+        gh = self._make_gh()
+
+        artefact_calls = []
+        monkeypatch.setattr(po, "_post_artefact_if_present",
+                            lambda *a, **kw: artefact_calls.append(a) or True)
+        monkeypatch.setattr(po, "_apply_terminal_status", MagicMock())
+        monkeypatch.setattr(po, "_build_step_metrics", MagicMock(return_value={}))
+        monkeypatch.setattr(po, "_post_cycle_metrics", MagicMock())
+        monkeypatch.setattr(po, "_remove_run_worktree", MagicMock())
+
+        stop = _apply_result(
+            agent, wi, result, STATUS_COMPLETE, "",
+            str(work), 0.0, 0, set(), None, gh, "sid", "test/repo", {},
+            step_result=step_result,
+        )
+
+        assert stop is True
+        # Supervision artefact must list the paths checked and the violation.
+        supervision_artefacts = [
+            call for call in artefact_calls
+            if call[3] is not None and "Commit supervision" in (call[3].output or "")
+        ]
+        assert supervision_artefacts, "supervision artefact must be posted on violation"
+        sv_output = supervision_artefacts[0][3].output
+        assert "standards/foo.json" in sv_output, "artefact must list the violating path"
+        assert "Paths checked" in sv_output, "artefact must list paths checked"
+
+    # Scenario: Step record carries a violation count
+    def test_violation_count_in_step_record(self, tmp_path, monkeypatch):
+        """When supervision finds violations, the step record carries a violation_count."""
+        work = _make_bare_repo(tmp_path)
+        (work / "standards").mkdir()
+        (work / "standards" / "foo.json").write_text("{}\n")
+        (work / "standards" / "bar.json").write_text("{}\n")
+        _git(work, "add", "standards/foo.json", "standards/bar.json")
+        _git(work, "commit", "-m", "step commit")
+        monkeypatch.setattr(po, "SUBMODULE_ROOT", work)
+
+        agent = _make_agent(
+            path_rules=[
+                {"glob": "standards/foo.json", "access": "read"},
+                {"glob": "standards/bar.json", "access": "read"},
+            ],
+        )
+        wi = _make_work_item()
+        result = self._make_result()
+        step_result = self._make_step_result()
+        gh = self._make_gh()
+
+        metrics_calls = []
+
+        def fake_build_metrics(*args, violation_count=None, **kwargs):
+            metrics_calls.append({"violation_count": violation_count})
+            return {}
+
+        monkeypatch.setattr(po, "_post_artefact_if_present", MagicMock(return_value=True))
+        monkeypatch.setattr(po, "_apply_terminal_status", MagicMock())
+        monkeypatch.setattr(po, "_build_step_metrics", fake_build_metrics)
+        monkeypatch.setattr(po, "_post_cycle_metrics", MagicMock())
+        monkeypatch.setattr(po, "_remove_run_worktree", MagicMock())
+
+        _apply_result(
+            agent, wi, result, STATUS_COMPLETE, "",
+            str(work), 0.0, 0, set(), None, gh, "sid", "test/repo", {},
+            step_result=step_result,
+        )
+
+        assert metrics_calls, "_build_step_metrics must have been called"
+        assert metrics_calls[0]["violation_count"] == 2, (
+            "step record must carry the number of violating paths"
+        )
+
+    # Scenario: Step record carries violation_count=0 when supervision finds no violations
+    def test_zero_violation_count_in_step_record_on_clean_run(self, tmp_path, monkeypatch):
+        """When supervision runs and finds no violations, violation_count is 0."""
+        work = _make_bare_repo(tmp_path)
+        (work / "src").mkdir()
+        (work / "src" / "app.py").write_text("x=1\n")
+        _git(work, "add", "src/app.py")
+        _git(work, "commit", "-m", "step commit")
+        monkeypatch.setattr(po, "SUBMODULE_ROOT", work)
+
+        agent = _make_agent(
+            path_rules=[{"glob": "standards/**", "access": "read"}],
+        )
+        wi = _make_work_item()
+        result = self._make_result()
+        step_result = self._make_step_result()
+        gh = self._make_gh()
+
+        metrics_calls = []
+
+        def fake_build_metrics(*args, violation_count=None, **kwargs):
+            metrics_calls.append({"violation_count": violation_count})
+            return {}
+
+        monkeypatch.setattr(po, "_post_artefact_if_present", MagicMock(return_value=True))
+        monkeypatch.setattr(po, "_push_step_branch",
+                            lambda *a, **kw: (kw.get("pushed") or {}).update({"sha": "abc"}) or None)
+        monkeypatch.setattr(po, "_apply_terminal_status", MagicMock())
+        monkeypatch.setattr(po, "_announce_and_prompt", MagicMock())
+        monkeypatch.setattr(po, "_build_step_metrics", fake_build_metrics)
+        monkeypatch.setattr(po, "_post_cycle_metrics", MagicMock())
+        monkeypatch.setattr(po, "_remove_run_worktree", MagicMock())
+        monkeypatch.setattr(po, "_compute_human_review_override",
+                            MagicMock(return_value=(STATUS_COMPLETE, False, [])))
+        monkeypatch.setattr(po, "_resolve_applied_status",
+                            MagicMock(return_value=STATUS_COMPLETE))
+        monkeypatch.setattr(po, "_apply_epic_integration",
+                            MagicMock(return_value=STATUS_COMPLETE))
+        monkeypatch.setattr(po, "_emit_terminal_audit", MagicMock())
+
+        _apply_result(
+            agent, wi, result, STATUS_COMPLETE, "",
+            str(work), 0.0, 0, set(), None, gh, "sid", "test/repo", {},
+            step_result=step_result,
+        )
+
+        assert metrics_calls, "_build_step_metrics must have been called"
+        # Find the final metrics call (last call is the main one).
+        assert metrics_calls[-1]["violation_count"] == 0, (
+            "step record must carry violation_count=0 when supervision found no violations"
+        )

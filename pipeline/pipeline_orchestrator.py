@@ -580,6 +580,29 @@ def _check_path_rule_violations(
     return sorted(violations)
 
 
+def _make_supervision_artefact_body(path_rules: list, violations: list[str]) -> str:
+    """Format commit-supervision results for an artefact comment (issue #998).
+
+    Lists the glob patterns that were supervised (read/none access), then
+    either the violating file paths or a "no violations" note.
+    """
+    checked = [
+        r["glob"] for r in path_rules
+        if isinstance(r, dict) and r.get("access") in ("read", "none")
+        and isinstance(r.get("glob"), str) and r.get("glob")
+    ]
+    lines = ["**Commit supervision**"]
+    if checked:
+        lines.append("\nPaths checked:")
+        lines.extend(f"- `{g}`" for g in checked)
+    if violations:
+        lines.append("\nViolating paths:")
+        lines.extend(f"- `{p}`" for p in violations)
+    else:
+        lines.append("\nNo violations found.")
+    return "\n".join(lines)
+
+
 def _coerce_tools(val: object) -> list[str]:
     """Coerce an extra_allowedTools value to a list of strings.
 
@@ -1765,17 +1788,22 @@ def _build_step_metrics(
     cycle_id: str,
     *,
     is_error_override: Optional[bool] = None,
+    violation_count: Optional[int] = None,
 ) -> dict:
     """Dispatch to the correct metrics builder based on step type."""
     if agent_def.step_type == "script":
         is_error = is_error_override if is_error_override is not None else (not result.success)
-        return _build_scripted_metrics(
+        record = _build_scripted_metrics(
             agent_def, work_item, is_error, timestamp_start, timestamp_end, cycle_id
         )
-    return _build_agent_metrics(
-        agent_def, work_item, result, timestamp_start, timestamp_end, cycle_id,
-        is_error_override=is_error_override,
-    )
+    else:
+        record = _build_agent_metrics(
+            agent_def, work_item, result, timestamp_start, timestamp_end, cycle_id,
+            is_error_override=is_error_override,
+        )
+    if violation_count is not None:
+        record["violation_count"] = violation_count
+    return record
 
 
 def _post_metrics_comment(
@@ -7965,7 +7993,7 @@ def _finalize_run_exhaustion(
     session_id: str,
     repo: str,
     worktree: str = "",
-) -> None:
+) -> Optional[int]:
     """Apply :exhausted and emit agent.exhausted. Never varies by attempt --
     exhaustion always breaks the retry loop on the first hit (_invoke_with_retries).
 
@@ -7979,6 +8007,7 @@ def _finalize_run_exhaustion(
     discarded without being pushed.
     """
     # Supervision runs before salvage so a violating worktree is never pushed.
+    _salvage_violation_count: Optional[int] = None  # None = supervision did not run
     if agent_def.path_rules and worktree and agent_def.commit_after:
         try:
             _sv_branch = step_branch(agent_def, work_item) or ""
@@ -7993,6 +8022,8 @@ def _finalize_run_exhaustion(
             _sv_violations: Optional[list[str]] = _check_path_rule_violations(
                 worktree, agent_def.path_rules, f"origin/{_sv_branch}",
             )
+            if _sv_violations is not None:
+                _salvage_violation_count = len(_sv_violations)
         else:
             log.warning(
                 "  commit-supervision: empty branch for %s on #%d "
@@ -8036,13 +8067,28 @@ def _finalize_run_exhaustion(
                     outcome_detail="commit supervision guard failed during salvage",
                     duration_ms=int((time.monotonic() - invoked_at) * 1000),
                 ))
-            return  # skip salvage and :exhausted path
+            return None  # skip salvage and :exhausted path
         elif _sv_violations:
             log.warning(
                 "  commit-supervision: salvage blocked for %s on #%d: %s",
                 agent_def.agent, work_item.number, ", ".join(_sv_violations),
             )
             _apply_terminal_status(gh, agent_def, work_item, STATUS_BLOCKED)
+            # Violation body includes paths checked for reporting (issue #998).
+            _sv_viol_body = (
+                "**Commit supervision blocked the salvage push -- protected path(s) modified.**\n\n"
+                "The step ran out of budget. Its uncommitted/committed work "
+                "touches path(s) protected by a `read` or `none` path rule.\n\n"
+                + _make_supervision_artefact_body(agent_def.path_rules, _sv_violations)
+                + "\n\nThe work was not pushed. Human intervention is required."
+            )
+            # Post artefact listing paths checked and violations (issue #998).
+            _post_artefact_if_present(gh, agent_def, work_item, StepResult(
+                outcome=STATUS_BLOCKED,
+                summary="commit supervision: modified protected path(s) during salvage: "
+                + ", ".join(_sv_violations),
+                output=_sv_viol_body,
+            ))
             try:
                 gh.post_comment(
                     work_item.number,
@@ -8050,11 +8096,7 @@ def _finalize_run_exhaustion(
                         f"<!-- ai-agile/announcement/v1 by {agent_def.agent} -->\n"
                         f"**`{agent_def.agent}` blocked by commit supervision "
                         f"(budget-exhausted salvage).**\n\n"
-                        "The step ran out of budget. Its uncommitted/committed work "
-                        "in the worktree touches path(s) protected by a `read` or "
-                        "`none` path rule:\n\n"
-                        + "\n".join(f"- `{p}`" for p in _sv_violations)
-                        + "\n\nThe work was not pushed. Human intervention is required."
+                        + _sv_viol_body
                     ),
                 )
             except Exception as exc:
@@ -8073,7 +8115,7 @@ def _finalize_run_exhaustion(
                     ),
                     duration_ms=int((time.monotonic() - invoked_at) * 1000),
                 ))
-            return  # skip salvage and :exhausted path
+            return len(_sv_violations)  # skip salvage and :exhausted path
     _salvage = _salvage_exhausted_worktree(agent_def, work_item, worktree)
     _apply_exhausted(gh, agent_def, work_item, result, salvage=_salvage)
     log.error(
@@ -8092,6 +8134,7 @@ def _finalize_run_exhaustion(
             ),
             duration_ms=int((time.monotonic() - invoked_at) * 1000),
         ))
+    return _salvage_violation_count
 
 
 def _compute_human_review_override(
@@ -8736,7 +8779,7 @@ def _apply_result(
     if sentinel_status:
         final_status = sentinel_status
     elif exhausted:
-        _finalize_run_exhaustion(
+        _exhaustion_violation_count = _finalize_run_exhaustion(
             agent_def, work_item, result, invoked_at, gh, session_id, repo,
             worktree=pre_agent_worktree,
         )
@@ -8744,6 +8787,7 @@ def _apply_result(
             agent_def, work_item, result,
             timestamp_start, timestamp_end, cycle_id,
             is_error_override=True,
+            violation_count=_exhaustion_violation_count,
         )
         _post_cycle_metrics(gh, repo, work_item, _metrics_record, dry_run)
         _remove_run_worktree(pre_agent_worktree)
@@ -8919,6 +8963,7 @@ def _apply_result(
     # here either way.
     _declared_outcome = step_result.outcome if step_result is not None else final_status
     _pushed: dict = {}
+    _supervision_violation_count: Optional[int] = None  # None = supervision did not run
     if _declared_outcome in (STATUS_COMPLETE, STATUS_REVIEW) and agent_def.commit_after and work_item.kind == "issue":
         _push_cwd = pre_agent_worktree or None
         _commit_fail_reason: Optional[str] = None
@@ -8928,7 +8973,7 @@ def _apply_result(
             _push_cwd, _commit_fail_reason = _interactive_push_cwd(
                 agent_def, work_item, step_result,
             )
-        # Path-rule supervision (issue #997): check committed and uncommitted
+        # Path-rule supervision (issue #997/#998): check committed and uncommitted
         # changes against the step's path_rules before pushing. A violation
         # on a 'read' or 'none' rule blocks the push; the step is re-invoked
         # via its review_loop with a finding, or ended blocked when no loop
@@ -8948,6 +8993,8 @@ def _apply_result(
                 _path_violations = _check_path_rule_violations(
                     _push_cwd, agent_def.path_rules, f"origin/{_sv_branch}",
                 )
+                if _path_violations is not None:
+                    _supervision_violation_count = len(_path_violations)
             else:
                 log.warning(
                     "  commit-supervision: empty branch for %s on #%d "
@@ -8992,11 +9039,10 @@ def _apply_result(
             _remove_run_worktree(pre_agent_worktree)
             return True
         elif _path_violations:
+            # _viol_body lists paths checked and violations (issue #998 reporting).
             _viol_body = (
                 "**Commit supervision blocked the push -- protected path(s) modified.**\n\n"
-                "The following path(s) are covered by a `read` or `none` path rule "
-                "and must not be changed by this step:\n\n"
-                + "\n".join(f"- `{p}`" for p in _path_violations)
+                + _make_supervision_artefact_body(agent_def.path_rules, _path_violations)
                 + "\n\nFix the commit to avoid modifying these paths."
             )
             log.warning(
@@ -9024,6 +9070,13 @@ def _apply_result(
                 # Push is skipped; fall through to the normal :review path.
             else:
                 _apply_terminal_status(gh, agent_def, work_item, STATUS_BLOCKED)
+                # Post artefact listing paths checked and violations (issue #998).
+                _post_artefact_if_present(gh, agent_def, work_item, StepResult(
+                    outcome=STATUS_BLOCKED,
+                    summary="commit supervision: modified protected path(s): "
+                    + ", ".join(_path_violations),
+                    output=_viol_body,
+                ))
                 try:
                     gh.post_comment(
                         work_item.number,
@@ -9050,6 +9103,7 @@ def _apply_result(
                     agent_def, work_item, result,
                     timestamp_start, timestamp_end, cycle_id,
                     is_error_override=True,
+                    violation_count=_supervision_violation_count,
                 )
                 _post_cycle_metrics(gh, repo, work_item, _metrics_record, dry_run)
                 _remove_run_worktree(pre_agent_worktree)
@@ -9073,6 +9127,14 @@ def _apply_result(
             _post_cycle_metrics(gh, repo, work_item, _metrics_record, dry_run)
             _remove_run_worktree(pre_agent_worktree)
             return True
+        # Supervision ran and found no violations: post the supervision artefact
+        # listing the paths that were checked (issue #998 reporting).
+        if _supervision_violation_count == 0:
+            _post_artefact_if_present(gh, agent_def, work_item, StepResult(
+                outcome=STATUS_COMPLETE,
+                summary="commit supervision: no violations found",
+                output=_make_supervision_artefact_body(agent_def.path_rules, []),
+            ))
 
     # Edge case (issue #100): pr-reviewer APPROVEs (STATUS_COMPLETE) but
     # unresolved human REQUEST_CHANGES reviews exist on the PR. Override
@@ -9184,6 +9246,7 @@ def _apply_result(
     _metrics_record = _build_step_metrics(
         agent_def, work_item, result,
         timestamp_start, timestamp_end, cycle_id,
+        violation_count=_supervision_violation_count,
     )
     if _outcome_overridden:
         # issue #512 Part 2: the model's own outcome disagreed with the
