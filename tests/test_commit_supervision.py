@@ -237,6 +237,19 @@ class TestCheckPathRuleViolations:
         # The valid dict rule still fires
         assert violations == ["standards/foo.json"]
 
+    # Scenario: Guard failure returns None (STD-ARCH-014 fail-closed)
+    def test_guard_failure_returns_none(self, tmp_path):
+        """When the git subprocess fails, _check_path_rule_violations returns None."""
+        work = self._setup_repo(tmp_path)
+        rules = [{"glob": "standards/**", "access": "read"}]
+        # Pass a base_ref that does not exist so git diff fails
+        result = _check_path_rule_violations(
+            str(work), rules, "origin/nonexistent-ref-99999",
+        )
+        assert result is None, (
+            "guard must return None (fail-closed) when git subprocess fails"
+        )
+
 
 # ---------------------------------------------------------------------------
 # _apply_result supervision integration tests
@@ -350,7 +363,9 @@ class TestApplyResultSupervision:
         monkeypatch.setattr(po, "_emit_terminal_audit", MagicMock())
         monkeypatch.setattr(po, "_handle_review_loop",
                             MagicMock(return_value=set()))
-        monkeypatch.setattr(po, "_post_artefact_if_present", MagicMock(return_value=True))
+        artefact_calls = []
+        monkeypatch.setattr(po, "_post_artefact_if_present",
+                            lambda *a, **kw: artefact_calls.append(a))
 
         _apply_result(
             agent, wi, result, STATUS_COMPLETE, "",
@@ -362,6 +377,12 @@ class TestApplyResultSupervision:
         assert not push_called, "push should not be called on violation"
         # Terminal status should include :review
         assert STATUS_REVIEW in applied_statuses
+        # Artefact must name the violating path (RV-003)
+        assert artefact_calls, "_post_artefact_if_present must have been called"
+        passed_step_result = artefact_calls[0][3]  # positional: gh, agent, wi, step_result
+        assert "standards/foo.json" in (passed_step_result.output or ""), (
+            "artefact output must name the violating path"
+        )
 
     # Scenario: No review_loop present ends the step blocked without pushing
     def test_violation_without_review_loop_applies_blocked(self, tmp_path, monkeypatch):
@@ -400,6 +421,42 @@ class TestApplyResultSupervision:
 
         assert stop is True, "should stop dispatching"
         assert not push_called, "push must not be called on violation"
+        assert STATUS_BLOCKED in applied_statuses
+
+    # Scenario: Guard failure (git subprocess fails) blocks push (STD-ARCH-014)
+    def test_guard_failure_applies_blocked_not_pushed(self, tmp_path, monkeypatch):
+        """When _check_path_rule_violations returns None, push is blocked (STD-ARCH-014)."""
+        work = _make_bare_repo(tmp_path)
+        monkeypatch.setattr(po, "SUBMODULE_ROOT", work)
+
+        agent = _make_agent(
+            path_rules=[{"glob": "standards/**", "access": "read"}],
+        )
+        wi = _make_work_item()
+        result = self._make_result()
+        step_result = self._make_step_result()
+        gh = self._make_gh()
+
+        push_called = []
+        monkeypatch.setattr(po, "_push_step_branch",
+                            lambda *a, **kw: push_called.append(True) or None)
+        applied_statuses = []
+        monkeypatch.setattr(po, "_apply_terminal_status",
+                            lambda *a, **kw: applied_statuses.append(a[3]))
+        monkeypatch.setattr(po, "_build_step_metrics", MagicMock(return_value={}))
+        monkeypatch.setattr(po, "_post_cycle_metrics", MagicMock())
+        monkeypatch.setattr(po, "_remove_run_worktree", MagicMock())
+        # Force guard to fail by making _check_path_rule_violations return None
+        monkeypatch.setattr(po, "_check_path_rule_violations", lambda *a, **kw: None)
+
+        stop = _apply_result(
+            agent, wi, result, STATUS_COMPLETE, "",
+            str(work), 0.0, 0, set(), None, gh, "sid", "test/repo", {},
+            step_result=step_result,
+        )
+
+        assert stop is True, "should stop dispatching"
+        assert not push_called, "push must not be called when guard fails"
         assert STATUS_BLOCKED in applied_statuses
 
     # Scenario: Finding names every violating path
@@ -502,6 +559,42 @@ class TestFinalizeRunExhaustionSupervision:
 
         assert not salvage_called, "salvage must not run when supervision blocks"
         assert not apply_exhausted_called, ":exhausted must not apply on supervision block"
+        assert STATUS_BLOCKED in applied_statuses
+
+    # Scenario: Guard failure during salvage blocks the push (STD-ARCH-014)
+    def test_guard_failure_applies_blocked_in_salvage(self, tmp_path, monkeypatch):
+        """When the guard returns None during salvage, salvage is blocked (STD-ARCH-014)."""
+        work = _make_bare_repo(tmp_path)
+        monkeypatch.setattr(po, "SUBMODULE_ROOT", work)
+
+        agent = _make_agent(
+            path_rules=[{"glob": "standards/**", "access": "read"}],
+        )
+        wi = _make_work_item()
+        result = self._make_result()
+        gh = self._make_gh()
+
+        # Force guard to fail
+        monkeypatch.setattr(po, "_check_path_rule_violations", lambda *a, **kw: None)
+
+        salvage_called = []
+        monkeypatch.setattr(po, "_salvage_exhausted_worktree",
+                            lambda *a, **kw: salvage_called.append(True) or None)
+        apply_exhausted_called = []
+        monkeypatch.setattr(po, "_apply_exhausted",
+                            lambda *a, **kw: apply_exhausted_called.append(True))
+        applied_statuses = []
+        monkeypatch.setattr(po, "_apply_terminal_status",
+                            lambda *a, **kw: applied_statuses.append(a[3]))
+        monkeypatch.setattr(po, "_emit_audit_event", MagicMock())
+
+        _finalize_run_exhaustion(
+            agent, wi, result, 0.0, gh, "sid", "test/repo",
+            worktree=str(work),
+        )
+
+        assert not salvage_called, "salvage must not run when guard fails"
+        assert not apply_exhausted_called, ":exhausted must not apply when guard fails"
         assert STATUS_BLOCKED in applied_statuses
 
     # Steps with no path_rules proceed normally through salvage
