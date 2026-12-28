@@ -237,6 +237,53 @@ class TestCheckPathRuleViolations:
         # The valid dict rule still fires
         assert violations == ["standards/foo.json"]
 
+    # Scenario: More-specific write rule overrides broader read rule (RV-001)
+    def test_specific_write_rule_overrides_broader_read_rule(self, tmp_path):
+        """A more-specific 'write' rule overrides a broader 'read' rule for the same path.
+
+        RV-001: a step with standards/** read and standards/foo.json write must
+        not have commits to standards/foo.json flagged as violations.
+        """
+        work = self._setup_repo(tmp_path)
+        (work / "standards").mkdir()
+        (work / "standards" / "foo.json").write_text("{}\n")
+        _git(work, "add", "standards/foo.json")
+        _git(work, "commit", "-m", "add foo.json")
+
+        (work / "standards" / "bar.json").write_text("{}\n")
+        _git(work, "add", "standards/bar.json")
+        _git(work, "commit", "-m", "add bar.json")
+
+        # broader read + specific write: foo.json is allowed, bar.json is not
+        rules = [
+            {"glob": "standards/**", "access": "read"},
+            {"glob": "standards/foo.json", "access": "write"},
+        ]
+        violations = _check_path_rule_violations(
+            str(work), rules, "origin/issue-42",
+        )
+        assert violations is not None
+        assert "standards/foo.json" not in violations, (
+            "standards/foo.json has a more-specific write rule and must not be a violation"
+        )
+        assert "standards/bar.json" in violations, (
+            "standards/bar.json is only covered by the read rule and must be a violation"
+        )
+
+    def test_write_only_rules_no_supervision(self, tmp_path):
+        """When all path_rules are 'write', supervision returns no violations."""
+        work = self._setup_repo(tmp_path)
+        (work / "standards").mkdir()
+        (work / "standards" / "foo.json").write_text("{}\n")
+        _git(work, "add", "standards/foo.json")
+        _git(work, "commit", "-m", "add foo.json")
+
+        rules = [{"glob": "standards/**", "access": "write"}]
+        violations = _check_path_rule_violations(
+            str(work), rules, "origin/issue-42",
+        )
+        assert violations == [], "write-only rules produce no violations"
+
     # Scenario: Guard failure returns None (STD-ARCH-014 fail-closed)
     def test_guard_failure_returns_none(self, tmp_path):
         """When the git subprocess fails, _check_path_rule_violations returns None."""

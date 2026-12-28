@@ -529,16 +529,31 @@ def _check_path_rule_violations(
     git diff base_ref..HEAD only reports paths where the final content
     differs from base_ref.
     """
-    supervised = [
+    _all_rules = [
         r for r in path_rules
-        if isinstance(r, dict) and r.get("access") in ("read", "none")
+        if isinstance(r, dict) and r.get("access") in ("read", "none", "write")
         and isinstance(r.get("glob"), str) and r.get("glob")
     ]
-    if not supervised:
+    # Nothing to supervise if no read/none rules exist at all.
+    if not any(r["access"] in ("read", "none") for r in _all_rules):
         return []
 
+    # Rank for tie-breaking: more restrictive wins (none < read < write).
+    _ACCESS_RANK = {"none": 0, "read": 1, "write": 2}
+
+    def _effective_access(path: str) -> Optional[str]:
+        """Effective access level: most specific matching glob wins; ties to more restrictive."""
+        matching = [r for r in _all_rules if fnmatch.fnmatch(path, r["glob"])]
+        if not matching:
+            return None
+        matching.sort(
+            key=lambda r: (len(r["glob"]), -_ACCESS_RANK.get(r["access"], 3)),
+            reverse=True,
+        )
+        return matching[0]["access"]
+
     def _matches(path: str) -> bool:
-        return any(fnmatch.fnmatch(path, r["glob"]) for r in supervised)
+        return _effective_access(path) in ("read", "none")
 
     violations: set[str] = set()
 
