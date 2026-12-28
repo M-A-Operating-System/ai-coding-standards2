@@ -764,6 +764,34 @@ class TestFinalizeRunExhaustionSupervision:
         assert "standards/**" in sv_output, "artefact must list the supervised glob"
         assert "No violations found" in sv_output
 
+    def test_write_only_rules_salvage_posts_no_supervision_artefact(self, tmp_path, monkeypatch):
+        """A salvage under write-only rules has nothing supervised, so it posts no supervision artefact."""
+        work = _make_bare_repo(tmp_path)
+        (work / "src").mkdir()
+        (work / "src" / "app.py").write_text("x=1\n")
+        _git(work, "add", "src/app.py")
+        _git(work, "commit", "-m", "step commit")
+        monkeypatch.setattr(po, "SUBMODULE_ROOT", work)
+
+        agent = _make_agent(path_rules=[{"glob": "src/**", "access": "write"}])
+        wi = _make_work_item()
+        result = self._make_result()
+        gh = self._make_gh()
+
+        artefact_calls = []
+        monkeypatch.setattr(po, "_post_artefact_if_present",
+                            lambda *a, **kw: artefact_calls.append(a) or True)
+        monkeypatch.setattr(po, "_salvage_exhausted_worktree", lambda *a, **kw: None)
+        monkeypatch.setattr(po, "_apply_exhausted", MagicMock())
+        monkeypatch.setattr(po, "_emit_audit_event", MagicMock())
+
+        _finalize_run_exhaustion(
+            agent, wi, result, 0.0, gh, "sid", "test/repo",
+            worktree=str(work),
+        )
+
+        assert not artefact_calls, "no supervision artefact when no read/none rule exists"
+
     # Scenario: Guard failure during salvage blocks the push (STD-ARCH-014)
     def test_guard_failure_applies_blocked_in_salvage(self, tmp_path, monkeypatch):
         """When the guard returns None during salvage, salvage is blocked (STD-ARCH-014)."""
@@ -1015,6 +1043,55 @@ class TestSupervisionReporting:
         sv_output = supervision_artefacts[0][3].output
         assert "standards/**" in sv_output, "artefact must list the supervised glob"
         assert "No violations found" in sv_output
+
+    # Write-only rules leave nothing to supervise, so no supervision artefact is posted
+    def test_write_only_rules_post_no_supervision_artefact(self, tmp_path, monkeypatch):
+        """A step with only write-access rules has nothing supervised, so no artefact claims a clean check."""
+        work = _make_bare_repo(tmp_path)
+        (work / "src").mkdir()
+        (work / "src" / "app.py").write_text("x=1\n")
+        _git(work, "add", "src/app.py")
+        _git(work, "commit", "-m", "step commit")
+        monkeypatch.setattr(po, "SUBMODULE_ROOT", work)
+
+        agent = _make_agent(
+            path_rules=[{"glob": "standards/**", "access": "write"}],
+        )
+        wi = _make_work_item()
+        result = self._make_result()
+        step_result = self._make_step_result()
+        gh = self._make_gh()
+
+        artefact_calls = []
+        monkeypatch.setattr(po, "_post_artefact_if_present",
+                            lambda *a, **kw: artefact_calls.append(a) or True)
+        monkeypatch.setattr(po, "_push_step_branch",
+                            lambda *a, **kw: (kw.get("pushed") or {}).update({"sha": "abc"}) or None)
+        monkeypatch.setattr(po, "_apply_terminal_status", MagicMock())
+        monkeypatch.setattr(po, "_announce_and_prompt", MagicMock())
+        monkeypatch.setattr(po, "_build_step_metrics", MagicMock(return_value={}))
+        monkeypatch.setattr(po, "_post_cycle_metrics", MagicMock())
+        monkeypatch.setattr(po, "_remove_run_worktree", MagicMock())
+        monkeypatch.setattr(po, "_compute_human_review_override",
+                            MagicMock(return_value=(STATUS_COMPLETE, False, [])))
+        monkeypatch.setattr(po, "_resolve_applied_status",
+                            MagicMock(return_value=STATUS_COMPLETE))
+        monkeypatch.setattr(po, "_apply_epic_integration",
+                            MagicMock(return_value=STATUS_COMPLETE))
+        monkeypatch.setattr(po, "_emit_terminal_audit", MagicMock())
+
+        _apply_result(
+            agent, wi, result, STATUS_COMPLETE, "",
+            str(work), 0.0, 0, set(), None, gh, "sid", "test/repo", {},
+            step_result=step_result,
+        )
+
+        # Find the supervision artefact (the one with "Commit supervision" in output).
+        supervision_artefacts = [
+            call for call in artefact_calls
+            if call[3] is not None and "Commit supervision" in (call[3].output or "")
+        ]
+        assert not supervision_artefacts, "no supervision artefact when no read/none rule exists"
 
     # Scenario: Artefact comment lists paths checked when violations found (blocked)
     def test_blocked_violation_artefact_lists_paths_checked(self, tmp_path, monkeypatch):

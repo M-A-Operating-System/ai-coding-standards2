@@ -484,7 +484,7 @@ def _allowed_tools_from_entry(
 def _deny_patterns_for_path_rules(rules: list) -> list[str]:
     """Generate tool deny patterns from a step's path_rules declarations.
 
-    read: deny editing and writing tools (Edit, Write) for the governed path.
+    read: deny editing and writing tools (Edit, Write, NotebookEdit) for the governed path.
     none: also deny reading and searching tools (Read, Glob, Grep).
     write: no additional deny patterns at the tool layer.
 
@@ -504,6 +504,7 @@ def _deny_patterns_for_path_rules(rules: list) -> list[str]:
         if access in ("read", "none"):
             patterns.append(f"Edit(*{glob})")
             patterns.append(f"Write(*{glob})")
+            patterns.append(f"NotebookEdit(*{glob})")
         if access == "none":
             patterns.append(f"Read(*{glob})")
             patterns.append(f"Glob(*{glob})")
@@ -597,6 +598,15 @@ def _check_path_rule_violations(
             violations.add(_p)
 
     return sorted(violations)
+
+
+def _has_supervised_rules(path_rules: list) -> bool:
+    """True when at least one `read` or `none` rule exists, i.e. supervision has paths to check."""
+    return any(
+        isinstance(r, dict) and r.get("access") in ("read", "none")
+        and isinstance(r.get("glob"), str) and bool(r.get("glob"))
+        for r in path_rules
+    )
 
 
 def _make_supervision_artefact_body(path_rules: list, violations: list[str]) -> str:
@@ -8157,7 +8167,7 @@ def _finalize_run_exhaustion(
             return len(_sv_violations)  # skip salvage and :exhausted path
     # Supervision ran on the salvage and found nothing: report the paths checked,
     # as the headless path does (issue #998 reporting).
-    if _salvage_violation_count == 0:
+    if _salvage_violation_count == 0 and _has_supervised_rules(agent_def.path_rules):
         _post_artefact_if_present(gh, agent_def, work_item, StepResult(
             outcome=STATUS_COMPLETE,
             summary="commit supervision: no violations found during salvage",
@@ -9177,7 +9187,7 @@ def _apply_result(
             return True
         # Supervision ran and found no violations: post the supervision artefact
         # listing the paths that were checked (issue #998 reporting).
-        if _supervision_violation_count == 0:
+        if _supervision_violation_count == 0 and _has_supervised_rules(agent_def.path_rules):
             _post_artefact_if_present(gh, agent_def, work_item, StepResult(
                 outcome=STATUS_COMPLETE,
                 summary="commit supervision: no violations found",

@@ -1180,3 +1180,10 @@ def test_step_level_path_rules_override_defaults_for_same_glob():
     assert docs_rules[0]["access"] == "write", (
         "step-level write rule for 'docs/**' must take precedence over defaults read"
     )
+
+
+def test_read_rule_denies_notebook_edit_too():
+    """A read or none rule also denies NotebookEdit on the governed path."""
+    for access in ("read", "none"):
+        patterns = po._deny_patterns_for_path_rules([{"glob": "docs/**", "access": access}])
+        assert "NotebookEdit(*docs/**)" in patterns
