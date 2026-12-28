@@ -635,6 +635,40 @@ class TestFinalizeRunExhaustionSupervision:
         assert "standards/foo.json" in sv_output, "artefact must name the violating path"
         assert "Paths checked" in sv_output
 
+    def test_clean_salvage_posts_artefact_with_paths_checked(self, tmp_path, monkeypatch):
+        """A salvage with no violations still posts the paths-checked artefact (issue #998 R3)."""
+        work = _make_bare_repo(tmp_path)
+        (work / "src").mkdir()
+        (work / "src" / "app.py").write_text("x=1\n")
+        _git(work, "add", "src/app.py")
+        _git(work, "commit", "-m", "step commit")
+        monkeypatch.setattr(po, "SUBMODULE_ROOT", work)
+
+        agent = _make_agent(
+            path_rules=[{"glob": "standards/**", "access": "read"}],
+        )
+        wi = _make_work_item()
+        result = self._make_result()
+        gh = self._make_gh()
+
+        artefact_calls = []
+        monkeypatch.setattr(po, "_post_artefact_if_present",
+                            lambda *a, **kw: artefact_calls.append(a) or True)
+        monkeypatch.setattr(po, "_salvage_exhausted_worktree", lambda *a, **kw: None)
+        monkeypatch.setattr(po, "_apply_exhausted", MagicMock())
+        monkeypatch.setattr(po, "_emit_audit_event", MagicMock())
+
+        count = _finalize_run_exhaustion(
+            agent, wi, result, 0.0, gh, "sid", "test/repo",
+            worktree=str(work),
+        )
+
+        assert count == 0
+        assert artefact_calls, "a clean salvage must still post the supervision artefact"
+        sv_output = artefact_calls[0][3].output or ""
+        assert "standards/**" in sv_output, "artefact must list the supervised glob"
+        assert "No violations found" in sv_output
+
     # Scenario: Guard failure during salvage blocks the push (STD-ARCH-014)
     def test_guard_failure_applies_blocked_in_salvage(self, tmp_path, monkeypatch):
         """When the guard returns None during salvage, salvage is blocked (STD-ARCH-014)."""
@@ -768,6 +802,49 @@ class TestModeParity:
         assert stop is True, "should stop dispatching"
         assert not push_called, "push must not be called on violation"
         assert STATUS_BLOCKED in applied_statuses
+
+    def test_interactive_result_violation_at_cycle_cap_applies_blocked(self, tmp_path, monkeypatch):
+        """--interactive-result ends :blocked when the review_loop is spent and the violation persists."""
+        work = _make_bare_repo(tmp_path)
+        (work / "standards").mkdir()
+        (work / "standards" / "foo.json").write_text("{}\n")
+        _git(work, "add", "standards/foo.json")
+        _git(work, "commit", "-m", "step commit")
+        monkeypatch.setattr(po, "SUBMODULE_ROOT", work)
+
+        agent = _make_agent(
+            path_rules=[{"glob": "standards/foo.json", "access": "read"}],
+            review_loop={"re_invoke": "03_execute/coder", "max_cycles": 3},
+        )
+        wi = _make_work_item()
+        result = self._make_result()
+        step_result = self._make_step_result()
+        gh = self._make_gh()
+        gh.get_issue_labels.return_value = {"review-cycle:3"}
+
+        push_called = []
+        monkeypatch.setattr(po, "_push_step_branch",
+                            lambda *a, **kw: push_called.append(True) or None)
+        applied_statuses = []
+        monkeypatch.setattr(po, "_apply_terminal_status",
+                            lambda *a, **kw: applied_statuses.append(a[3]))
+        monkeypatch.setattr(po, "_build_step_metrics", MagicMock(return_value={}))
+        monkeypatch.setattr(po, "_post_cycle_metrics", MagicMock())
+        monkeypatch.setattr(po, "_remove_run_worktree", MagicMock())
+        monkeypatch.setattr(po, "_interactive_push_cwd",
+                            lambda *a, **kw: (str(work), None))
+
+        stop = _apply_result(
+            agent, wi, result, STATUS_COMPLETE, "",
+            "",  # no pre_agent_worktree -- interactive path
+            0.0, 0, set(), None, gh, "sid", "test/repo", {},
+            step_result=step_result,
+            performed_by="human",
+        )
+
+        assert stop is True, "should stop dispatching"
+        assert not push_called, "push must not be called on violation"
+        assert applied_statuses == [STATUS_BLOCKED]
 
 
 class TestSupervisionReporting:

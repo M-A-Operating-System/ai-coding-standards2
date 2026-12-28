@@ -8124,6 +8124,15 @@ def _finalize_run_exhaustion(
                     duration_ms=int((time.monotonic() - invoked_at) * 1000),
                 ))
             return len(_sv_violations)  # skip salvage and :exhausted path
+    # Supervision ran on the salvage and found nothing: report the paths checked,
+    # as the headless path does (issue #998 reporting).
+    if _salvage_violation_count == 0:
+        _post_artefact_if_present(gh, agent_def, work_item, StepResult(
+            outcome=STATUS_COMPLETE,
+            summary="commit supervision: no violations found during salvage",
+            output="**Commit supervision**\n\n"
+            + _make_supervision_artefact_body(agent_def.path_rules, []),
+        ))
     _salvage = _salvage_exhausted_worktree(agent_def, work_item, worktree)
     _apply_exhausted(gh, agent_def, work_item, result, salvage=_salvage)
     log.error(
