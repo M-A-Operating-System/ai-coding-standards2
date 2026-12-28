@@ -87,6 +87,11 @@
           "additionalProperties": {
             "type": ["string", "number", "boolean"]
           }
+        },
+        "path_rules": {
+          "type": "array",
+          "description": "Pipeline-wide default path rules applied to every step. A step's own path_rules override a matching defaults entry for the same glob. Absent means no default path restrictions. validate.py checks access levels and glob syntax.",
+          "items": { "$ref": "#/definitions/pathRule" }
         }
       }
     },
@@ -128,6 +133,25 @@
   },
 
   "definitions": {
+    "pathRule": {
+      "type": "object",
+      "required": ["glob", "access"],
+      "additionalProperties": false,
+      "description": "One path access declaration: a glob pattern and the access level the step may exercise on matching files.",
+      "properties": {
+        "glob": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Glob pattern matching one or more repository paths, relative to the repository root. Syntactic validity is enforced by validate.py."
+        },
+        "access": {
+          "type": "string",
+          "enum": ["write", "read", "none"],
+          "description": "Access level for files matching this glob. write: may read and change. read: may read only. none: may not access."
+        }
+      }
+    },
+
     "entitlementGroupEntry": {
       "description": "One entry in a step's allow_groups or deny_groups: either the name of a top-level entitlement_groups catalog entry, or a legacy inline group object.",
       "oneOf": [
@@ -669,6 +693,12 @@
               }
             }
           }
+        },
+
+        "path_rules": {
+          "type": "array",
+          "description": "Per-glob path access declarations for this step. Each entry declares the access level (write, read, or none) the step may exercise on files matching the glob. When absent, the step inherits defaults.path_rules when set, or is unrestricted when neither is set. Step-level rules override defaults rules for the same glob; within one level, the most specific glob wins, and ties resolve to the more restrictive access. validate.py checks access levels and glob syntax.",
+          "items": { "$ref": "#/definitions/pathRule" }
         }
       },
       "allOf": [

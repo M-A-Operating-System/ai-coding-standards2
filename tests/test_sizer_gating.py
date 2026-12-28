@@ -697,7 +697,9 @@ def test_apply_result_decides_the_epic_status_before_committing_it():
 
     source = inspect.getsource(_apply_result)
     epic = source.index("_apply_epic_integration(")
-    assert epic < source.index("_apply_terminal_status("), (
+    # Use rindex: early-return paths (e.g. supervision) may call _apply_terminal_status
+    # before epic integration, but the main completion path must come after.
+    assert epic < source.rindex("_apply_terminal_status("), (
         "the epic setup must run before the status label is applied")
     assert epic < source.index("_announce_and_prompt("), (
         "the epic setup must run before the closing announcement is posted")
