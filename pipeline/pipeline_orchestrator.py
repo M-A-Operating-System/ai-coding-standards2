@@ -597,10 +597,14 @@ def _make_supervision_artefact_body(path_rules: list, violations: list[str]) -> 
         lines.append("Paths checked:")
         lines.extend(f"- `{g}`" for g in checked)
     if violations:
-        lines.append("\nViolating paths:")
+        if checked:
+            lines.append("")
+        lines.append("Violating paths:")
         lines.extend(f"- `{p}`" for p in violations)
     else:
-        lines.append("\nNo violations found.")
+        if checked:
+            lines.append("")
+        lines.append("No violations found.")
     return "\n".join(lines)
 
 
@@ -8076,12 +8080,15 @@ def _finalize_run_exhaustion(
             )
             _apply_terminal_status(gh, agent_def, work_item, STATUS_BLOCKED)
             # Violation body includes paths checked for reporting (issue #998).
-            _sv_viol_body = (
-                "**Commit supervision blocked the salvage push -- protected path(s) modified.**\n\n"
+            _sv_detail = (
                 "The step ran out of budget. Its uncommitted/committed work "
                 "touches path(s) protected by a `read` or `none` path rule.\n\n"
                 + _make_supervision_artefact_body(agent_def.path_rules, _sv_violations)
                 + "\n\nThe work was not pushed. Human intervention is required."
+            )
+            _sv_viol_body = (
+                "**Commit supervision blocked the salvage push -- protected path(s) modified.**\n\n"
+                + _sv_detail
             )
             # Post artefact listing paths checked and violations (issue #998).
             _post_artefact_if_present(gh, agent_def, work_item, StepResult(
@@ -8097,7 +8104,7 @@ def _finalize_run_exhaustion(
                         f"<!-- ai-agile/announcement/v1 by {agent_def.agent} -->\n"
                         f"**`{agent_def.agent}` blocked by commit supervision "
                         f"(budget-exhausted salvage).**\n\n"
-                        + _sv_viol_body
+                        + _sv_detail
                     ),
                 )
             except Exception as exc:
