@@ -250,6 +250,54 @@ class TestCheckPathRuleViolations:
             "guard must return None (fail-closed) when git subprocess fails"
         )
 
+    # Scenario: Staged rename out of a protected path is caught (RV-002)
+    def test_staged_rename_source_on_read_path_is_violation(self, tmp_path):
+        """A staged rename whose source is on a read path is a violation.
+
+        RV-002: git status shows 'R  old -> new'; the source path must also be
+        checked so moving a protected file out of its governed path is caught.
+        """
+        work = self._setup_repo(tmp_path)
+        (work / "standards").mkdir()
+        src = work / "standards" / "foo.json"
+        src.write_text("{}\n")
+        _git(work, "add", "standards/foo.json")
+        _git(work, "commit", "-m", "baseline")
+        _git(work, "push", "origin", "issue-42")
+
+        (work / "other").mkdir()
+        _git(work, "mv", "standards/foo.json", "other/bar.json")
+        # Staged rename: not yet committed; supervision must catch the source path.
+
+        rules = [{"glob": "standards/**", "access": "read"}]
+        violations = _check_path_rule_violations(
+            str(work), rules, "origin/issue-42",
+        )
+        assert "standards/foo.json" in (violations or []), (
+            "staged rename source on a protected path must be reported as a violation"
+        )
+
+    # Scenario: Staged rename destination on a read path is also caught
+    def test_staged_rename_destination_on_read_path_is_violation(self, tmp_path):
+        """A staged rename whose destination is on a read path is a violation."""
+        work = self._setup_repo(tmp_path)
+        (work / "other").mkdir()
+        (work / "other" / "foo.json").write_text("{}\n")
+        _git(work, "add", "other/foo.json")
+        _git(work, "commit", "-m", "baseline")
+        _git(work, "push", "origin", "issue-42")
+
+        (work / "standards").mkdir()
+        _git(work, "mv", "other/foo.json", "standards/bar.json")
+
+        rules = [{"glob": "standards/**", "access": "read"}]
+        violations = _check_path_rule_violations(
+            str(work), rules, "origin/issue-42",
+        )
+        assert "standards/bar.json" in (violations or []), (
+            "staged rename destination on a protected path must be reported as a violation"
+        )
+
 
 # ---------------------------------------------------------------------------
 # _apply_result supervision integration tests

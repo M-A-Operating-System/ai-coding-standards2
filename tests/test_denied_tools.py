@@ -231,6 +231,17 @@ def _load_from_raw(raw):
     ))
     for _agent in agents:
         _agent.denied_tools = list(dict.fromkeys(_default_denied + _agent.denied_tools))
+    _defaults_path_rules = list(defaults.get("path_rules") or [])
+    if _defaults_path_rules:
+        for _agent in agents:
+            _step_globs = {
+                r["glob"] for r in _agent.path_rules
+                if isinstance(r, dict) and "glob" in r
+            }
+            _agent.path_rules = _agent.path_rules + [
+                r for r in _defaults_path_rules
+                if isinstance(r, dict) and r.get("glob") not in _step_globs
+            ]
     return agents, default_extra_tools
 
 
@@ -1086,3 +1097,86 @@ def test_defaults_path_rules_applied_to_step_without_step_level_path_rules():
         assert pattern in coder.denied_tools, (
             f"defaults.path_rules must inject {pattern!r} even when the step declares no path_rules"
         )
+
+
+def test_defaults_path_rules_merged_into_agent_path_rules_for_supervision():
+    """defaults.path_rules entries are merged into AgentDef.path_rules for supervision.
+
+    RV-001: commit supervision is guarded by agent_def.path_rules; a step with
+    no step-level path_rules but with defaults.path_rules must have those rules
+    in its path_rules so that supervision is not skipped.
+    """
+    raw = {
+        "budgets": {"max_turns": 10, "max_wall_seconds": 60},
+        "defaults": {
+            "extra_allowedTools": [],
+            "path_rules": [{"glob": "docs/**", "access": "read"}],
+        },
+        "flows": {
+            "test-flow": {
+                "description": "d",
+                "trigger": {"kind": "issue"},
+                "steps": [
+                    {
+                        "agent": "03_execute/coder",
+                        "phase": "03_execute",
+                        "trigger": {"label": "create-pr:complete"},
+                        "dependencies": [],
+                        "human_gate_after": False,
+                        "description": "d",
+                        "expected_effect": {"commits": True},
+                        # No step-level path_rules
+                    }
+                ],
+            }
+        },
+    }
+    agents, _ = _load_from_raw(raw)
+    coder = next(a for a in agents if a.agent == "03_execute/coder")
+    assert any(
+        isinstance(r, dict) and r.get("glob") == "docs/**" and r.get("access") == "read"
+        for r in coder.path_rules
+    ), "defaults.path_rules entry must be present in AgentDef.path_rules for supervision"
+
+
+def test_step_level_path_rules_override_defaults_for_same_glob():
+    """A step-level path_rules entry for a glob takes precedence over defaults.
+
+    RV-001: when a defaults rule and a step rule share the same glob, the step
+    rule wins -- the defaults entry must not be appended, so the step is not
+    incorrectly blocked by the more-restrictive defaults access level.
+    """
+    raw = {
+        "budgets": {"max_turns": 10, "max_wall_seconds": 60},
+        "defaults": {
+            "extra_allowedTools": [],
+            "path_rules": [{"glob": "docs/**", "access": "read"}],
+        },
+        "flows": {
+            "test-flow": {
+                "description": "d",
+                "trigger": {"kind": "issue"},
+                "steps": [
+                    {
+                        "agent": "03_execute/coder",
+                        "phase": "03_execute",
+                        "trigger": {"label": "create-pr:complete"},
+                        "dependencies": [],
+                        "human_gate_after": False,
+                        "description": "d",
+                        "expected_effect": {"commits": True},
+                        "path_rules": [{"glob": "docs/**", "access": "write"}],
+                    }
+                ],
+            }
+        },
+    }
+    agents, _ = _load_from_raw(raw)
+    coder = next(a for a in agents if a.agent == "03_execute/coder")
+    docs_rules = [r for r in coder.path_rules if isinstance(r, dict) and r.get("glob") == "docs/**"]
+    assert len(docs_rules) == 1, (
+        "step-level rule for 'docs/**' must not be duplicated by defaults entry"
+    )
+    assert docs_rules[0]["access"] == "write", (
+        "step-level write rule for 'docs/**' must take precedence over defaults read"
+    )

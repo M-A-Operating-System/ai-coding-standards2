@@ -571,9 +571,13 @@ def _check_path_rule_violations(
         if len(_line) < 3:
             continue
         _p = _line[3:].strip()
-        # git status uses "old -> new" for renames; supervise the destination.
+        # git status uses "old -> new" for renames; supervise both source and destination.
         if " -> " in _p:
-            _p = _p.split(" -> ", 1)[1].strip()
+            _src, _p = _p.split(" -> ", 1)
+            _src = _src.strip()
+            if _src and _matches(_src):
+                violations.add(_src)
+            _p = _p.strip()
         if _p and _matches(_p):
             violations.add(_p)
 
@@ -871,6 +875,18 @@ def load_pipeline(path: Path) -> tuple[list[AgentDef], list[str]]:
             _agent.denied_tools = list(dict.fromkeys(
                 _default_denied + _agent.denied_tools
             ))
+
+        _defaults_path_rules: list = list(_defaults.get("path_rules") or [])
+        if _defaults_path_rules:
+            for _agent in agents:
+                _step_globs = {
+                    r["glob"] for r in _agent.path_rules
+                    if isinstance(r, dict) and "glob" in r
+                }
+                _agent.path_rules = _agent.path_rules + [
+                    r for r in _defaults_path_rules
+                    if isinstance(r, dict) and r.get("glob") not in _step_globs
+                ]
 
         # Scripts the orchestrator runs around every agent invocation. Declared
         # here rather than named in this module because the pipeline describes
