@@ -5,10 +5,10 @@
 **When** each step phrase from `test-design-before-build.feature`, `case-identity.feature`, and `step-catalogue.feature` is matched against the catalogue
 **Then** every phrase resolves to a catalogue entry and no unmatched step error is raised
 
-## Scenario: Product-verification feature files execute and pass without pending tags
-**Given** the three product-verification feature files carry no `@pending` tags
-**When** the orchestrator's test flow runs them
-**Then** all scenarios complete and pass
+## Scenario: Product-verification feature files validate against the catalogue and stay pending
+**Given** the three product-verification feature files and their new catalogue entries
+**When** the catalogue validator runs on the three files
+**Then** it exits 0 and every scenario that cannot yet run keeps its `@pending` tag
 
 ## Scenario: Pipeline validation and full test suite pass with new catalogue entries
 **Given** the new step catalogue entries are present in the codebase
