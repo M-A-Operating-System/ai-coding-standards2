@@ -204,7 +204,6 @@ class TestInvocationModeParity:
         events = []
         monkeypatch.setattr(orch, "_emit_audit_event", lambda e: events.append(e))
 
-        is_human = scenario["performed_by"] == "human"
         agent_def = _make_agent_def()
         work_item = _make_work_item()
 
@@ -228,7 +227,11 @@ class TestInvocationModeParity:
         class _FakePrGh:
             repo = "test/repo"
 
+            def __init__(self):
+                self.ready_calls = []
+
             def mark_pr_ready(self, pr_number):
+                self.ready_calls.append(pr_number)
                 if not graphql_ok:
                     raise RuntimeError("GraphQL not available in this session")
 
@@ -254,6 +257,11 @@ class TestInvocationModeParity:
         _logging.getLogger("orchestrator").addHandler(handler)
         try:
             orch._mark_pr_ready_if_requested(agent_def, work_item, gh, pr_number=7)
+            # Both paths attempt exactly one mark-ready call for the PR.
+            assert gh.ready_calls == [7], (
+                f"scenario {scenario['id']!r}: expected one mark_pr_ready(7) call, "
+                f"got {gh.ready_calls!r}"
+            )
             # If GraphQL is unavailable, a WARNING is expected.
             if not graphql_ok:
                 output = log_output.getvalue()

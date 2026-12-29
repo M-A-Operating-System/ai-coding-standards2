@@ -309,7 +309,7 @@ def _sd_pre_labels():
 
 
 class TestStandardDeliveryRegression:
-    """R1: standard-delivery flow — headless and --interactive-result."""
+    """R1: standard-delivery flow - headless and --interactive-result."""
 
     def _build_fixture(self):
         gh = FakeGitHubClient(issues={
@@ -416,7 +416,7 @@ class TestStandardDeliveryRegression:
 # ---------------------------------------------------------------------------
 
 class TestEpicTwoChildrenRegression:
-    """R1: epic-completion flow — headless and --interactive-result."""
+    """R1: epic-completion flow - headless and --interactive-result."""
 
     def _build_fixture(self, pre_labels=None):
         base_labels = {"epic"}
