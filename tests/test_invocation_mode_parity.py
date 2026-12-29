@@ -188,8 +188,9 @@ class TestInvocationModeParity:
     def test_performed_by_attribution_matches_mode(self, scenario, monkeypatch):
         """performed_by passed to _apply_result reflects the invocation mode.
 
-        Tests the routing at process_work_item line 9704:
+        Tests the performed_by routing in process_work_item (the ternary
             performed_by="human" if interactive_result else "agent"
+        passed to _apply_result).
         If that expression were changed (e.g. always "agent"), interactive_result
         scenarios would fail here because _apply_result would receive "agent" not "human".
         """
