@@ -714,16 +714,16 @@ def test_prd_writer_reads_the_capability_label_before_validating():
     assert 'CAP="${CAPABILITY:-draft}"' not in text
 
 
-def test_adr_005_still_excuses_the_standards_that_step_3_9_removes():
-    """Removing the interim exceptions for STD-PROC-035 and STD-TEST-017 is #899's job."""
+def test_adr_005_no_longer_excuses_the_standards_that_step_3_9_removed():
+    """Step 3.9 (#899) removed the interim exceptions for STD-PROC-035, STD-TEST-016 and STD-TEST-017."""
     import json
     from pathlib import Path
 
     adrs = json.loads((Path(__file__).parent.parent / "adrs" / "adrs.json").read_text())
     entries = adrs if isinstance(adrs, list) else adrs.get("adrs", [])
     adr = next(a for a in entries if a.get("id") == "ADR-005")
-    assert "STD-PROC-035" in adr["authorises_exception_to"]
-    assert "STD-TEST-017" in adr["authorises_exception_to"]
+    for std in ("STD-PROC-035", "STD-TEST-016", "STD-TEST-017"):
+        assert std not in adr["authorises_exception_to"], std
 
 
 def test_pr_reviewer_tests_section_handles_a_missing_artefact_and_adr_exceptions():
