@@ -78,6 +78,15 @@ STEP_RE = re.compile(r"^\s*\*\*(Given|When|Then|And|But)\*\*")
 # not just "##"-or-higher.
 SECTION_END_RE = re.compile(r"^(---+|#{1,3}\s)")
 
+# Native Gherkin fenced block support (issue #898, step 3.8).
+# prd-writer writes scenarios in a ```gherkin fence; the PDD measurement
+# script reads from that fence first and falls back to the old Markdown
+# format when no such fence is present.
+_GHERKIN_FENCE_OPEN_RE = re.compile(r"^```\s*gherkin\s*$", re.IGNORECASE)
+_GHERKIN_FENCE_CLOSE_RE = re.compile(r"^```\s*$")
+_NATIVE_SCENARIO_RE = re.compile(r"^\s*Scenario(?:\s+Outline)?:\s*(.*)$", re.IGNORECASE)
+_NATIVE_STEP_RE = re.compile(r"^\s*(Given|When|Then|And|But)\s+", re.IGNORECASE)
+
 
 # Outbound network settings every GitHub-talking subprocess needs: without
 # them a proxied environment sends its credential straight to github.com
@@ -121,10 +130,13 @@ def _extract_gherkin_section(body: str) -> str | None:
     """Return the text of the '### Acceptance criteria (Gherkin)' section.
 
     Section ends at the first '---' horizontal rule or '###'-or-higher heading
-    that follows the section heading.
+    that follows the section heading. Lines inside a fenced block are never
+    treated as section boundaries, so a Gherkin comment (# ...) inside a
+    ```gherkin fence does not end the section.
     """
     lines = body.splitlines()
     in_section = False
+    in_fence = False
     section_lines: list[str] = []
 
     for line in lines:
@@ -133,13 +145,114 @@ def _extract_gherkin_section(body: str) -> str | None:
                 in_section = True
             continue
 
-        if SECTION_END_RE.match(line):
+        if line.strip().startswith("```"):
+            in_fence = not in_fence
+
+        if not in_fence and SECTION_END_RE.match(line):
             break
         section_lines.append(line)
 
     if not in_section:
         return None
     return "\n".join(section_lines)
+
+
+def _find_native_gherkin_fence(section: str) -> str | None:
+    """Return the content of the first ```gherkin fence in the section, or None.
+
+    Returns the text between the opening ```gherkin and closing ``` markers,
+    not including the markers themselves.  Returns None when no gherkin fence
+    is present (fall back to the old Markdown format).
+    """
+    lines = section.splitlines()
+    in_fence = False
+    fence_lines: list[str] = []
+
+    for line in lines:
+        if not in_fence:
+            if _GHERKIN_FENCE_OPEN_RE.match(line.strip()):
+                in_fence = True
+            continue
+        # Inside the gherkin fence
+        if _GHERKIN_FENCE_CLOSE_RE.match(line.strip()):
+            return "\n".join(fence_lines)
+        fence_lines.append(line)
+
+    return None
+
+
+def _parse_native_gherkin(fence_content: str) -> dict:
+    """Parse native Gherkin from a fenced block's content (issue #898, step 3.8).
+
+    Counts Scenario and Scenario Outline lines as scenarios, and Given/When/
+    Then/And/But step lines.  Ignores Feature:, Examples:, tags (@), comments
+    (#), table rows (|), and blank lines.
+    """
+    lines = fence_content.splitlines()
+    scenarios: list[dict] = []
+    keyword_counts: dict[str, int] = {
+        "given": 0, "when": 0, "then": 0, "and": 0, "but": 0,
+    }
+    current_scenario: dict | None = None
+
+    for line in lines:
+        stripped = line.strip()
+        if not stripped:
+            continue
+        if stripped.startswith("#"):
+            continue
+        if stripped.startswith("@"):
+            continue
+        if re.match(r"Feature:", stripped, re.IGNORECASE):
+            continue
+        if re.match(r"Examples:", stripped, re.IGNORECASE):
+            continue
+        if stripped.startswith("|"):
+            continue
+
+        scenario_match = _NATIVE_SCENARIO_RE.match(line)
+        if scenario_match:
+            if current_scenario is not None:
+                if current_scenario["steps"] == 0:
+                    _fail(
+                        f"malformed input: scenario '{current_scenario['scenario_title']}' "
+                        "has no recognized step lines"
+                    )
+                scenarios.append(current_scenario)
+            title = scenario_match.group(1).strip()
+            current_scenario = {
+                "scenario_index": len(scenarios) + 1,
+                "scenario_title": title,
+                "steps": 0,
+            }
+            continue
+
+        if current_scenario is not None:
+            step_match = _NATIVE_STEP_RE.match(line)
+            if step_match:
+                keyword = step_match.group(1).lower()
+                keyword_counts[keyword] += 1
+                current_scenario["steps"] += 1
+
+    if current_scenario is not None:
+        if current_scenario["steps"] == 0:
+            _fail(
+                f"malformed input: scenario '{current_scenario['scenario_title']}' "
+                "has no recognized step lines"
+            )
+        scenarios.append(current_scenario)
+
+    total_steps = sum(s["steps"] for s in scenarios)
+    return {
+        "scenarios": len(scenarios),
+        "scenario_step_counts": scenarios,
+        "total_steps": total_steps,
+        "given_steps": keyword_counts["given"],
+        "when_steps": keyword_counts["when"],
+        "then_steps": keyword_counts["then"],
+        "and_steps": keyword_counts["and"],
+        "but_steps": keyword_counts["but"],
+    }
 
 
 def _extract_user_stories_count(body: str) -> int | None:
@@ -701,7 +814,11 @@ def _backfill_one_issue(
         raise ValueError("no '### Acceptance criteria (Gherkin)' section")
 
     try:
-        measurements = _parse_gherkin_section(gherkin_section)
+        fence_content = _find_native_gherkin_fence(gherkin_section)
+        if fence_content is not None:
+            measurements = _parse_native_gherkin(fence_content)
+        else:
+            measurements = _parse_gherkin_section(gherkin_section)
         _validate(measurements)
     except SystemExit as exc:
         raise ValueError(f"invalid gherkin (exit {exc.code})") from exc
@@ -934,7 +1051,11 @@ def main() -> None:
             f"issue #{args.issue} has no '### Acceptance criteria (Gherkin)' section"
         )
 
-    measurements = _parse_gherkin_section(gherkin_section)
+    fence_content = _find_native_gherkin_fence(gherkin_section)
+    if fence_content is not None:
+        measurements = _parse_native_gherkin(fence_content)
+    else:
+        measurements = _parse_gherkin_section(gherkin_section)
     _validate(measurements)
 
     user_stories = _extract_user_stories_count(body)

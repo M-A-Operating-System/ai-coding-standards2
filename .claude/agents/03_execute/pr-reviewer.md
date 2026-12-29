@@ -102,6 +102,45 @@ recommend the smallest sufficient fix. A defect flagged by more than one lens is
 one finding. Severity reflects technical impact alone;
 corroboration across lenses does not raise severity, only `confidence`.
 
+### Blocking tests findings (06 s5.4)
+
+Treat each of the following as a blocking `tests` finding (type `"tests"`,
+severity `"High"`) when the evidence exists in the PR diff or PR-head content.
+Cite the specific case, file, and line in `evidence`, name
+`06_testing-strategy.md` s5.4 there too, and put the STD ID shown for the class
+in `standard`. Where a class shows no STD ID, omit the `standard` field.
+An ADR that lists a class's standard in `authorises_exception_to` downgrades that
+class to Informational for as long as the exception stands; read `adrs/adrs.json`
+for the current list rather than assuming one.
+
+- **Pending case not delivered** (`STD-PROC-035`): a scenario in `docs/features/` that this
+  issue's design added or changed is still tagged `@pending` after the coder's
+  commits. The case was designed but not built.
+  Identify the scenarios that belong to this issue from the artefact that
+  `03_execute/feature-to-tests` posts on the issue (it lists the pending case IDs
+  in scope), found among the issue comments you already retrieved; flag only those
+  that are still `@pending` at the PR head. If no such artefact exists, say so in
+  an informational finding ("pending cases could not be scoped") rather than
+  skipping the check silently.
+- **Protected path modified by coder** (`STD-TEST-017`): the diff includes a write to
+  `docs/features/` or `tests/product/` from the coder's commits. Only
+  `test-writer` and `validate-test-design` may write those paths.
+- **Undefined or failing step** (`STD-TEST-016`): a step in a feature file does not resolve to
+  exactly one catalogue entry, or a step definition fails at runtime.
+- **Step matches no catalogue entry** (`STD-TEST-016`): a step in a feature file has no matching
+  phrase in the capability's `_steps/` or the shared `docs/features/_steps/`.
+- **Then with no comparison** (`STD-TEST-016`): a `Then` step resolves to an observation entry
+  that has no declared `oracle`, or the oracle's `expected` field is empty.
+- **Unit test as only scenario evidence** (no STD ID): the PR offers a unit test as the
+  sole evidence for a product scenario. A unit test never substitutes for a
+  product test that proves the scenario through the real entry point
+  (`06_testing-strategy.md` s2.1).
+
+For bug-fix PRs, also apply the call-site rule (`06_testing-strategy.md` s7):
+a test that only inspects source or only exercises a helper is not evidence
+that the fix is in the call path. Report as a blocking `tests` finding when
+the evidence shows this.
+
 Do not re-check mergeability, reconstruct human review state,
 retrieve prior reviews, or derive a verdict; the orchestrator owns those.
 Do not restart the review, refetch the same evidence, or run separate passes.

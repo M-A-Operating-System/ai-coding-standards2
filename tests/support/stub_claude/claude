@@ -1,0 +1,45 @@
+#!/usr/bin/env python3
+"""Stub claude CLI for orchestrator workflow regression testing.
+
+Writes a schema-valid result.json to AI_AGILE_SCRATCH and emits a minimal
+stream-json result event to stdout. Creates no other files.
+
+The result.json written here passes the orchestrator's _read_step_result
+validation: outcome is one of complete/review/blocked, summary is a string,
+and all optional fields have correct types.
+"""
+from __future__ import annotations
+
+import json
+import os
+import sys
+from pathlib import Path
+
+
+def main() -> None:
+    scratch = os.environ.get("AI_AGILE_SCRATCH", "")
+    if not scratch:
+        print("stub-claude error: AI_AGILE_SCRATCH not set", file=sys.stderr)
+        sys.exit(1)
+
+    result = {
+        "outcome": "complete",
+        "summary": "stub claude: no real agent ran",
+    }
+
+    scratch_path = Path(scratch)
+    scratch_path.mkdir(parents=True, exist_ok=True)
+    result_path = scratch_path / "result.json"
+    result_path.write_text(json.dumps(result))
+
+    stream_event = {
+        "type": "result",
+        "subtype": "success",
+        "result": "stub claude: result.json written",
+        "usage": {"input_tokens": 1, "output_tokens": 1},
+    }
+    print(json.dumps(stream_event))
+
+
+if __name__ == "__main__":
+    main()

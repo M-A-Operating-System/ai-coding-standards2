@@ -87,7 +87,10 @@ def _inner(pattern):
 
 
 def _matches(command, patterns):
-    return any(fnmatch.fnmatchcase(command, _inner(p)) for p in patterns)
+    # Path-rule deny entries (Edit/Write/Read/Grep(*glob)) are not Bash patterns.
+    return any(
+        fnmatch.fnmatchcase(command, _inner(p)) for p in patterns if p.startswith("Bash(")
+    )
 
 
 def _prompt_gh_api_commands():

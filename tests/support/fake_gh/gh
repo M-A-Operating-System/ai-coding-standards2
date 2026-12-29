@@ -1,0 +1,350 @@
+#!/usr/bin/env python3
+"""Fake gh CLI for orchestrator workflow regression testing.
+
+Supported commands and options are listed in supported_commands.txt in this
+directory. Any unsupported subcommand, any unsupported option on a supported
+subcommand, and any GraphQL call exits non-zero and writes a named reason to
+stderr.
+
+World state is read from and written to $WORKFLOW_WORLD_DIR/state.json.
+When WORKFLOW_WORLD_DIR is not set the fake operates without persistent state
+(reads return empty/default values, writes are silently dropped).
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+from urllib.parse import parse_qs
+
+SCRIPT_DIR = Path(__file__).parent
+SUPPORTED_COMMANDS_FILE = SCRIPT_DIR / "supported_commands.txt"
+
+_SUPPORTED_METHODS = frozenset({"GET", "POST", "PATCH", "PUT", "DELETE"})
+
+_REPOS_PATH_RE = re.compile(
+    r"repos/([^/]+)/([^/]+)/(.*)"
+)
+
+
+def _reject(reason: str) -> None:
+    print(f"fake-gh error: {reason}", file=sys.stderr)
+    sys.exit(1)
+
+
+def _load_state() -> dict:
+    world_dir = os.environ.get("WORKFLOW_WORLD_DIR", "")
+    if not world_dir:
+        return {}
+    path = Path(world_dir) / "state.json"
+    if not path.is_file():
+        return {}
+    try:
+        return json.loads(path.read_text())
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
+def _save_state(state: dict) -> None:
+    world_dir = os.environ.get("WORKFLOW_WORLD_DIR", "")
+    if not world_dir:
+        return
+    path = Path(world_dir) / "state.json"
+    try:
+        path.write_text(json.dumps(state, indent=2))
+    except OSError as exc:
+        _reject(f"cannot write state file {str(path)!r}: {exc}")
+
+
+def _emit(value) -> None:
+    if isinstance(value, (dict, list)):
+        print(json.dumps(value))
+    elif value is not None:
+        print(value)
+
+
+def _handle_auth(args: list) -> None:
+    if not args or args[0] != "token":
+        got = repr(args[0]) if args else "(none)"
+        _reject(f"unsupported auth subcommand: {got}; supported: token")
+    state = _load_state()
+    print(state.get("github_token", "fake-gh-token"))
+
+
+def _parse_api_args(args: list) -> tuple:
+    method = "GET"
+    jq_expr = None
+    paginate = False
+    input_file = None
+    path = None
+
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a == "--method":
+            i += 1
+            if i >= len(args):
+                _reject("--method requires a value")
+            method = args[i].upper()
+            if method not in _SUPPORTED_METHODS:
+                _reject(
+                    f"unsupported method: {method!r}; "
+                    f"supported: {', '.join(sorted(_SUPPORTED_METHODS))}"
+                )
+        elif a == "--jq":
+            i += 1
+            if i >= len(args):
+                _reject("--jq requires an expression")
+            jq_expr = args[i]
+        elif a == "--paginate":
+            paginate = True
+        elif a == "--input":
+            i += 1
+            if i >= len(args):
+                _reject("--input requires a file path")
+            input_file = args[i]
+        elif a.startswith("-"):
+            _reject(
+                f"unsupported option on api subcommand: {a!r} "
+                "(not in supported-commands list)"
+            )
+        else:
+            if path is not None:
+                _reject(f"unexpected positional argument: {a!r}")
+            path = a.strip("\"'")
+        i += 1
+
+    return method, jq_expr, paginate, input_file, path
+
+
+def _run_jq(value, expr: str) -> None:
+    """Print value filtered by a jq expression, as gh api --jq does (raw output).
+
+    The expression is handed to the system jq as one argument, never to a shell, so
+    every filter the orchestrator uses ('//', '|', select(), [0]) behaves as it does
+    against the real gh. A missing jq is a named rejection, not a silent pass-through.
+    """
+    try:
+        proc = subprocess.run(
+            ["jq", "-r", "-c", expr],
+            input=json.dumps(value),
+            capture_output=True,
+            text=True,
+        )
+    except FileNotFoundError:
+        _reject(f"jq is not installed, cannot apply --jq expression {expr!r}")
+    if proc.returncode != 0:
+        _reject(f"invalid jq expression {expr!r}: {proc.stderr.strip()}")
+    sys.stdout.write(proc.stdout)
+
+
+def _read_body(input_file) -> dict:
+    if input_file is None:
+        return {}
+    try:
+        return json.loads(Path(input_file).read_text())
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
+def _dispatch(method: str, path: str, state: dict, input_file) -> object:
+    if path == "user":
+        return {"login": state.get("actor", "fake-user"), "type": "User"}
+
+    m = _REPOS_PATH_RE.match(path)
+    if not m:
+        return None
+    owner, repo, rest = m.group(1), m.group(2), m.group(3)
+    repo_key = f"{owner}/{repo}"
+
+    issues = state.setdefault("issues", {})
+    comments = state.setdefault("comments", {})
+    pulls = state.setdefault("pulls", {})
+
+    # issues collection
+    if rest == "issues":
+        if method == "POST":
+            body = _read_body(input_file)
+            n = max((int(k) for k in issues), default=0) + 1
+            issue = {"number": n, "title": body.get("title", ""), "body": body.get("body", ""),
+                     "labels": [], "state": "open"}
+            issues[str(n)] = issue
+            _save_state(state)
+            return issue
+        return list(issues.values())
+
+    # single issue
+    m2 = re.match(r"issues/(\d+)$", rest)
+    if m2:
+        n = m2.group(1)
+        if method in ("GET",):
+            default = {"number": int(n), "title": "", "body": "", "labels": [], "state": "open"}
+            return issues.get(n, default)
+        if method == "PATCH":
+            body = _read_body(input_file)
+            if n not in issues:
+                issues[n] = {"number": int(n), "title": "", "body": "", "labels": [], "state": "open"}
+            issues[n].update(body)
+            _save_state(state)
+            return issues[n]
+
+    # issue comments
+    m3 = re.match(r"issues/(\d+)/comments$", rest)
+    if m3:
+        n = m3.group(1)
+        if method == "POST":
+            body = _read_body(input_file)
+            cid = max((c.get("id", 0) for c in comments.get(n, [])), default=0) + 1
+            entry = {"id": cid, "body": body.get("body", "")}
+            comments.setdefault(n, []).append(entry)
+            _save_state(state)
+            return entry
+        return comments.get(n, [])
+
+    # issue comment by id
+    m4 = re.match(r"issues/comments/(\d+)$", rest)
+    if m4:
+        cid = int(m4.group(1))
+        if method == "PATCH":
+            body = _read_body(input_file)
+            for issue_comments in comments.values():
+                for c in issue_comments:
+                    if c.get("id") == cid:
+                        c.update(body)
+                        _save_state(state)
+                        return c
+        return {}
+
+    # issue labels collection
+    m5 = re.match(r"issues/(\d+)/labels$", rest)
+    if m5:
+        n = m5.group(1)
+        issue = issues.get(n, {"labels": []})
+        if method == "POST":
+            body = _read_body(input_file)
+            to_add = body.get("labels", [])
+            existing = [lb["name"] if isinstance(lb, dict) else lb
+                        for lb in issue.get("labels", [])]
+            for lbl in to_add:
+                if lbl not in existing:
+                    existing.append(lbl)
+            if n not in issues:
+                issues[n] = {"number": int(n), "title": "", "body": "", "labels": [], "state": "open"}
+            issues[n]["labels"] = [{"name": l} for l in existing]
+            _save_state(state)
+            return issues[n]["labels"]
+        raw = issue.get("labels", [])
+        return [{"name": lb["name"] if isinstance(lb, dict) else lb} for lb in raw]
+
+    # single issue label (DELETE)
+    m6 = re.match(r"issues/(\d+)/labels/(.+)$", rest)
+    if m6:
+        n, label_name = m6.group(1), m6.group(2)
+        if method == "DELETE":
+            issue = issues.get(n, {})
+            raw = issue.get("labels", [])
+            issue["labels"] = [lb for lb in raw
+                                if (lb["name"] if isinstance(lb, dict) else lb) != label_name]
+            if n in issues:
+                issues[n] = issue
+                _save_state(state)
+            return {}
+
+    # sub_issues
+    m7 = re.match(r"issues/(\d+)/sub_issues$", rest)
+    if m7:
+        n = m7.group(1)
+        return state.get("sub_issues", {}).get(n, [])
+
+    # PR list, filtered by the head, base and state query parameters
+    if rest == "pulls" or rest.startswith("pulls?"):
+        if method != "GET":
+            return None
+        query = parse_qs(rest.partition("?")[2])
+        want_state = query.get("state", ["open"])[0]
+        want_head = query.get("head", [None])[0]
+        want_base = query.get("base", [None])[0]
+        found = []
+        for pr in pulls.values():
+            if want_state != "all" and pr.get("state", "open") != want_state:
+                continue
+            if want_head is not None and pr.get("head", {}).get("ref") != want_head.split(":", 1)[-1]:
+                continue
+            if want_base is not None and pr.get("base", {}).get("ref") != want_base:
+                continue
+            found.append(pr)
+        per_page = int(query.get("per_page", ["30"])[0])
+        return found[:per_page]
+
+    # single PR
+    m8 = re.match(r"pulls/(\d+)$", rest)
+    if m8:
+        n = m8.group(1)
+        default = {"number": int(n), "title": "", "body": "", "state": "open",
+                   "head": {"sha": "0" * 40, "ref": "main"},
+                   "base": {"sha": "0" * 40, "ref": "main"}}
+        return pulls.get(n, default)
+
+    # PR reviews
+    m9 = re.match(r"pulls/(\d+)/reviews$", rest)
+    if m9:
+        n = m9.group(1)
+        return state.get("pr_reviews", {}).get(n, [])
+
+    return None
+
+
+def _handle_api(args: list) -> None:
+    method, jq_expr, paginate, input_file, path = _parse_api_args(args)
+
+    if path is None:
+        _reject("api requires a path argument")
+
+    if path == "graphql" or "/graphql" in path:
+        _reject("GraphQL is not supported: use REST endpoints; "
+                "this restriction matches the restricted-environment behaviour")
+
+    state = _load_state()
+    result = _dispatch(method, path, state, input_file)
+
+    if result is None:
+        _reject(
+            f"unsupported api path: {path!r} with method {method} "
+            "(not in supported-commands list)"
+        )
+
+    if jq_expr:
+        _run_jq(result, jq_expr)
+        return
+
+    if isinstance(result, list):
+        for item in result:
+            _emit(item)
+    else:
+        _emit(result)
+
+
+def main() -> None:
+    args = sys.argv[1:]
+    if not args:
+        _reject("no subcommand provided; supported: auth, api")
+
+    sub = args[0]
+    rest = args[1:]
+
+    if sub == "auth":
+        _handle_auth(rest)
+    elif sub == "api":
+        _handle_api(rest)
+    else:
+        _reject(
+            f"unsupported subcommand: {sub!r} "
+            "(not in supported-commands list; supported: auth, api)"
+        )
+
+
+if __name__ == "__main__":
+    main()
