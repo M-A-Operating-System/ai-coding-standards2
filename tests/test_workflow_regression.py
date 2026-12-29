@@ -58,6 +58,7 @@ _WARNING_ALLOWLIST = (
     "orchestration-script",
     "lifecycle:",
     "sweep-repo-root",
+    "commit-supervision",
 )
 
 
@@ -284,6 +285,10 @@ def fixture_patches(monkeypatch, tmp_path):
     monkeypatch.setattr(orch, "is_pipeline_stopped", lambda: (0, ""))
     monkeypatch.setattr(orch, "_run_lifecycle_scripts", lambda *a, **k: None)
     monkeypatch.setattr(orch, "_HEADLESS", True)
+    # _check_path_rule_violations calls git in the worktree; the fixture worktree
+    # is not a real git repo, so the call would fail and block the push.
+    # Return [] (no violations) so commit-supervision passes without a real repo.
+    monkeypatch.setattr(orch, "_check_path_rule_violations", lambda *a, **k: [])
     return types.SimpleNamespace(tmp_path=tmp_path, push_calls=push_calls)
 
 
@@ -292,7 +297,12 @@ def fixture_patches(monkeypatch, tmp_path):
 # ---------------------------------------------------------------------------
 
 def _sd_pre_labels():
-    """Labels simulating all standard-delivery steps before the coder completing."""
+    """Labels simulating all standard-delivery steps before the coder completing.
+
+    Includes the testing-pipeline steps (feature-to-tests, test-writer,
+    test-reviewer, validate-test-design) added in issue-900, so the coder
+    is directly eligible without those steps needing to run in fixture mode.
+    """
     return {
         "issue-classifier:complete",
         "request-sizing:complete",
@@ -305,6 +315,10 @@ def _sd_pre_labels():
         "prd-docs-updater:approved",
         "merge-docs-pr:complete",
         "create-pr:complete",
+        "feature-to-tests:complete",
+        "test-writer:complete",
+        "test-reviewer:complete",
+        "validate-test-design:complete",
     }
 
 
