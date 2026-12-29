@@ -155,17 +155,17 @@
 - phrase: a scenario with no identity tag
   role: precondition
   kind: repository
-  description: Adds to the fixture repository a scenario that carries no @id: tag.
+  description: Adds to the fixture repository a scenario that carries no @id tag.
 
 - phrase: a scenario whose identity tag contains an uppercase letter
   role: precondition
   kind: repository
-  description: Adds to the fixture repository a scenario whose @id: tag is not fully lowercase kebab-case.
+  description: Adds to the fixture repository a scenario whose @id tag is not fully lowercase kebab-case.
 
 - phrase: two scenarios in one feature file with the same identity tag
   role: precondition
   kind: repository
-  description: Adds to the fixture repository two scenarios in one feature file that share the same @id: tag.
+  description: Adds to the fixture repository two scenarios in one feature file that share the same @id tag.
 
 - phrase: an outline with a row that has no row key
   role: precondition
@@ -175,12 +175,12 @@
 - phrase: a scenario whose identity tag exists on main
   role: precondition
   kind: repository
-  description: Adds to the fixture repository a scenario whose @id: tag already exists on the main branch.
+  description: Adds to the fixture repository a scenario whose @id tag already exists on the main branch.
 
 - phrase: the change renames that identity tag
   role: precondition
   kind: repository
-  description: Modifies the fixture repository so that the scenario @id: tag is changed to a new value without a formal retirement.
+  description: Modifies the fixture repository so that the scenario @id tag is changed to a new value without a formal retirement.
 
 - phrase: an identity listed as retired
   role: precondition
