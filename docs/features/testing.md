@@ -700,3 +700,45 @@ An empty collection is a readable observation: a count of 0 or an absent check p
 **Given** a PDD body contains a fenced "gherkin" block holding one scenario with a Given, a When, a Then, an And, and a But step
 **When** `calculate_pdd_measurements.py` processes the PDD
 **Then** it reports a step count of 5
+
+## Scenario: pipeline validator passes after testing steps are wired
+
+**Given** `pipeline.json` has been updated to include `test-writer`, `test-reviewer`, and `validate-test-design` in `standard-delivery` with all required schema fields declared
+**When** `pipeline/validate.py` is run
+**Then** it exits with code 0 and reports no schema violations
+
+## Scenario: test-writer is re-invoked by test-reviewer review loop
+
+**Given** `test-reviewer` is configured in `standard-delivery` with a revision outcome
+**When** a `test-reviewer` run concludes with that revision outcome
+**Then** the pipeline routes it back to `test-writer` for re-invocation
+
+## Scenario: test-writer is re-invoked by validate-test-design rejection
+
+**Given** `validate-test-design` is configured in `standard-delivery` with a rejection outcome
+**When** a `validate-test-design` run concludes with that rejection outcome
+**Then** the pipeline routes it back to `test-writer` for re-invocation
+
+## Scenario: no-test-case fast path skips test-reviewer
+
+**Given** an issue carries a classification listed in `test-reviewer`'s `exclude_classifications`
+**When** the pipeline processes that issue through `standard-delivery`
+**Then** `test-reviewer` is skipped via its `skip_if` condition and the pipeline continues to the next step without a test review gate
+
+## Scenario: hotfix route for test-writer is registered and documented
+
+**Given** the pipeline has been updated with the testing steps
+**When** the hotfix command list and `docs/product/orchestrator/PRODUCT.md` are inspected
+**Then** `/maos-test-writer-i` is present as a hotfix route step and the PRODUCT.md hotfix section lists it
+
+## Scenario: generated flow chart matches the design diagram after regeneration
+
+**Given** `pipeline.json` has been updated with the new testing steps
+**When** the generated documents and diagrams are regenerated
+**Then** the generated flow chart matches the reference design diagram in `docs/product/_process/` and the generated-artifact checks pass
+
+## Scenario: ADR no longer waives STD-TEST-017, STD-PROC-035, and STD-TEST-016
+
+**Given** the testing steps have been fully wired into the pipeline
+**When** the interim ADR from sub-issue 1 of #885 is inspected
+**Then** it no longer lists STD-TEST-017, the remaining STD-PROC-035 clauses, or the remaining STD-TEST-016 clauses in its `authorises_exception_to` field
