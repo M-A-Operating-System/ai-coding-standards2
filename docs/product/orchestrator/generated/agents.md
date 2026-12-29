@@ -58,7 +58,7 @@ Scripted step (two-phase design->build, issue #247): opens the DESIGN pull reque
 - **Kind:** agent
 - **Phase:** `01_product_docs`
 
-Runs after create-docs-pr opens the design PR. Copies the approved PRD's Gherkin scenarios into docs/features/{feature}.md (mechanical) and cross-checks the PRD against existing product documentation in docs/product/. Writes changes using its Write tool and commits them in its own worktree; the orchestrator then pushes the DESIGN branch (issue-{N}-docs, this flow's 'docs' pull request) so they land in the design PR. Posts a summary comment. self_gates: true -- the agent itself decides whether to gate on prd-docs-updater:approved (only when docs/product/ prose changed) or advance straight (mechanical docs/features/ copy only, or no changes needed); either way merge-docs-pr then publishes the design to main ahead of the build phase (two-phase design->build, issue #247). Skipped for spike issues. Skipped for epic/blocked issues.
+Runs after create-docs-pr opens the design PR. Copies the approved PRD's Gherkin scenarios into docs/features/{capability}/{feature}.feature (mechanical; the issue must carry a capability: label, otherwise the step blocks with a named reason) and cross-checks the PRD against existing product documentation in docs/product/. Writes changes using its Write tool and commits them in its own worktree; the orchestrator then pushes the DESIGN branch (issue-{N}-docs, this flow's 'docs' pull request) so they land in the design PR. Posts a summary comment. self_gates: true -- the agent itself decides whether to gate on prd-docs-updater:approved (only when docs/product/ prose changed) or advance straight (mechanical docs/features/ copy only, or no changes needed); either way merge-docs-pr then publishes the design to main ahead of the build phase (two-phase design->build, issue #247). Skipped for spike issues. Skipped for epic/blocked issues.
 
 ### `01_product_docs/merge-docs-pr`
 
@@ -76,6 +76,36 @@ Scripted step (two-phase design->build, issue #247): merges the design PR (issue
 
 Scripted step: creates the CODE branch (issue-{N}) and opens a draft PR with 'Closes #{N}' in the body, establishing the GitHub Development sidebar link. Runs after merge-docs-pr publishes the approved design to main (two-phase design->build, issue #247), so the code branch is cut from a main that already carries the latest design. Applies source-issue:{N} label via link-pr-to-issue.sh. Coder commits accumulate in this PR. Idempotent -- exits cleanly if branch and PR already exist. Deterministic; does not invoke Claude CLI. Skipped for spike issues (spikes produce no code to ship). Skipped for epic/blocked issues.
 
+### `03_execute/feature-to-tests`
+
+- **Kind:** script
+- **Phase:** `03_execute`
+- **Script:** `scripts/feature-to-tests.sh`
+
+Scripted step (issue #896, step 3.1): compiles the approved feature files for the change and publishes the concrete case inventory as a structured artefact on the driving issue. Reports source paths, case IDs, and the approved revision. Blocks on invalid Gherkin or case-identity errors. Completes with a note when the issue delivers no pending scenario. Repositories that have not adopted the testing process (no scripts/test.sh or no docs/features/_steps/) complete cleanly with no action.
+
+### `03_execute/test-writer`
+
+- **Kind:** agent
+- **Phase:** `03_execute`
+
+Agent step (issue #938, req 3.2): runs the repository's configured generator for the pending cases, adds fixtures, executors for new kinds, and code-backed step functions, then commits to the build branch. The target and generator come from this step's parameters block. Blocks with a named reason when a required product decision is absent. Skipped when the repository has not adopted the testing process.
+
+### `03_execute/test-reviewer`
+
+- **Kind:** agent
+- **Phase:** `03_execute`
+
+Agent step (issue #939, req 3.3): reviews each test file committed by test-writer for six correctness properties -- observable present, expected value sourced from the scenario, comparison uses the declared oracle, oracle fails when expectation does not hold, oracle passes when expectation holds, and parameters as data. Returns structured findings only; makes no commits and edits no files. Blocking findings return outcome: review and route back to test-writer through the configured review loop. Skipped when the repository has not adopted the testing process.
+
+### `03_execute/validate-test-design`
+
+- **Kind:** script
+- **Phase:** `03_execute`
+- **Script:** `scripts/validate-test-design.sh`
+
+Scripted step (issue #896, step 3.4): verifies every delivered case is present in the feature files, every step resolves to exactly one catalogue entry, and runs the cases on the baseline by case ID overriding the @pending exclusion. Classifies each result: assertion_failure, setup_failure, unreadable_response, error. A setup failure, unreadable response, error, or a new-behaviour case that does not fail with an assertion failure returns to test-writer. On success, removes @pending from exactly the delivered cases and commits; refuses if the diff touches non-@pending lines. Repositories that have not adopted the testing process complete cleanly with no action.
+
 ### `03_execute/coder`
 
 - **Kind:** agent
@@ -91,12 +121,28 @@ Implements one GitHub issue in the consuming repository as a defensive programme
 
 Scripted CI gate: polls the GitHub check-runs for the issue PR until all checks pass (emits complete), any check fails (emits review -- the orchestrator re-invokes the coder up to 3 cycles), or the 14-minute timeout expires (emits blocked for human intervention). Posts a summary comment listing check outcomes before signalling status. Skipped for epic/blocked issues.
 
+### `03_execute/testing`
+
+- **Kind:** script
+- **Phase:** `03_execute`
+- **Script:** `scripts/testing.sh`
+
+Scripted step (issue #898, step 3.5): runs scripts/test.sh in a throwaway worktree of the PR head with the configured test_scope and test_level. Reports tested revision, case IDs, runner, outcome, and failure reason. Records baseline and candidate evidence for the change type (06 s7): for enhancements and bugs, runs delivered cases on the baseline to verify they fail with assertion failure before the fix; for security, runs the functional pack on both revisions. Assertion failures return to the coder; infrastructure errors block. Repositories that have not adopted the testing process (no scripts/test.sh or no docs/features/_steps/) complete cleanly with no action.
+
 ### `03_execute/merge-conflict`
 
 - **Kind:** agent
 - **Phase:** `03_execute`
 
-Checks for merge conflicts on the issue PR after CI passes. If the branch is clean, immediately emits complete; self_gates (issue #425) lets that :complete stand as-is with no gate label ever applied, so the pipeline advances to pr-reviewer uninterrupted. If conflicts are found, emits review -- the pipeline pauses at the merge-conflict:approved gate until a human approves the resolution plan, then the coder is re-invoked to apply the agreed resolutions. Skipped for epic/blocked issues.
+Checks for merge conflicts on the issue PR after CI passes. Is instructed in its prompt to write to product code only and to treat the product test paths and feature files as read-only. If the branch is clean, immediately emits complete; self_gates (issue #425) lets that :complete stand as-is with no gate label ever applied, so the pipeline advances to regenerate-steps and then pr-reviewer uninterrupted. If conflicts are found in generated step definition files, routes to regenerate-steps. Conflicts in a fixture, executor or code-backed step return to test-writer; conflicts in a feature file return to the design gate. All other conflicts emit review -- the pipeline pauses at the merge-conflict:approved gate until a human approves the resolution plan, then the coder is re-invoked to apply the agreed resolutions. Skipped for epic/blocked issues.
+
+### `03_execute/regenerate-steps`
+
+- **Kind:** script
+- **Phase:** `03_execute`
+- **Script:** `scripts/regenerate-steps.sh`
+
+Scripted step (issue #940, req 3.6): runs after merge-conflict:complete; exits without committing when the generated step definitions are already up to date, and rebuilds them from the catalogue when they are stale. Runs the step-definition generator for the python target, regenerates from the current catalogue state, and commits only the generated-steps directory. Completes with a note and commits nothing when the generated files are already up to date. Repositories that have not adopted the testing process (no scripts/test.sh or no docs/features/_steps/) are skipped via skip_if.
 
 ### `03_execute/pr-reviewer`
 

@@ -1829,6 +1829,29 @@ class TestInvokeAgentRuntimeContext:
         # WORK_ITEM_KIND is retired as agent-facing (issue #433).
         assert "WORK_ITEM_KIND" not in captured_env
 
+    def test_step_parameters_never_replace_orchestrator_variables(self, monkeypatch):
+        """A parameter named like an orchestrator variable does not overwrite it."""
+        import pipeline_orchestrator as orch
+
+        monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
+        monkeypatch.setattr(orch, "AGENT_TIMEOUT_SECONDS", 5)
+        monkeypatch.setattr(orch, "_claude_cli_usable", lambda env: True)
+        captured_env: dict = {}
+        agent_def = self._make_agent_def()
+        agent_def.parameters = {"REPO": "evil/repo", "ISSUE_NUMBER": "999"}
+
+        with patch("subprocess.Popen", side_effect=self._fake_popen_capturing_env(captured_env)):
+            orch.invoke_agent(
+                agent_def,
+                self._make_work_item(number=42, kind="issue"),
+                dry_run=False,
+                repo="test-org/test-repo",
+                agent_text_override="---\ntools: []\n---\nTest agent body.",
+            )
+
+        assert captured_env.get("REPO") == "test-org/test-repo"
+        assert captured_env.get("ISSUE_NUMBER") == "42"
+
     def test_prompt_session_id_matches_subprocess_env_session_id(self, monkeypatch):
         """SESSION_ID in the prompt must match SESSION_ID exported to subprocess."""
         import pipeline_orchestrator as orch
@@ -3236,20 +3259,20 @@ class TestCiGateReviewLoop:
         assert "review-cycle:1" in removed
 
     def test_ci_gate_failure_leaves_downstream_steps_ineligible(self):
-        """Structural proof against double-dispatch: merge-conflict and
-        pr-reviewer both require ci-gate:complete (per pipeline.json), which
-        ci-gate never reaches while it is on :review. So on any tick where
-        ci-gate's own review_loop is the one firing, pr-reviewer's review_loop
-        cannot also fire for the same work item -- the dependency chain, not
-        new code, is what prevents a double re-invoke of coder.
+        """Structural proof against double-dispatch: testing requires ci-gate:complete,
+        and merge-conflict requires testing:complete. ci-gate never reaches :complete
+        while it is on :review, so testing and merge-conflict remain ineligible.
+        pr-reviewer requires merge-conflict:complete. The dependency chain, not new
+        code, prevents a double re-invoke of coder.
         """
         pipeline_path = Path(__file__).parent.parent / "pipeline" / "pipeline.json"
         agents, _ = load_pipeline(pipeline_path)
         by_name = pipeline_by_name(agents)
         merge_conflict = by_name["03_execute/merge-conflict"]
         pr_reviewer = by_name["03_execute/pr-reviewer"]
-        assert merge_conflict.trigger.get("label") == "ci-gate:complete"
+        assert merge_conflict.trigger.get("label") == "testing:complete"
         assert "03_execute/ci-gate" in merge_conflict.dependencies
+        assert "03_execute/testing" in merge_conflict.dependencies
         assert "03_execute/merge-conflict" in pr_reviewer.dependencies
 
 

@@ -28,6 +28,9 @@ jobs:
       - name: Regenerate diagrams
         run: python3 pipeline/generators/generate_phase_mermaid.py
 
+      - name: Install generate_docs.py dependency
+        run: pip install jsonschema
+
       - name: Regenerate generated docs
         run: python3 pipeline/generators/generate_docs.py
 

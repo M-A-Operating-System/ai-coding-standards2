@@ -1,0 +1,73 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Step Catalogue",
+  "description": "Array of step catalogue entries defining the step vocabulary for Gherkin feature files.",
+  "type": "array",
+  "items": {
+    "type": "object",
+    "required": ["phrase", "role", "kind", "description"],
+    "additionalProperties": false,
+    "properties": {
+      "phrase": {
+        "type": "string",
+        "minLength": 1,
+        "description": "Step text with Cucumber Expression parameter placeholders, e.g. 'the status is {code}'."
+      },
+      "role": {
+        "type": "string",
+        "enum": ["precondition", "action", "observation"],
+        "description": "Given steps match precondition; When steps match action; Then steps match observation."
+      },
+      "kind": {
+        "type": "string",
+        "minLength": 1,
+        "description": "Category of observable; determines which executor runs the step."
+      },
+      "parameters": {
+        "type": "object",
+        "description": "Name-to-type mapping for each {placeholder} in the phrase.",
+        "additionalProperties": true
+      },
+      "oracle": {
+        "type": "object",
+        "required": ["observable", "compare", "expected"],
+        "additionalProperties": false,
+        "description": "Required for observation entries; states how the observed value is compared.",
+        "properties": {
+          "observable": {
+            "type": "string",
+            "minLength": 1
+          },
+          "compare": {
+            "type": "string",
+            "enum": ["equals", "contains", "matches", "absent", "count", "exists"]
+          },
+          "expected": {
+            "type": "string"
+          }
+        }
+      },
+      "description": {
+        "type": "string",
+        "minLength": 1,
+        "description": "One sentence describing what this step does, in the product's own words."
+      },
+      "code_backed": {
+        "type": "object",
+        "required": ["function", "reason"],
+        "additionalProperties": false,
+        "description": "Present only for steps the catalogue cannot express; names the hand-written function and the approved reason.",
+        "properties": {
+          "function": {
+            "type": "string",
+            "minLength": 1
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    }
+  }
+}
