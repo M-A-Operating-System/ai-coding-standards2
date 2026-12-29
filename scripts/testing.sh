@@ -6,9 +6,9 @@
 # and candidate evidence per 06 s7. Assertion failures return to the coder;
 # infrastructure errors block.
 #
-# Parameters (from pipeline.json parameters block, injected as env vars):
-#   TEST_SCOPE  -- test scope (default: all; use issue component: labels)
-#   TEST_LEVEL  -- test level (default: lite)
+# Parameters (from the pipeline.json parameters block, passed as AI_AGILE_PARAM_* env vars):
+#   AI_AGILE_PARAM_TEST_SCOPE  -- test scope (default: all; use issue component: labels)
+#   AI_AGILE_PARAM_TEST_LEVEL  -- test level (default: lite)
 #
 # Environment (set by orchestrator): REPO, ISSUE_NUMBER, AI_AGILE_ROOT, BRANCH
 # Emits AI_AGILE_STATUS: complete | review | blocked on stdout as final line.
@@ -26,8 +26,8 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="${AI_AGILE_ROOT:-$(cd -- "$SCRIPT_DIR/.." && pwd)}"
 SCRATCH="${AI_AGILE_SCRATCH:-${TMPDIR:-/tmp}}"
 
-TEST_SCOPE="${TEST_SCOPE:-all}"
-TEST_LEVEL="${TEST_LEVEL:-lite}"
+TEST_SCOPE="${AI_AGILE_PARAM_TEST_SCOPE:-all}"
+TEST_LEVEL="${AI_AGILE_PARAM_TEST_LEVEL:-lite}"
 OWNER="$(cut -d/ -f1 <<< "$REPO")"
 
 log() { echo "testing: $*" >&2; }

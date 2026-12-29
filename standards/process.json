@@ -590,6 +590,26 @@
         "coder",
         "pr-reviewer"
       ]
+    },
+    {
+      "id": "STD-PROC-036",
+      "title": "Every git submodule is mounted at the repository root",
+      "description": "Every git submodule must be mounted at the repository root: its `path` value in `.gitmodules` must be a single path segment containing no `/`. A gitlink (mode 160000 tree entry) must appear at the repository root, never under a subdirectory.",
+      "rationale": "The onboarding documentation (docs/product/orchestrator/16-onboarding.md) describes the installed layout as whole-folder symlinks `standards` and `.claude` at the repository root pointing into the submodule, and a scoped `git submodule update --init -- {name}` step in the installed workflows. That layout is defined against a root-level submodule mount; nesting the submodule under a subdirectory diverges from the documented layout.",
+      "acceptance_criteria": [
+        "Every `.gitmodules` `path` value that is added or changed in the diff is a single path segment with no `/`.",
+        "Every gitlink (mode 160000 tree entry) that is added in the diff appears at the repository root, not under a subdirectory.",
+        "A `.gitmodules` entry whose `path` is changed from a single segment to one containing a `/` is a violation."
+      ],
+      "anti_patterns": [
+        "path = vendor/ai-coding-standards2  -- slash in path places the submodule under a subdirectory.",
+        "git submodule add <url> tools/standards  -- mounts the submodule under tools/, not the repository root."
+      ],
+      "adr_overridable": true,
+      "applies_to": [
+        "coder",
+        "pr-reviewer"
+      ]
     }
   ]
 }

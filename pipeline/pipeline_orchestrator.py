@@ -151,6 +151,9 @@ TERMINAL_STATUSES = {STATUS_COMPLETE, STATUS_FAILED, STATUS_EXHAUSTED, STATUS_SK
 # feedback, and (2) guards against repeated free re-invokes (the edge-case check
 # in process_work_item skips a second free cycle when this label is present).
 HUMAN_REVIEW_PENDING_LABEL = "human-review-pending"
+OUTCOME_ROUTED_PENDING_LABEL = "outcome-routed:pending"
+ROUTE_CYCLE_LABEL_PREFIX = "route-cycle:"
+ROUTE_BUDGET_LABEL_PREFIX = "route-budget-spent:"
 
 STATUSES_JSON = Path(__file__).parent / "statuses.json"
 
@@ -245,6 +248,7 @@ class AgentDef:
     # every branch/PR name is resolved from the declaration (flow_naming),
     # never computed in orchestrator code.
     flow: str = ""                        # the flow's stable name (pipeline.json's flows key)
+    flow_route_budget: int = 10           # flow's route_budget; default 10 when absent per schema
     flow_naming: dict = field(default_factory=dict)   # the flow's naming block: {"branch": ..., "base": ..., "pull_requests": [...]}; {} when the flow declares none
     flow_labels: list = field(default_factory=list)   # flow trigger.labels -- every one must be present for an item to enter this flow
     flow_classifications: list = field(default_factory=list)  # flow trigger.classification -- item must carry one of these classification: labels; [] means every classification
@@ -256,6 +260,7 @@ class AgentDef:
     exclude_classifications: list = field(default_factory=list)  # skip if issue classification matches
     exclude_labels: list = field(default_factory=list)           # skip if any of these labels is on the work item
     review_loop: Optional[dict] = None  # {"re_invoke": str, "max_cycles": int, "also_clear": [...]} — auto-retry on :review
+    outcomes: list = field(default_factory=list)  # declared outcome entries; each may carry "key" and "route" for outcome-keyed routing (issue #886)
     outcome_policy: Optional[dict] = None  # {"kind": "review_findings", "schema": str} -- the orchestrator computes this step's outcome from result.review, never trusts the model's own outcome field (issue #512 Part 2)
     script_timeout_seconds: int = SCRIPT_TIMEOUT_SECONDS  # override default timeout for script-type steps
     self_gates: bool = False  # if True, the agent's own AI_AGILE_STATUS (review vs complete) decides whether the gate fires -- :complete is NOT force-overridden to :review. human_gate_after/human_gate_label still apply for promotion when the agent itself emits :review.
@@ -268,7 +273,9 @@ class AgentDef:
     expected_effect: dict = field(default_factory=dict)  # {"commits": bool, "creates_issues": bool} — what this step is supposed to change (MI-6)
     allowed_labels: dict = field(default_factory=dict)    # {"add": [...], "remove": [...]} — label patterns this step may request
     stop_on_level: int = 1  # halt eligibility when the active stop level >= this value (pipeline.json: stopOnLevel); default 1 when omitted
-    parameters: dict = field(default_factory=dict)  # step-level key-value pairs injected as env vars into the agent subprocess (issue #938)
+    skip_if: Optional[dict] = None  # {"script": "<repo-relative path>"} -- evaluated before the step runs in both headless and interactive mode (not on --interactive-result); exit 0 skips, exit 1 runs, other/timeout/missing blocks
+    parameters: dict = field(default_factory=dict)  # merged effective parameters: defaults.parameters overridden by step parameters
+    path_rules: list = field(default_factory=list)  # supervision rules: [{"glob": str, "access": "read"|"none"|"write"}]; checked after step returns, before push (issue #997)
 
     @property
     def label_key(self) -> str:
@@ -474,6 +481,162 @@ def _allowed_tools_from_entry(
     return list(dict.fromkeys(patterns))
 
 
+def _deny_patterns_for_path_rules(rules: list) -> list[str]:
+    """Generate tool deny patterns from a step's path_rules declarations.
+
+    read: deny editing and writing tools (Edit, Write, NotebookEdit) for the governed path.
+    none: also deny reading and searching tools (Read, Glob, Grep).
+    write: no additional deny patterns at the tool layer.
+
+    The leading '*' in each pattern matches any path prefix so both relative
+    and absolute file paths are covered. This is best-effort: Bash commands
+    that reach a governed path through an interpreter wrapper bypass these
+    patterns because the matcher sees the wrapper invocation, not its payload.
+    """
+    patterns: list[str] = []
+    for rule in rules:
+        if not isinstance(rule, dict):
+            continue
+        access = rule.get("access")
+        glob = rule.get("glob")
+        if not isinstance(glob, str) or not glob:
+            continue
+        if access in ("read", "none"):
+            patterns.append(f"Edit(*{glob})")
+            patterns.append(f"Write(*{glob})")
+            patterns.append(f"NotebookEdit(*{glob})")
+        if access == "none":
+            patterns.append(f"Read(*{glob})")
+            patterns.append(f"Glob(*{glob})")
+            patterns.append(f"Grep(*{glob})")
+    return list(dict.fromkeys(patterns))
+
+
+def _check_path_rule_violations(
+    cwd: str, path_rules: list, base_ref: str,
+) -> Optional[list[str]]:
+    """Return paths that violate 'read' or 'none' path_rules (issue #997).
+
+    Checks the net diff of commits since base_ref plus any uncommitted
+    worktree changes.
+
+    Returns:
+      None          -- supervision could not run (a git subprocess failed);
+                       the caller must block the push (STD-ARCH-014 fail-closed).
+      []            -- no violations; the push may proceed.
+      ["p1", ...]   -- violating paths; the caller must block the push.
+
+    A net-zero change (modified and then fully reverted) passes because
+    git diff base_ref..HEAD only reports paths where the final content
+    differs from base_ref.
+    """
+    _all_rules = [
+        r for r in path_rules
+        if isinstance(r, dict) and r.get("access") in ("read", "none", "write")
+        and isinstance(r.get("glob"), str) and r.get("glob")
+    ]
+    # Nothing to supervise if no read/none rules exist at all.
+    if not any(r["access"] in ("read", "none") for r in _all_rules):
+        return []
+
+    # Rank for tie-breaking: more restrictive wins (none < read < write).
+    _ACCESS_RANK = {"none": 0, "read": 1, "write": 2}
+
+    def _effective_access(path: str) -> Optional[str]:
+        """Effective access level: most specific matching glob wins; ties to more restrictive."""
+        matching = [r for r in _all_rules if fnmatch.fnmatch(path, r["glob"])]
+        if not matching:
+            return None
+        matching.sort(
+            key=lambda r: (len(r["glob"]), -_ACCESS_RANK.get(r["access"], 3)),
+            reverse=True,
+        )
+        return matching[0]["access"]
+
+    def _matches(path: str) -> bool:
+        return _effective_access(path) in ("read", "none")
+
+    violations: set[str] = set()
+
+    # Net diff of commits: a file changed and then fully reverted does not appear.
+    _diff = _git_in(cwd, "diff", "--name-only", f"{base_ref}..HEAD")
+    if _diff.returncode != 0:
+        log.warning(
+            "  commit-supervision: could not read net diff against %s: %s "
+            "-- supervision guard cannot run; blocking push (STD-ARCH-014)",
+            base_ref, (_diff.stderr or _diff.stdout).strip()[:300],
+        )
+        return None
+    for _p in _diff.stdout.splitlines():
+        _p = _p.strip()
+        if _p and _matches(_p):
+            violations.add(_p)
+
+    # Uncommitted worktree changes (index + working tree).
+    # -u/--untracked-files=all expands untracked directories to individual file
+    # paths so glob matching works; without it, git shows only the directory.
+    _status = _git_in(cwd, "status", "--porcelain", "-u")
+    if _status.returncode != 0:
+        log.warning(
+            "  commit-supervision: could not check worktree status: %s "
+            "-- supervision guard cannot run; blocking push (STD-ARCH-014)",
+            (_status.stderr or _status.stdout).strip()[:300],
+        )
+        return None
+    for _line in _status.stdout.splitlines():
+        if len(_line) < 3:
+            continue
+        _p = _line[3:].strip()
+        # git status uses "old -> new" for renames; supervise both source and destination.
+        if " -> " in _p:
+            _src, _p = _p.split(" -> ", 1)
+            _src = _src.strip()
+            if _src and _matches(_src):
+                violations.add(_src)
+            _p = _p.strip()
+        if _p and _matches(_p):
+            violations.add(_p)
+
+    return sorted(violations)
+
+
+def _has_supervised_rules(path_rules: list) -> bool:
+    """True when at least one `read` or `none` rule exists, i.e. supervision has paths to check."""
+    return any(
+        isinstance(r, dict) and r.get("access") in ("read", "none")
+        and isinstance(r.get("glob"), str) and bool(r.get("glob"))
+        for r in path_rules
+    )
+
+
+def _make_supervision_artefact_body(path_rules: list, violations: list[str]) -> str:
+    """Format commit-supervision results for an artefact comment (issue #998).
+
+    Returns only the paths-checked / violations section, without a top-level
+    heading, so callers that already supply a context-specific header (e.g.
+    "blocked the push") do not produce a duplicate "Commit supervision" line.
+    """
+    checked = [
+        r["glob"] for r in path_rules
+        if isinstance(r, dict) and r.get("access") in ("read", "none")
+        and isinstance(r.get("glob"), str) and r.get("glob")
+    ]
+    lines = []
+    if checked:
+        lines.append("Paths checked:")
+        lines.extend(f"- `{g}`" for g in checked)
+    if violations:
+        if checked:
+            lines.append("")
+        lines.append("Violating paths:")
+        lines.extend(f"- `{p}`" for p in violations)
+    else:
+        if checked:
+            lines.append("")
+        lines.append("No violations found.")
+    return "\n".join(lines)
+
+
 def _coerce_tools(val: object) -> list[str]:
     """Coerce an extra_allowedTools value to a list of strings.
 
@@ -632,6 +795,7 @@ def _steps_from_flows(raw: dict) -> list[AgentDef]:
                 commit_after=bool(_git_ops.get("commit_after", False)),
                 resolve_pr_number=bool(entry.get("resolve_pr_number", False)),
                 flow=flow_name,
+                flow_route_budget=int(flow.get("route_budget", 10)),
                 flow_naming=flow_naming,
                 flow_labels=list(flow_trigger.get("labels") or []),
                 flow_classifications=list(flow_trigger.get("classification") or []),
@@ -653,7 +817,10 @@ def _steps_from_flows(raw: dict) -> list[AgentDef]:
                 ),
                 self_gates=bool(entry.get("self_gates", False)),
                 extra_allowedTools=_allowed_tools_from_entry(entry, entitlement_groups),
-                denied_tools=_denied_tools_from_entry(entry, entitlement_groups),
+                denied_tools=list(dict.fromkeys(
+                    _denied_tools_from_entry(entry, entitlement_groups)
+                    + _deny_patterns_for_path_rules(entry.get("path_rules") or [])
+                )),
                 model=entry.get("model"),
                 max_turns=_budgets.get("max_turns"),
                 max_wall_seconds=_budgets.get("max_wall_seconds"),
@@ -661,7 +828,13 @@ def _steps_from_flows(raw: dict) -> list[AgentDef]:
                 allowed_labels=dict(entry.get("allowed_labels") or {}),
                 stop_on_level=int(entry.get("stopOnLevel", 1)),
                 epic_integration_after=bool(entry.get("epic_integration_after", False)),
-                parameters=dict(entry.get("parameters") or {}),
+                skip_if=entry.get("skip_if") or None,
+                outcomes=list(entry.get("outcomes") or []),
+                parameters={
+                    **((raw.get("defaults") or {}).get("parameters") or {}),
+                    **(entry.get("parameters") or {}),
+                },
+                path_rules=list(entry.get("path_rules") or []),
             ))
     return agents
 
@@ -721,11 +894,24 @@ def load_pipeline(path: Path) -> tuple[list[AgentDef], list[str]]:
             + _resolve_pattern_groups(
                 _defaults.get("deny_groups"), _entitlement_groups, "defaults.deny_groups"
             )
+            + _deny_patterns_for_path_rules(_defaults.get("path_rules") or [])
         ))
         for _agent in agents:
             _agent.denied_tools = list(dict.fromkeys(
                 _default_denied + _agent.denied_tools
             ))
+
+        _defaults_path_rules: list = list(_defaults.get("path_rules") or [])
+        if _defaults_path_rules:
+            for _agent in agents:
+                _step_globs = {
+                    r["glob"] for r in _agent.path_rules
+                    if isinstance(r, dict) and "glob" in r
+                }
+                _agent.path_rules = _agent.path_rules + [
+                    r for r in _defaults_path_rules
+                    if isinstance(r, dict) and r.get("glob") not in _step_globs
+                ]
 
         # Scripts the orchestrator runs around every agent invocation. Declared
         # here rather than named in this module because the pipeline describes
@@ -1648,17 +1834,22 @@ def _build_step_metrics(
     cycle_id: str,
     *,
     is_error_override: Optional[bool] = None,
+    violation_count: Optional[int] = None,
 ) -> dict:
     """Dispatch to the correct metrics builder based on step type."""
     if agent_def.step_type == "script":
         is_error = is_error_override if is_error_override is not None else (not result.success)
-        return _build_scripted_metrics(
+        record = _build_scripted_metrics(
             agent_def, work_item, is_error, timestamp_start, timestamp_end, cycle_id
         )
-    return _build_agent_metrics(
-        agent_def, work_item, result, timestamp_start, timestamp_end, cycle_id,
-        is_error_override=is_error_override,
-    )
+    else:
+        record = _build_agent_metrics(
+            agent_def, work_item, result, timestamp_start, timestamp_end, cycle_id,
+            is_error_override=is_error_override,
+        )
+    if violation_count is not None:
+        record["violation_count"] = violation_count
+    return record
 
 
 def _post_metrics_comment(
@@ -2397,6 +2588,30 @@ def _get_review_cycle(labels: set[str]) -> int:
     return 0
 
 
+def _get_route_cycle_count(labels: set[str], step_key: str, outcome_key: str) -> int:
+    """Return the current cycle count for a (step, outcome_key) route from labels."""
+    prefix = f"{ROUTE_CYCLE_LABEL_PREFIX}{step_key}.{outcome_key}:"
+    for label in labels:
+        if label.startswith(prefix):
+            try:
+                return int(label[len(prefix):])
+            except ValueError:
+                pass
+    return 0
+
+
+def _get_route_budget_spent(labels: set[str], flow_name: str) -> int:
+    """Return the total route budget consumed by this flow from labels."""
+    prefix = f"{ROUTE_BUDGET_LABEL_PREFIX}{flow_name}:"
+    for label in labels:
+        if label.startswith(prefix):
+            try:
+                return int(label[len(prefix):])
+            except ValueError:
+                pass
+    return 0
+
+
 def _is_manual_trigger(agent_def: "AgentDef", labels: set[str]) -> bool:
     """True if a person applied {agent}:requested.
 
@@ -2415,6 +2630,72 @@ def _is_review_loop_reinvoke_target(
         ad.review_loop and ad.review_loop.get("re_invoke") == agent_def.agent
         for ad in pipeline_map.values()
     )
+
+
+def _is_outcome_route_target(
+    agent_def: "AgentDef", pipeline_map: dict[str, "AgentDef"]
+) -> bool:
+    """True if some pipeline step's outcomes[].route.re_invoke names agent_def."""
+    return any(
+        any(
+            e.get("route", {}).get("re_invoke") == agent_def.agent
+            for e in ad.outcomes
+        )
+        for ad in pipeline_map.values()
+    )
+
+
+def _find_route_for_outcome_key(agent_def: "AgentDef", outcome_key: str) -> Optional[dict]:
+    """Return the route dict if outcome_key matches a declared route entry, else None."""
+    for entry in agent_def.outcomes:
+        if entry.get("key") == outcome_key and "route" in entry:
+            return entry["route"]
+    return None
+
+
+def _outcome_key_is_declared_without_route(agent_def: "AgentDef", outcome_key: str) -> bool:
+    """True when outcome_key names a declared key whose entry carries no route.
+
+    Such a key is valid (not malformed) but gives the orchestrator nothing to
+    route on, so the step behaves as if it had emitted no outcome_key.
+    """
+    declared = [e for e in agent_def.outcomes if e.get("key") == outcome_key]
+    return bool(declared) and not any("route" in e for e in declared)
+
+
+def _fetch_routing_reason(
+    gh: "GitHubClient",
+    work_item: "WorkItem",
+    agent_def: "AgentDef",
+    pipeline_map: dict[str, "AgentDef"],
+) -> str:
+    """Fetch the routing reason from the most recent routing artefact comment.
+
+    Scans the work item's comments in reverse order for the artefact marker
+    posted by any step that declares an outcomes route targeting agent_def.
+    Returns the comment content after the marker, or "" on any failure.
+    """
+    routing_step_names = {
+        ad.agent
+        for ad in pipeline_map.values()
+        if any(
+            e.get("route", {}).get("re_invoke") == agent_def.agent
+            for e in ad.outcomes
+        )
+    }
+    if not routing_step_names:
+        return ""
+    try:
+        bodies = gh.list_comment_bodies(work_item.number)
+    except Exception as exc:
+        log.debug("could not fetch comments for routing reason on #%d: %s", work_item.number, exc)
+        return ""
+    for body in reversed(bodies):
+        for step_name in routing_step_names:
+            marker = f"<!-- ai-agile/artefact/v1 by {step_name} -->"
+            if marker in body:
+                return body.split(marker, 1)[1].strip()
+    return ""
 
 
 NO_COMMIT_REVIEW_NOTE = (
@@ -2618,6 +2899,246 @@ def _handle_review_loop(
         gh.post_comment(work_item.number, comment_text)
     except Exception as exc:
         log.warning("could not post loop comment on #%d: %s", work_item.number, exc)
+
+    return labels
+
+
+def _handle_outcome_route(
+    gh: "GitHubClient",
+    agent_def: "AgentDef",
+    work_item: "WorkItem",
+    labels: set[str],
+    pipeline_map: dict[str, "AgentDef"],
+    route: dict,
+    outcome_key: str,
+    summary: str,
+) -> set[str]:
+    """Execute the routing action for a matched outcome_key on a :review result.
+
+    Checks per-route cycle limit (route.max_cycles) and per-flow route_budget
+    before routing. When either limit is reached the routing step stays at
+    :review with a human-readable comment. Otherwise clears the routing step's
+    :review, clears also_clear steps' :complete and gate labels, applies
+    {target}:requested and outcome-routed:pending, increments both counters,
+    and posts an artefact comment.
+
+    Returns the updated in-memory label set.
+    """
+    re_invoke_name = route.get("re_invoke", "")
+    target_def = pipeline_map.get(re_invoke_name)
+    if target_def is None:
+        log.error(
+            "outcome route re_invoke '%s' not found in pipeline — leaving :review",
+            re_invoke_name,
+        )
+        return labels
+
+    # Check per-route cycle limit.
+    max_cycles = int(route.get("max_cycles", 1))
+    step_key = agent_def.label_key
+    current_cycle = _get_route_cycle_count(labels, step_key, outcome_key)
+    next_cycle = current_cycle + 1
+    if next_cycle > max_cycles:
+        log.info(
+            "  ROUTE   %-38s  outcome_key=%r cycle %d/%d — halting at :review",
+            agent_def.agent, outcome_key, current_cycle, max_cycles,
+        )
+        cycle_counter_label = (
+            f"{ROUTE_CYCLE_LABEL_PREFIX}{step_key}.{outcome_key}:{current_cycle}"
+        )
+        try:
+            gh.post_comment(
+                work_item.number,
+                (
+                    f"**Route `{outcome_key}` reached {current_cycle} cycle(s) of {max_cycles} "
+                    f"— human review required.**\n\n"
+                    f"`{agent_def.agent}` has fired route `{outcome_key}` "
+                    f"{current_cycle} time(s). Please fix the underlying issue that causes "
+                    f"route `{outcome_key}` to be returned, then remove the "
+                    f"`{agent_def.review_label}` label to re-trigger. "
+                    f"If the same outcome is returned again the route will halt here again. "
+                    f"To reset the cycle counter without fixing the root cause, also remove "
+                    f"the `{cycle_counter_label}` label before re-triggering."
+                ),
+            )
+        except Exception as exc:
+            log.warning(
+                "could not post route-cycle-limit comment on #%d: %s", work_item.number, exc
+            )
+        return labels
+
+    # Check per-flow route budget.
+    flow_route_budget = agent_def.flow_route_budget
+    budget_spent = _get_route_budget_spent(labels, agent_def.flow)
+    if budget_spent + 1 > flow_route_budget:
+        log.info(
+            "  ROUTE   %-38s  flow route_budget %d spent — halting at :review",
+            agent_def.agent, flow_route_budget,
+        )
+        budget_counter_label = (
+            f"{ROUTE_BUDGET_LABEL_PREFIX}{agent_def.flow}:{budget_spent}"
+        )
+        try:
+            gh.post_comment(
+                work_item.number,
+                (
+                    f"**Flow route budget of {flow_route_budget} spent "
+                    f"— human review required.**\n\n"
+                    f"The `{agent_def.flow}` flow has exhausted its `route_budget` of "
+                    f"{flow_route_budget} routing transition(s). Please fix the underlying "
+                    f"issue causing repeated routing before re-triggering. "
+                    f"Remove the `{agent_def.review_label}` label to re-trigger once resolved. "
+                    f"If routing continues to cycle the flow will halt here again. "
+                    f"To reset the budget counter without fixing the root cause, also remove "
+                    f"the `{budget_counter_label}` label before re-triggering."
+                ),
+            )
+        except Exception as exc:
+            log.warning(
+                "could not post route-budget-spent comment on #%d: %s", work_item.number, exc
+            )
+        return labels
+
+    log.info(
+        "  ROUTE   %-38s  outcome_key=%r -> %s (cycle %d/%d, budget %d/%d)",
+        agent_def.agent, outcome_key, re_invoke_name,
+        next_cycle, max_cycles, budget_spent + 1, flow_route_budget,
+    )
+
+    # Apply {target}:requested first. If this fails the routing step's :review
+    # remains in place and a later tick can retry cleanly.
+    try:
+        gh.add_label(work_item.number, target_def.status_label(STATUS_REQUESTED))
+        labels.add(target_def.status_label(STATUS_REQUESTED))
+    except Exception as exc:
+        log.warning(
+            "could not apply %s on #%d: %s",
+            target_def.status_label(STATUS_REQUESTED), work_item.number, exc,
+        )
+        return labels
+
+    # Apply the routing-pending signal so dispatch detects review mode.
+    # On failure, undo :requested and leave :review in place for a clean retry.
+    try:
+        gh.add_label(work_item.number, OUTCOME_ROUTED_PENDING_LABEL)
+        labels.add(OUTCOME_ROUTED_PENDING_LABEL)
+    except Exception as exc:
+        log.error(
+            "could not apply %s on #%d: %s -- undoing :requested to allow clean retry",
+            OUTCOME_ROUTED_PENDING_LABEL, work_item.number, exc,
+        )
+        try:
+            gh.remove_label(work_item.number, target_def.status_label(STATUS_REQUESTED))
+            labels.discard(target_def.status_label(STATUS_REQUESTED))
+        except Exception as rollback_exc:
+            log.error(
+                "could not undo %s on #%d after failed %s apply: %s",
+                target_def.status_label(STATUS_REQUESTED), work_item.number,
+                OUTCOME_ROUTED_PENDING_LABEL, rollback_exc,
+            )
+        return labels
+
+    # Clear routing step's :review so the pipeline is no longer halted.
+    # Done after both add_label calls succeed so any add failure leaves :review
+    # intact for a clean retry.
+    try:
+        gh.remove_label(work_item.number, agent_def.review_label)
+        labels.discard(agent_def.review_label)
+    except Exception as exc:
+        log.error(
+            "could not remove %s on #%d: %s -- undoing the route so counters stay accurate",
+            agent_def.review_label, work_item.number, exc,
+        )
+        for _undo in (target_def.status_label(STATUS_REQUESTED), OUTCOME_ROUTED_PENDING_LABEL):
+            try:
+                gh.remove_label(work_item.number, _undo)
+                labels.discard(_undo)
+            except Exception as rollback_exc:
+                log.error(
+                    "could not undo %s on #%d: %s", _undo, work_item.number, rollback_exc,
+                )
+        return labels
+
+    # Clear also_clear steps' :complete and gate labels (:skipped is not part of the spec).
+    for also_name in route.get("also_clear", []):
+        also_def = pipeline_map.get(also_name)
+        if also_def is None:
+            log.warning("outcome route also_clear '%s' not found in pipeline — skipping", also_name)
+            continue
+        if also_def.complete_label in labels:
+            try:
+                gh.remove_label(work_item.number, also_def.complete_label)
+                labels.discard(also_def.complete_label)
+            except Exception as exc:
+                log.warning("could not remove %s on #%d: %s", also_def.complete_label, work_item.number, exc)
+        if also_def.human_gate_label and also_def.human_gate_label in labels:
+            try:
+                gh.remove_label(work_item.number, also_def.human_gate_label)
+                labels.discard(also_def.human_gate_label)
+            except Exception as exc:
+                log.warning(
+                    "could not remove gate label %s on #%d: %s",
+                    also_def.human_gate_label, work_item.number, exc,
+                )
+
+    # Increment route cycle counter label for this (step, key) pair.
+    old_cycle_label = f"{ROUTE_CYCLE_LABEL_PREFIX}{step_key}.{outcome_key}:{current_cycle}"
+    new_cycle_label = f"{ROUTE_CYCLE_LABEL_PREFIX}{step_key}.{outcome_key}:{next_cycle}"
+    # Apply the new counter first and drop the old one only once it is in place,
+    # so a failed add leaves the old counter on the item instead of resetting it.
+    try:
+        gh.add_label(work_item.number, new_cycle_label)
+        labels.add(new_cycle_label)
+        added = True
+    except Exception as exc:
+        added = False
+        log.warning(
+            "could not apply %s on #%d: %s", new_cycle_label, work_item.number, exc
+        )
+    if added and current_cycle > 0 and old_cycle_label in labels:
+        try:
+            gh.remove_label(work_item.number, old_cycle_label)
+        except Exception as exc:
+            log.warning(
+                "could not remove %s on #%d: %s", old_cycle_label, work_item.number, exc
+            )
+        labels.discard(old_cycle_label)
+
+    # Increment flow route budget label.
+    old_budget_label = f"{ROUTE_BUDGET_LABEL_PREFIX}{agent_def.flow}:{budget_spent}"
+    new_budget_label = f"{ROUTE_BUDGET_LABEL_PREFIX}{agent_def.flow}:{budget_spent + 1}"
+    # Apply the new counter first and drop the old one only once it is in place,
+    # so a failed add leaves the old counter on the item instead of resetting it.
+    try:
+        gh.add_label(work_item.number, new_budget_label)
+        labels.add(new_budget_label)
+        added = True
+    except Exception as exc:
+        added = False
+        log.warning(
+            "could not apply %s on #%d: %s", new_budget_label, work_item.number, exc
+        )
+    if added and budget_spent > 0 and old_budget_label in labels:
+        try:
+            gh.remove_label(work_item.number, old_budget_label)
+        except Exception as exc:
+            log.warning(
+                "could not remove %s on #%d: %s", old_budget_label, work_item.number, exc
+            )
+        labels.discard(old_budget_label)
+
+    # Post artefact comment: heading = "{outcome_key} -- {routing_step_name}", body = summary
+    artefact_body = (
+        f"<!-- ai-agile/artefact/v1 by {agent_def.agent} -->\n\n"
+        f"{outcome_key} -- {agent_def.agent}\n\n"
+        f"{summary}"
+    )
+    try:
+        gh.post_comment(work_item.number, artefact_body)
+    except Exception as exc:
+        log.warning(
+            "could not post routing artefact comment on #%d: %s", work_item.number, exc
+        )
 
     return labels
 
@@ -3078,6 +3599,7 @@ class StepResult:
     label_requests: list = field(default_factory=list)    # [{"issue": int|None, "add": [...], "remove": [...]}]
     body_write: dict = field(default_factory=dict)        # {} = none; see _read_step_result for the two shapes
     creates_issue: dict = field(default_factory=dict)     # {} = none; {"title": str, "body": str, "labels": [str]} -- a new work item for the orchestrator to raise and stamp
+    outcome_key: str = ""                                 # optional routing key; when non-empty and outcome is "review", the orchestrator routes to the declared re_invoke target (issue #886)
 
 
 def _result_file_path(scratch_dir: str) -> Path:
@@ -3180,6 +3702,15 @@ def _read_step_result(scratch_dir: str) -> tuple[Optional[StepResult], str]:
         if not isinstance(_ci_labels, list) or not all(isinstance(x, str) for x in _ci_labels):
             return None, "result.creates_issue.labels must be an array of strings"
 
+    outcome_key = raw.get("outcome_key", "")
+    if outcome_key != "" and outcome_key is not None:
+        if not isinstance(outcome_key, str):
+            return None, "result.outcome_key must be a string"
+        if outcome == STATUS_BLOCKED:
+            return None, "result.outcome_key must not be set when outcome is 'blocked'"
+    else:
+        outcome_key = ""
+
     return StepResult(
         outcome=outcome,
         summary=summary,
@@ -3192,6 +3723,7 @@ def _read_step_result(scratch_dir: str) -> tuple[Optional[StepResult], str]:
         label_requests=label_requests,
         body_write=body_write,
         creates_issue=creates_issue,
+        outcome_key=outcome_key,
     ), ""
 
 
@@ -4045,6 +4577,16 @@ def invoke_script(
     agent_env.update(
         flow_env if flow_env is not None else _flow_context_env(agent_def, work_item)
     )
+    # AI_AGILE_PARAM_ prefix is reserved: strip any such key that may have
+    # arrived via flow_env or the allowlist, then inject exactly the declared
+    # parameters so undeclared inherited values cannot bleed through.
+    for k in [k for k in agent_env if k.startswith("AI_AGILE_PARAM_")]:
+        del agent_env[k]
+    for key, value in agent_def.parameters.items():
+        env_key = key.upper().replace("-", "_")
+        agent_env[f"AI_AGILE_PARAM_{env_key}"] = (
+            str(value).lower() if isinstance(value, bool) else str(value)
+        )
 
     MAX_SCRIPT_CAPTURED_LINES = 500
     captured_lines: list[str] = []
@@ -4599,6 +5141,7 @@ def _resolve_agent_invocation(
     *,
     cwd: Optional[str] = None,
     invocation_mode: Optional[str] = None,
+    routing_reason: str = "",
 ) -> Optional["ResolvedInvocation"]:
     """Resolve an agent invocation's prompt and tool allowlist without spawning.
 
@@ -4644,6 +5187,14 @@ def _resolve_agent_invocation(
     kind_label = "Issue" if work_item.kind == "issue" else "PR"
     agent_session_id = _compute_agent_session_id(agent_def, work_item, repo)
     mode_line = f"AI_AGILE_INVOCATION_MODE={invocation_mode}\n" if invocation_mode else ""
+    routing_reason_flat = routing_reason.replace("\n", " | ") if routing_reason else ""
+    routing_reason_line = f"AI_AGILE_ROUTING_REASON={routing_reason_flat}\n" if routing_reason else ""
+    routing_reason_section = f"\n## Routing reason\n\n{routing_reason}\n" if routing_reason else ""
+    params_lines = "".join(
+        f"AI_AGILE_PARAM_{key.upper().replace('-', '_')}="
+        f"{str(value).lower() if isinstance(value, bool) else value}\n"
+        for key, value in agent_def.parameters.items()
+    )
 
     prompt = (
         f"{agents_md}\n\n"
@@ -4663,7 +5214,10 @@ def _resolve_agent_invocation(
         f"AI_AGILE_ROOT={(cwd or os.environ.get('AI_AGILE_ROOT', str(SUBMODULE_ROOT))).strip()}\n"
         f"AI_AGILE_CONTEXT={str(AI_AGILE_CONTEXT).strip()}\n"
         f"AI_AGILE_SCRATCH={_scratch_path(agent_session_id).strip()}\n"
-        f"{mode_line}\n"
+        f"{mode_line}"
+        f"{routing_reason_line}"
+        f"{params_lines}"
+        f"{routing_reason_section}\n"
         f"Before exiting, write your result to {_scratch_path(agent_session_id).strip()}/{_RESULT_FILENAME} "
         f"(the resolved AI_AGILE_SCRATCH path above — use the Write tool with this literal path; "
         f"see AGENTS.md's \"How you communicate\" for why). "
@@ -4738,6 +5292,7 @@ def invoke_agent(
         agent_def, work_item, repo, agent_text_override, default_extra_tools,
         cwd=cwd,
         invocation_mode=(flow_env or {}).get("AI_AGILE_INVOCATION_MODE"),
+        routing_reason=(flow_env or {}).get("AI_AGILE_ROUTING_REASON", ""),
     )
     if resolved is None:
         agent_file = SUBMODULE_ROOT / ".claude/agents" / f"{agent_def.agent}.md"
@@ -4760,9 +5315,6 @@ def invoke_agent(
         ai_agile_root=cwd,
         flow_env=flow_env if flow_env is not None else _flow_context_env(agent_def, work_item),
     )
-    # Declared parameters never replace a variable the orchestrator set itself.
-    for _key, _value in agent_def.parameters.items():
-        agent_env.setdefault(_key, _value)
 
     # Run the declared "before" scripts. Inside invoke_agent, so each retry gets
     # its own setup -- an attempt must never read the previous attempt's files.
@@ -5575,6 +6127,142 @@ def _remove_run_worktree(path: str) -> None:
         log.warning("could not remove worktree %s: %s", path, exc)
 
 
+def _evaluate_skip_if(
+    agent_def: AgentDef,
+    work_item: WorkItem,
+    repo: str,
+    gh: "GitHubClient",
+) -> tuple[str, str]:
+    """Evaluate the step's skip_if script in a read-only throwaway worktree.
+
+    Returns a (verdict, reason) pair where verdict is one of:
+      "skip"    -- script exited 0; reason is the script's last output line
+      "run"     -- script exited 1; reason is ""
+      "blocked" -- script missing, timed out, or exited with any other code;
+                   reason names the cause
+
+    The worktree is checked out detached at the branch head so the script has
+    read access to the branch's current state without being able to advance any
+    branch ref. It is removed before this function returns, whether or not the
+    script succeeded.
+
+    Only issue-kind work items are supported; a PR-kind item with skip_if
+    declared will return blocked with 'no branch resolved for this step'.
+    """
+    skip_if = agent_def.skip_if
+    if not skip_if:
+        return ("run", "")
+
+    script_rel = skip_if.get("script", "")
+    if not script_rel:
+        return ("blocked", "skip_if.script is missing or empty")
+
+    # Defense-in-depth: reject absolute paths and traversal segments even when
+    # validate.py has already enforced these constraints at config load time.
+    _script_path_check = Path(script_rel)
+    if _script_path_check.is_absolute() or ".." in _script_path_check.parts:
+        return ("blocked", "skip_if.script must be a repo-relative path without traversal")
+
+    issue_branch = step_branch(agent_def, work_item) if work_item.kind == "issue" else None
+    if not issue_branch:
+        return ("blocked", "skip_if: no branch resolved for this step")
+
+    worktree_path: str = ""
+    try:
+        try:
+            subprocess.run(
+                ["git", "fetch", "origin", issue_branch],
+                check=True, capture_output=True, text=True, timeout=60,
+            )
+        except subprocess.CalledProcessError as exc:
+            log.warning("skip_if: could not fetch branch %s: %s", issue_branch, exc.stderr.strip())
+            return ("blocked", f"skip_if: could not fetch branch {issue_branch} (see orchestrator log)")
+        except subprocess.TimeoutExpired:
+            return ("blocked", f"skip_if: fetch timed out for branch {issue_branch}")
+
+        # Resolve the branch's current HEAD SHA from the remote ref.
+        try:
+            sha_result = subprocess.run(
+                ["git", "rev-parse", f"origin/{issue_branch}"],
+                check=True, capture_output=True, text=True, timeout=10,
+            )
+            branch_sha = sha_result.stdout.strip()
+        except Exception:
+            branch_sha = ""
+
+        # Check out the branch HEAD detached — read-only, no branch ref advanced.
+        wt_dir = Path(tempfile.mkdtemp(prefix="ai-agile-skipif-"))
+        worktree_path = str(wt_dir)
+        try:
+            subprocess.run(
+                ["git", "worktree", "add", "--detach", worktree_path, f"origin/{issue_branch}"],
+                check=True, capture_output=True, text=True, timeout=60,
+            )
+        except subprocess.CalledProcessError as exc:
+            log.warning("skip_if: worktree setup failed: %s", exc.stderr.strip())
+            return ("blocked", "skip_if: worktree setup failed (see orchestrator log)")
+        except subprocess.TimeoutExpired:
+            return ("blocked", "skip_if: worktree setup timed out")
+
+        script_path = Path(worktree_path) / script_rel
+        if not script_path.exists():
+            return ("blocked", f"skip_if: script missing: {script_rel}")
+
+        # Resolve PR number for environment.
+        pr_number: Optional[int] = None
+        try:
+            pr_number = _resolve_pr_number(gh, agent_def, work_item)
+        except Exception:
+            pass
+
+        env: dict[str, str] = {k: os.environ[k] for k in _SCRIPT_AGENT_ENV_VARS if k in os.environ}
+        env["REPO"] = repo
+        env["AI_AGILE_ISSUE"] = str(work_item.number)
+        env["AI_AGILE_PR"] = str(pr_number) if pr_number is not None else ""
+        env["AI_AGILE_BRANCH_SHA"] = branch_sha
+        env["ISSUE_NUMBER"] = str(work_item.number)
+        if pr_number is not None:
+            env["PR_NUMBER"] = str(pr_number)
+        env.update(_flow_context_env(agent_def, work_item))
+
+        try:
+            proc = subprocess.run(
+                ["bash", str(script_path)],
+                cwd=worktree_path,
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=SCRIPT_TIMEOUT_SECONDS,
+            )
+        except subprocess.TimeoutExpired:
+            return ("blocked", "skip_if: script timed out")
+        except FileNotFoundError:
+            return ("blocked", "skip_if: bash not found")
+
+        last_line = proc.stdout.strip().splitlines()[-1].strip() if proc.stdout.strip() else ""
+
+        if proc.returncode == 0:
+            return ("skip", last_line)
+        elif proc.returncode == 1:
+            return ("run", "")
+        else:
+            reason = f"skip_if: script exited {proc.returncode}"
+            if last_line:
+                reason = f"{reason}: {last_line}"
+            return ("blocked", reason)
+
+    finally:
+        if worktree_path:
+            try:
+                subprocess.run(
+                    ["git", "worktree", "remove", "--force", worktree_path],
+                    check=False, capture_output=True, timeout=30,
+                )
+                shutil.rmtree(worktree_path, ignore_errors=True)
+            except Exception:
+                pass
+
+
 def _should_run(
     agent_def: AgentDef,
     work_item: WorkItem,
@@ -6200,6 +6888,18 @@ def _acquire_wip_and_announce(
                 agent_def.agent, work_item.number, exc,
             )
 
+        # Clear outcome-routed:pending once the target is dispatched, so the
+        # signal is consumed and does not affect subsequent invocations.
+        if OUTCOME_ROUTED_PENDING_LABEL in labels and _is_outcome_route_target(agent_def, pipeline_map):
+            try:
+                gh.remove_label(work_item.number, OUTCOME_ROUTED_PENDING_LABEL)
+                labels.discard(OUTCOME_ROUTED_PENDING_LABEL)
+            except Exception as exc:
+                log.debug(
+                    "could not remove %s on #%d: %s",
+                    OUTCOME_ROUTED_PENDING_LABEL, work_item.number, exc,
+                )
+
         # Increment review-cycle:N at dispatch for review_loop re_invoke targets.
         # The counter reflects the number of times this agent has started.
         _is_reinvoke_target = _is_review_loop_reinvoke_target(agent_def, pipeline_map)
@@ -6388,6 +7088,11 @@ def _run_agent(
     # increments the review-cycle counter, so the injected value reflects the mode
     # the agent is actually entering. None for steps that are not re_invoke targets.
     _is_reinvoke_target = _is_review_loop_reinvoke_target(agent_def, pipeline_map)
+    _is_outcome_route = (
+        not _is_reinvoke_target
+        and _is_outcome_route_target(agent_def, pipeline_map)
+        and OUTCOME_ROUTED_PENDING_LABEL in labels
+    )
     if _is_reinvoke_target:
         _pre_rc = _get_review_cycle(labels)
         _invocation_mode: Optional[str] = (
@@ -6395,6 +7100,8 @@ def _run_agent(
             if HUMAN_REVIEW_PENDING_LABEL in labels or _pre_rc >= 1
             else "initial"
         )
+    elif _is_outcome_route:
+        _invocation_mode = "review"
     else:
         _invocation_mode = None
 
@@ -6446,6 +7153,10 @@ def _run_agent(
     )
     if _invocation_mode is not None:
         _flow_env["AI_AGILE_INVOCATION_MODE"] = _invocation_mode
+    if _is_outcome_route and gh is not None:
+        _routing_reason = _fetch_routing_reason(gh, work_item, agent_def, pipeline_map)
+        if _routing_reason:
+            _flow_env["AI_AGILE_ROUTING_REASON"] = _routing_reason
 
     # Resolved once per run, for every invocation mode (issue #512
     # code-review): the same lookup _related_work_item_env's PR_NUMBER
@@ -7328,14 +8039,141 @@ def _finalize_run_exhaustion(
     session_id: str,
     repo: str,
     worktree: str = "",
-) -> None:
+) -> Optional[int]:
     """Apply :exhausted and emit agent.exhausted. Never varies by attempt --
     exhaustion always breaks the retry loop on the first hit (_invoke_with_retries).
 
     Salvages whatever the worktree still holds before the terminal label is
     applied (issue #445) -- the caller removes that worktree unconditionally
     right after this returns, so this is the last chance to keep it.
+
+    Path-rule supervision (issue #997): when path_rules are configured,
+    check the worktree BEFORE salvaging. A violation blocks the push and
+    ends the step :blocked instead of :exhausted; the worktree work is
+    discarded without being pushed.
     """
+    # Supervision runs before salvage so a violating worktree is never pushed.
+    _salvage_violation_count: Optional[int] = None  # None = supervision did not run
+    if agent_def.path_rules and worktree and agent_def.commit_after:
+        try:
+            _sv_branch = step_branch(agent_def, work_item) or ""
+        except ValueError:
+            _sv_branch = ""
+            log.warning(
+                "  commit-supervision: could not resolve branch for %s on #%d "
+                "-- guard did not run",
+                agent_def.agent, work_item.number,
+            )
+        if _sv_branch:
+            _sv_violations: Optional[list[str]] = _check_path_rule_violations(
+                worktree, agent_def.path_rules, f"origin/{_sv_branch}",
+            )
+            if _sv_violations is not None:
+                _salvage_violation_count = len(_sv_violations)
+        else:
+            log.warning(
+                "  commit-supervision: empty branch for %s on #%d "
+                "-- guard did not run",
+                agent_def.agent, work_item.number,
+            )
+            _sv_violations = None
+        if _sv_violations is None:
+            # git subprocess failed or branch was empty; guard could not run --
+            # block salvage (STD-ARCH-014 fail-closed)
+            log.warning(
+                "  commit-supervision: salvage guard failed for %s on #%d "
+                "-- blocking salvage push (STD-ARCH-014)",
+                agent_def.agent, work_item.number,
+            )
+            _apply_terminal_status(gh, agent_def, work_item, STATUS_BLOCKED)
+            try:
+                gh.post_comment(
+                    work_item.number,
+                    (
+                        f"<!-- ai-agile/announcement/v1 by {agent_def.agent} -->\n"
+                        f"**`{agent_def.agent}` blocked: commit supervision guard "
+                        f"failed (budget-exhausted salvage).**\n\n"
+                        "Supervision could not run (a git subprocess failed or no branch "
+                        "was available). The worktree was not pushed to preserve the "
+                        "'read'/'none' path rule guarantee (STD-ARCH-014).\n\n"
+                        "Check the orchestrator log for details. Once resolved, "
+                        "re-trigger the step."
+                    ),
+                )
+            except Exception as exc:
+                log.warning(
+                    "  could not post salvage-supervision guard-failed comment on #%d: %s",
+                    work_item.number, exc,
+                )
+            if session_id:
+                _emit_audit_event(_make_audit_event(
+                    session_id, "agent.blocked", repo,
+                    work_item=work_item, agent=agent_def.agent,
+                    outcome_status=STATUS_BLOCKED,
+                    outcome_detail="commit supervision guard failed during salvage",
+                    duration_ms=int((time.monotonic() - invoked_at) * 1000),
+                ))
+            return None  # skip salvage and :exhausted path
+        elif _sv_violations:
+            log.warning(
+                "  commit-supervision: salvage blocked for %s on #%d: %s",
+                agent_def.agent, work_item.number, ", ".join(_sv_violations),
+            )
+            _apply_terminal_status(gh, agent_def, work_item, STATUS_BLOCKED)
+            # Violation body includes paths checked for reporting (issue #998).
+            _sv_detail = (
+                "The step ran out of budget. Its uncommitted/committed work "
+                "touches path(s) protected by a `read` or `none` path rule.\n\n"
+                + _make_supervision_artefact_body(agent_def.path_rules, _sv_violations)
+                + "\n\nThe work was not pushed. Human intervention is required."
+            )
+            _sv_viol_body = (
+                "**Commit supervision blocked the salvage push -- protected path(s) modified.**\n\n"
+                + _sv_detail
+            )
+            # Post artefact listing paths checked and violations (issue #998).
+            _post_artefact_if_present(gh, agent_def, work_item, StepResult(
+                outcome=STATUS_BLOCKED,
+                summary="commit supervision: modified protected path(s) during salvage: "
+                + ", ".join(_sv_violations),
+                output=_sv_viol_body,
+            ))
+            try:
+                gh.post_comment(
+                    work_item.number,
+                    (
+                        f"<!-- ai-agile/announcement/v1 by {agent_def.agent} -->\n"
+                        f"**`{agent_def.agent}` blocked by commit supervision "
+                        f"(budget-exhausted salvage).**\n\n"
+                        + _sv_detail
+                    ),
+                )
+            except Exception as exc:
+                log.warning(
+                    "  could not post salvage-supervision blocked comment on #%d: %s",
+                    work_item.number, exc,
+                )
+            if session_id:
+                _emit_audit_event(_make_audit_event(
+                    session_id, "agent.blocked", repo,
+                    work_item=work_item, agent=agent_def.agent,
+                    outcome_status=STATUS_BLOCKED,
+                    outcome_detail=(
+                        "commit supervision blocked salvage: "
+                        + ", ".join(_sv_violations)
+                    ),
+                    duration_ms=int((time.monotonic() - invoked_at) * 1000),
+                ))
+            return len(_sv_violations)  # skip salvage and :exhausted path
+    # Supervision ran on the salvage and found nothing: report the paths checked,
+    # as the headless path does (issue #998 reporting).
+    if _salvage_violation_count == 0 and _has_supervised_rules(agent_def.path_rules):
+        _post_artefact_if_present(gh, agent_def, work_item, StepResult(
+            outcome=STATUS_COMPLETE,
+            summary="commit supervision: no violations found during salvage",
+            output="**Commit supervision**\n\n"
+            + _make_supervision_artefact_body(agent_def.path_rules, []),
+        ))
     _salvage = _salvage_exhausted_worktree(agent_def, work_item, worktree)
     _apply_exhausted(gh, agent_def, work_item, result, salvage=_salvage)
     log.error(
@@ -7354,6 +8192,7 @@ def _finalize_run_exhaustion(
             ),
             duration_ms=int((time.monotonic() - invoked_at) * 1000),
         ))
+    return _salvage_violation_count
 
 
 def _compute_human_review_override(
@@ -7469,6 +8308,8 @@ def _resolve_applied_status(
     work_item: WorkItem,
     final_status: str,
     gh: "GitHubClient",
+    *,
+    step_result: Optional["StepResult"] = None,
 ) -> str:
     """Map final_status to the status label actually applied.
 
@@ -7494,7 +8335,15 @@ def _resolve_applied_status(
     of the review_loop's target agent, no human or label involved. That
     :review is left untouched; only a step with neither a gate nor a review
     loop to clear its own :review is stranded.
+
+    Similarly, a step with declared outcome routes (issue #886) has an
+    automated resolution path via outcome-keyed routing, but only when the
+    step actually emitted a non-empty outcome_key (meaning routing will fire).
+    A step that emits :review with no outcome_key and no review_loop is still
+    demoted to :blocked -- the declared routes were not used, so there is no
+    automated resolution path for this :review.
     """
+    _outcome_key = (step_result.outcome_key if step_result is not None else "") or ""
     applied_status = final_status
     if (
         final_status == STATUS_COMPLETE
@@ -7507,6 +8356,11 @@ def _resolve_applied_status(
         final_status == STATUS_REVIEW
         and not agent_def.human_gate_label
         and not agent_def.review_loop
+        and not (
+            any("route" in e for e in agent_def.outcomes)
+            and _outcome_key
+            and not _outcome_key_is_declared_without_route(agent_def, _outcome_key)
+        )
     ):
         applied_status = STATUS_BLOCKED
         log.info(
@@ -7983,7 +8837,7 @@ def _apply_result(
     if sentinel_status:
         final_status = sentinel_status
     elif exhausted:
-        _finalize_run_exhaustion(
+        _exhaustion_violation_count = _finalize_run_exhaustion(
             agent_def, work_item, result, invoked_at, gh, session_id, repo,
             worktree=pre_agent_worktree,
         )
@@ -7991,6 +8845,7 @@ def _apply_result(
             agent_def, work_item, result,
             timestamp_start, timestamp_end, cycle_id,
             is_error_override=True,
+            violation_count=_exhaustion_violation_count,
         )
         _post_cycle_metrics(gh, repo, work_item, _metrics_record, dry_run)
         _remove_run_worktree(pre_agent_worktree)
@@ -8166,6 +9021,7 @@ def _apply_result(
     # here either way.
     _declared_outcome = step_result.outcome if step_result is not None else final_status
     _pushed: dict = {}
+    _supervision_violation_count: Optional[int] = None  # None = supervision did not run
     if _declared_outcome in (STATUS_COMPLETE, STATUS_REVIEW) and agent_def.commit_after and work_item.kind == "issue":
         _push_cwd = pre_agent_worktree or None
         _commit_fail_reason: Optional[str] = None
@@ -8175,7 +9031,142 @@ def _apply_result(
             _push_cwd, _commit_fail_reason = _interactive_push_cwd(
                 agent_def, work_item, step_result,
             )
-        if _push_cwd or performed_by != "human":
+        # Path-rule supervision (issue #997/#998): check committed and uncommitted
+        # changes against the step's path_rules before pushing. A violation
+        # on a 'read' or 'none' rule blocks the push; the step is re-invoked
+        # via its review_loop with a finding, or ended blocked when no loop
+        # is configured or the cycle cap is reached.
+        _path_violations: Optional[list[str]] = []
+        if agent_def.path_rules and _push_cwd and not _commit_fail_reason:
+            try:
+                _sv_branch = step_branch(agent_def, work_item) or ""
+            except ValueError:
+                _sv_branch = ""
+                log.warning(
+                    "  commit-supervision: could not resolve branch for %s on #%d "
+                    "-- guard did not run",
+                    agent_def.agent, work_item.number,
+                )
+            if _sv_branch:
+                _path_violations = _check_path_rule_violations(
+                    _push_cwd, agent_def.path_rules, f"origin/{_sv_branch}",
+                )
+                if _path_violations is not None:
+                    _supervision_violation_count = len(_path_violations)
+            else:
+                log.warning(
+                    "  commit-supervision: empty branch for %s on #%d "
+                    "-- guard did not run",
+                    agent_def.agent, work_item.number,
+                )
+                _path_violations = None
+        if _path_violations is None:
+            # git subprocess failed; guard could not run -- block push (STD-ARCH-014)
+            _guard_msg = (
+                f"commit supervision guard could not run for `{agent_def.agent}` "
+                f"(a git subprocess failed) -- blocking push to preserve the "
+                f"'read'/'none' path rule guarantee (STD-ARCH-014)"
+            )
+            log.warning(
+                "  commit-supervision: guard failed for %s on #%d -- blocking push",
+                agent_def.agent, work_item.number,
+            )
+            _apply_terminal_status(gh, agent_def, work_item, STATUS_BLOCKED)
+            try:
+                gh.post_comment(
+                    work_item.number,
+                    (
+                        f"<!-- ai-agile/announcement/v1 by {agent_def.agent} -->\n"
+                        f"**`{agent_def.agent}` blocked: commit supervision guard failed.**\n\n"
+                        f"{_guard_msg}\n\n"
+                        "Check the orchestrator log for the git error. Once resolved, "
+                        "re-trigger the step."
+                    ),
+                )
+            except Exception as exc:
+                log.warning(
+                    "  could not post supervision guard-failed comment on #%d: %s",
+                    work_item.number, exc,
+                )
+            _metrics_record = _build_step_metrics(
+                agent_def, work_item, result,
+                timestamp_start, timestamp_end, cycle_id,
+                is_error_override=True,
+            )
+            _post_cycle_metrics(gh, repo, work_item, _metrics_record, dry_run)
+            _remove_run_worktree(pre_agent_worktree)
+            return True
+        elif _path_violations:
+            # _viol_body lists paths checked and violations (issue #998 reporting).
+            _viol_body = (
+                "**Commit supervision blocked the push -- protected path(s) modified.**\n\n"
+                + _make_supervision_artefact_body(agent_def.path_rules, _path_violations)
+                + "\n\nFix the commit to avoid modifying these paths."
+            )
+            log.warning(
+                "  commit-supervision: %s violated protected path(s) on #%d: %s",
+                agent_def.agent, work_item.number, ", ".join(_path_violations),
+            )
+            # A loop that has used all its cycles cannot re-invoke the step again:
+            # the violation ends the step :blocked, not at :review.
+            _loop_exhausted = bool(agent_def.review_loop) and (
+                _get_review_cycle(gh.get_issue_labels(work_item.number)) + 1
+                > int(agent_def.review_loop.get("max_cycles", 3))
+            )
+            if agent_def.review_loop and not _loop_exhausted:
+                # Synthesize a :review result so _handle_review_loop fires below.
+                final_status = STATUS_REVIEW
+                step_result = StepResult(
+                    outcome=STATUS_REVIEW,
+                    summary="commit supervision: modified protected path(s): "
+                    + ", ".join(_path_violations),
+                    message="path_rules violation: "
+                    + ", ".join(_path_violations),
+                    output=_viol_body,
+                )
+                _post_artefact_if_present(gh, agent_def, work_item, step_result)
+                # Push is skipped; fall through to the normal :review path.
+            else:
+                _apply_terminal_status(gh, agent_def, work_item, STATUS_BLOCKED)
+                # Post artefact listing paths checked and violations (issue #998).
+                _post_artefact_if_present(gh, agent_def, work_item, StepResult(
+                    outcome=STATUS_BLOCKED,
+                    summary="commit supervision: modified protected path(s): "
+                    + ", ".join(_path_violations),
+                    output=_viol_body,
+                ))
+                try:
+                    gh.post_comment(
+                        work_item.number,
+                        (
+                            f"<!-- ai-agile/announcement/v1 by {agent_def.agent} -->\n"
+                            f"**`{agent_def.agent}` blocked by commit supervision.**\n\n"
+                            + _viol_body
+                            + (
+                                "\n\nThe `review_loop` has used all its cycles and the "
+                                "violation is still present."
+                                if _loop_exhausted
+                                else "\n\nNo `review_loop` is configured."
+                            )
+                            + " Human intervention is required: fix the branch, "
+                            "then re-trigger the step."
+                        ),
+                    )
+                except Exception as exc:
+                    log.warning(
+                        "  could not post supervision blocked comment on #%d: %s",
+                        work_item.number, exc,
+                    )
+                _metrics_record = _build_step_metrics(
+                    agent_def, work_item, result,
+                    timestamp_start, timestamp_end, cycle_id,
+                    is_error_override=True,
+                    violation_count=_supervision_violation_count,
+                )
+                _post_cycle_metrics(gh, repo, work_item, _metrics_record, dry_run)
+                _remove_run_worktree(pre_agent_worktree)
+                return True
+        elif _push_cwd or performed_by != "human":
             _commit_fail_reason = _push_step_branch(
                 agent_def, work_item, cwd=_push_cwd, pushed=_pushed,
             )
@@ -8194,6 +9185,15 @@ def _apply_result(
             _post_cycle_metrics(gh, repo, work_item, _metrics_record, dry_run)
             _remove_run_worktree(pre_agent_worktree)
             return True
+        # Supervision ran and found no violations: post the supervision artefact
+        # listing the paths that were checked (issue #998 reporting).
+        if _supervision_violation_count == 0 and _has_supervised_rules(agent_def.path_rules):
+            _post_artefact_if_present(gh, agent_def, work_item, StepResult(
+                outcome=STATUS_COMPLETE,
+                summary="commit supervision: no violations found",
+                output="**Commit supervision**\n\n"
+                + _make_supervision_artefact_body(agent_def.path_rules, []),
+            ))
 
     # Edge case (issue #100): pr-reviewer APPROVEs (STATUS_COMPLETE) but
     # unresolved human REQUEST_CHANGES reviews exist on the PR. Override
@@ -8215,7 +9215,7 @@ def _apply_result(
     # When an agent with a human gate completes, apply :review rather than
     # :complete so the "needs human action" state is visible consistently.
     # promote_gated_agents advances to :complete once the gate label is applied.
-    applied_status = _resolve_applied_status(agent_def, work_item, final_status, gh)
+    applied_status = _resolve_applied_status(agent_def, work_item, final_status, gh, step_result=step_result)
 
     # A decomposition step creates the epic integration branch and applies
     # epic+blocked (issue #823) before its status is committed, so a failure
@@ -8223,6 +9223,34 @@ def _apply_result(
     applied_status = _apply_epic_integration(
         gh, agent_def, work_item, step_result, repo, applied_status,
     )
+
+    # Validate outcome_key: an unknown or inapplicable key is malformed.
+    # This check runs before any terminal status or announcement is written, so a
+    # bad key fails the step without ever applying :review (the same shape as the
+    # outcome_policy check above).
+    _outcome_key_route: Optional[dict] = None
+    if step_result is not None and step_result.outcome_key and applied_status == STATUS_REVIEW:
+        _outcome_key_route = _find_route_for_outcome_key(agent_def, step_result.outcome_key)
+        if _outcome_key_route is None and not _outcome_key_is_declared_without_route(
+            agent_def, step_result.outcome_key,
+        ):
+            _ok_reason = (
+                f"result.outcome_key {step_result.outcome_key!r} does not match any "
+                f"declared route for step {agent_def.agent!r}"
+            )
+            _apply_failed(gh, agent_def, work_item, result, reason=_ok_reason)
+            log.error(
+                "  FAILED  %-38s  unknown outcome_key %r on #%d",
+                agent_def.agent, step_result.outcome_key, work_item.number,
+            )
+            _metrics_record = _build_step_metrics(
+                agent_def, work_item, result,
+                timestamp_start, timestamp_end, cycle_id,
+                is_error_override=True,
+            )
+            _post_cycle_metrics(gh, repo, work_item, _metrics_record, dry_run)
+            _remove_run_worktree(pre_agent_worktree)
+            return True
 
     _apply_terminal_status(gh, agent_def, work_item, applied_status)
 
@@ -8277,6 +9305,7 @@ def _apply_result(
     _metrics_record = _build_step_metrics(
         agent_def, work_item, result,
         timestamp_start, timestamp_end, cycle_id,
+        violation_count=_supervision_violation_count,
     )
     if _outcome_overridden:
         # issue #512 Part 2: the model's own outcome disagreed with the
@@ -8319,13 +9348,21 @@ def _apply_result(
 
     # Halt if blocked, awaiting review, or failed — stop dispatching further agents.
     if applied_status in (STATUS_BLOCKED, STATUS_REVIEW, STATUS_FAILED):
-        if applied_status == STATUS_REVIEW and agent_def.review_loop:
-            labels_refreshed = _handle_review_loop(
-                gh, agent_def, work_item, labels_refreshed, pipeline_map,
-                skip_cycle_increment=_human_review_override,
-                human_reviews=_human_review_list if _human_review_override else None,
-            )
-            work_item.labels = labels_refreshed
+        if applied_status == STATUS_REVIEW:
+            if _outcome_key_route is not None and step_result is not None:
+                # Outcome-keyed routing: route to the declared earlier step.
+                labels_refreshed = _handle_outcome_route(
+                    gh, agent_def, work_item, labels_refreshed, pipeline_map,
+                    _outcome_key_route, step_result.outcome_key, step_result.summary,
+                )
+                work_item.labels = labels_refreshed
+            elif agent_def.review_loop:
+                labels_refreshed = _handle_review_loop(
+                    gh, agent_def, work_item, labels_refreshed, pipeline_map,
+                    skip_cycle_increment=_human_review_override,
+                    human_reviews=_human_review_list if _human_review_override else None,
+                )
+                work_item.labels = labels_refreshed
         _remove_run_worktree(pre_agent_worktree)
         return True
 
@@ -8535,6 +9572,90 @@ def process_work_item(
             break
         if not should_run:
             continue
+
+        # Evaluate skip_if before running the step (issue #955, #956). Not on
+        # --interactive-result: the operator already ran the step, and the
+        # resolve-only phase evaluated skip_if before prompting.
+        if dry_run and agent_def.skip_if:
+            log.info(
+                "DRY-RUN: %s declares skip_if; not evaluated in dry-run mode, "
+                "so this preview may show a step that a real run would skip",
+                agent_def.agent,
+            )
+        if not dry_run and agent_def.skip_if and not interactive_result:
+            _skip_verdict, _skip_reason = _evaluate_skip_if(
+                agent_def, work_item, repo, gh,
+            )
+            if _skip_verdict == "skip":
+                log.info(
+                    "  SKIP    %-38s  [skip_if exited 0: %s]",
+                    agent_def.agent, _skip_reason or "(no reason)",
+                )
+                _apply_terminal_status(gh, agent_def, work_item, STATUS_SKIPPED)
+                # Use the standard artefact marker so P-11 re-run detection finds this
+                # comment as the agent's prior artefact and can head the next run "(Re-run)".
+                # The agent did not execute, but the skip record IS its artefact for this cycle.
+                _skip_prior_marker = f"<!-- ai-agile/artefact/v1 by {agent_def.agent}"
+                try:
+                    _skip_prior_rerun = any(
+                        b.startswith(_skip_prior_marker)
+                        for b in gh.list_comment_bodies(work_item.number)
+                    )
+                except Exception as _chk_exc:
+                    log.warning(
+                        "  could not check for a prior skip artefact on #%d: %s -- rendering as a first run",
+                        work_item.number, _chk_exc,
+                    )
+                    _skip_prior_rerun = False
+                _skip_body = (
+                    ("(Re-run)\n\n" if _skip_prior_rerun else "")
+                    + f"<!-- ai-agile/artefact/v1 by {agent_def.agent} -->\n\n"
+                    f"Step skipped by skip_if evaluation.\n\n"
+                    + (f"Reason: {_skip_reason}" if _skip_reason else "No reason provided.")
+                )
+                try:
+                    gh.post_comment(work_item.number, _skip_body)
+                except Exception as _post_exc:
+                    log.warning(
+                        "  could not post skip artefact for %s on #%d: %s",
+                        agent_def.agent, work_item.number, _post_exc,
+                    )
+                work_item.labels = gh.get_issue_labels(work_item.number)
+                labels = normalize_skipped_labels(work_item.labels, pipeline_map)
+                triggered += 1
+                continue
+            elif _skip_verdict == "blocked":
+                log.warning(
+                    "  BLOCKED %-38s  [skip_if: %s]",
+                    agent_def.agent, _skip_reason,
+                )
+                _apply_terminal_status(gh, agent_def, work_item, STATUS_BLOCKED)
+                _blocked_prior_marker = f"<!-- ai-agile/artefact/v1 by {agent_def.agent}"
+                try:
+                    _blocked_prior_rerun = any(
+                        b.startswith(_blocked_prior_marker)
+                        for b in gh.list_comment_bodies(work_item.number)
+                    )
+                except Exception as _chk_exc:
+                    log.warning(
+                        "  could not check for a prior blocked artefact on #%d: %s -- rendering as a first run",
+                        work_item.number, _chk_exc,
+                    )
+                    _blocked_prior_rerun = False
+                _blocked_body = (
+                    ("(Re-run)\n\n" if _blocked_prior_rerun else "")
+                    + f"<!-- ai-agile/artefact/v1 by {agent_def.agent} -->\n\n"
+                    f"**`{agent_def.agent}` blocked** by skip_if evaluation: {_skip_reason}"
+                )
+                try:
+                    gh.post_comment(work_item.number, _blocked_body)
+                except Exception as _post_exc:
+                    log.warning(
+                        "  could not post skip blocked comment for %s on #%d: %s",
+                        agent_def.agent, work_item.number, _post_exc,
+                    )
+                break
+            # verdict == "run": fall through to the normal _run_agent path.
 
         _cycle_id = str(uuid.uuid4())
         _timestamp_start = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -9101,6 +10222,37 @@ def _run_print_prompt(args) -> None:
             work_item.number, work_item.kind,
         )
 
+    # Evaluate skip_if before printing the step prompt (issue #956).
+    # This is resolve-only mode, so no GitHub labels or comments are written here.
+    # skip_if is not re-evaluated on --interactive-result: the operator already ran
+    # the step, so this resolve-only evaluation is the authoritative one.
+    if agent_def.skip_if:
+        _pp_verdict, _pp_reason = _evaluate_skip_if(agent_def, work_item, args.repo, gh)
+        if _pp_verdict == "skip":
+            log.info(
+                "  SKIP    %-38s  [skip_if exited 0: %s]",
+                agent_name, _pp_reason or "(no reason)",
+            )
+            # Compute session_id and scratch path so the caller's env extraction
+            # works without conditionals (issue #956). The scratch directory is
+            # set up and torn down by the caller but never used.
+            _skip_session_id = _compute_agent_session_id(agent_def, work_item, args.repo)
+            print(json.dumps({
+                "agent": agent_name,
+                "skipped": True,
+                "skip_reason": _pp_reason or "",
+                "session_id": _skip_session_id,
+                "env": {"AI_AGILE_SCRATCH": _scratch_path(_skip_session_id)},
+            }, indent=2))
+            return
+        elif _pp_verdict == "blocked":
+            log.error(
+                "  BLOCKED %-38s  [skip_if: %s]",
+                agent_name, _pp_reason,
+            )
+            sys.exit(1)
+        # verdict == "run": fall through to normal prompt resolution.
+
     resolved = _resolve_agent_invocation(
         agent_def, work_item, args.repo, default_extra_tools=default_extra_tools,
     )
@@ -9117,16 +10269,12 @@ def _run_print_prompt(args) -> None:
             **_related_work_item_env(gh, agent_def, work_item),
         },
     )
-    for _key, _value in agent_def.parameters.items():
-        env.setdefault(_key, _value)
     env["AI_AGILE_EXECUTION_MODE"] = "interactive"
 
     # Export only the named keys -- see PRINT_PROMPT_ENV_KEYS. The names of the
     # keys left out are still reported so a consumer can tell the difference
     # between "not needed" and "not shown"; only their values are withheld.
-    printable_env = {
-        k: env[k] for k in (*PRINT_PROMPT_ENV_KEYS, *agent_def.parameters) if k in env
-    }
+    printable_env = {k: env[k] for k in PRINT_PROMPT_ENV_KEYS if k in env}
     omitted = sorted(k for k in env if k not in printable_env)
 
     output = {

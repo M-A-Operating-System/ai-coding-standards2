@@ -85,8 +85,8 @@ class TestTwoPhaseChain:
     def test_test_writer_parameters_are_parsed(self):
         a = _agents_by_name()
         assert a["03_execute/test-writer"].parameters == {
-            "TARGET": "python",
-            "GENERATOR": "scripts/generate_steps.py",
+            "target": "python",
+            "generator": "scripts/generate_steps.py",
         }
 
     def test_new_steps_are_scripts_pointing_at_real_files(self):

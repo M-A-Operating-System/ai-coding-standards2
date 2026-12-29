@@ -38,8 +38,8 @@ be clean when you return.
 
 | Variable | Meaning |
 |---|---|
-| `TARGET` | Target name from the step's `parameters` (e.g. `python`) |
-| `GENERATOR` | Repo-relative generator path from the step's `parameters` (e.g. `scripts/generate_steps.py`) |
+| `AI_AGILE_PARAM_TARGET` | Target name from the step's `parameters` (e.g. `python`) |
+| `AI_AGILE_PARAM_GENERATOR` | Repo-relative generator path from the step's `parameters` (e.g. `scripts/generate_steps.py`) |
 | `REPO` | `owner/name` of the consuming repository |
 | `ISSUE_NUMBER` | The issue this run is for |
 | `AI_AGILE_ROOT` | Absolute path to the repository root |
@@ -50,15 +50,19 @@ be clean when you return.
 
 ## Step 1 -- Verify required parameters
 
-Check that `TARGET` and `GENERATOR` are set and non-empty. Both come from the
-`parameters` block of this step in `pipeline.json`; the orchestrator passes
-them as environment variables. If either is missing or empty, write
-`outcome: "blocked"` with a message that names the specific missing parameter
-and its key in `pipeline.json`, then stop.
+Find the `AI_AGILE_PARAM_TARGET` and `AI_AGILE_PARAM_GENERATOR` lines in the
+Runtime context block of this prompt. Both come from the `parameters` block of
+this step in `pipeline.json` (keys `target` and `generator`). If either line is
+missing or its value is empty, write `outcome: "blocked"` with a message that
+names the specific missing parameter and its key in `pipeline.json`, then stop.
+
+Otherwise set two shell variables from those values, and use them in the
+commands below (each command runs in its own shell, so repeat the assignment
+at the top of any command that uses them):
 
 ```bash
-: "${TARGET:?TARGET must be set -- add parameters.TARGET to the test-writer step in pipeline.json}"
-: "${GENERATOR:?GENERATOR must be set -- add parameters.GENERATOR to the test-writer step in pipeline.json}"
+TARGET="<value of AI_AGILE_PARAM_TARGET>"
+GENERATOR="<value of AI_AGILE_PARAM_GENERATOR>"
 ```
 
 If the generator script is not on disk at `$AI_AGILE_ROOT/$GENERATOR`, write

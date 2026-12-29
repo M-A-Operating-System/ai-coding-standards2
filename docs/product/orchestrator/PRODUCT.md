@@ -526,7 +526,18 @@ step's effective permission is exactly the global set plus its own
 `extra_allowedTools`, less anything the effective deny list refuses. The
 same two-level shape applies to `deniedTools`: `defaults.deniedTools` plus
 the step's own `deniedTools` form the effective deny list; deny takes
-precedence over allow; a step cannot remove a default deny rule. Budgets
+precedence over allow; a step cannot remove a default deny rule. A third
+source is added at step execution time: when a step has effective
+`path_rules`, the orchestrator injects tool deny patterns for each governed
+glob — editing and writing patterns for a `read` rule, reading and searching
+patterns as well for a `none` rule. Steps with no `path_rules` are
+unaffected. This injection is best-effort: it matches the command as written
+and does not inspect commands executed through an interpreter wrapper (see
+the prompt body section below). The authoritative path-rule enforcement
+runs after the step returns: before pushing, the orchestrator evaluates
+the net diff of the step's commits and worktree against its effective
+`path_rules`; a net non-zero change on a `read` or `none` path blocks
+the push (see [What lands in git](#what-lands-in-git)). Budgets
 follow the same shape:
 declared once in `pipeline.json`'s top-level `budgets`, overridable per
 step where a step genuinely differs, one wall independent of the other.
@@ -689,6 +700,19 @@ testable in isolation and portable between the two modes.
 | `SUB_ITEM_NUMBER` (when applicable) | Which piece of the item this invocation covers, for a step invoked once per sub-issue |
 | `SESSION_ID`, `SESSION_SCOPE` | Which run this is, and how far it persists |
 | `AI_AGILE_SCRATCH` | Where working files go |
+| `AI_AGILE_PARAM_<KEY>` (when applicable) | One variable per declared parameter, key upper-cased; the `AI_AGILE_PARAM_` prefix is reserved and any variable with that prefix inherited from the orchestrator's environment is stripped unless the step explicitly declares the parameter. For script steps: injected as environment variables. For agent steps: each declared parameter also appears as a line of the form `AI_AGILE_PARAM_KEY=value` in the Runtime context block of the prompt |
+
+A step, or `defaults`, may declare `parameters`: an object of configuration
+values the orchestrator passes to the step and gives no meaning. Keys match
+`^[a-z][a-z0-9_]*$` and values are strings, numbers or booleans; nested
+objects and arrays are rejected, and so is a key that contains `token`,
+`secret`, `password` or `key` as a whole word segment, because values are
+stored in the pipeline file in plain text. A step's own value overrides
+`defaults.parameters` for the same key. Script steps receive each parameter
+as `AI_AGILE_PARAM_` followed by the upper-cased key; agent steps receive
+the same parameters as `AI_AGILE_PARAM_KEY=value` lines in the Runtime context block of
+the prompt, and `--print-prompt` shows them. The `AI_AGILE_PARAM_` prefix
+is reserved: the orchestrator sets no other variable under it.
 
 `SESSION_ID` is derived from a token pattern declared on the step
 (`session.id_pattern`); the available tokens and retry-suffix behaviour
@@ -796,18 +820,20 @@ keeping those two things apart.
 
 Routing, state, sequencing and permission are computed by code from
 `pipeline.json` and the labels. Nothing an agent says influences what
-runs next, beyond the single terminal status it returns from a fixed
-set. Each agent is a black box: the orchestrator supplies a defined
-input, waits, and reads a defined output, without inspecting how the
-agent reached it. This is what makes agents replaceable — a step can be
-re-prompted, re-modelled, or reimplemented as a script without anything
-else changing.
+runs next, beyond the terminal status it returns from a fixed set and
+any `outcome_key` it declares — which can only select among routes
+already declared for that step in `pipeline.json`. Each agent is a black
+box: the orchestrator supplies a defined input, waits, and reads a
+defined output, without inspecting how the agent reached it. This is
+what makes agents replaceable — a step can be re-prompted, re-modelled,
+or reimplemented as a script without anything else changing.
 
-Because an agent's only influence on control flow is one status value, a
-bad run costs one step and is visible on the issue. It cannot corrupt
-the state machine, skip a gate, or change what happens next. That
-containment is only real if the boundary is precise, which is what the
-step contract states.
+Because an agent's influence on control flow is bounded by its declared
+result — a status from a fixed set, and optionally a key selecting among
+declared routes — a bad run costs one step and is visible on the issue.
+It cannot corrupt the state machine, skip a gate, or change what happens
+next. That containment is only real if the boundary is precise, which is
+what the step contract states.
 
 ### An agent's activity lives in one prompt file
 
@@ -879,9 +905,16 @@ deny pattern and an allow pattern is refused. The deny list is matched
 against the command string as written — a command reached through an
 interpreter wrapper (e.g. `bash -c '...'`) is seen by the matcher as
 the wrapper invocation, not its payload, so a deny rule for the inner
-command does not fire. What actually prevents a disallowed operation
-is the environment: for git pushes, the absent credential (see "What
-lands in git" below).
+command does not fire. This applies equally to deny patterns injected
+from `path_rules`: a Bash command that reads or writes a governed path
+through an interpreter wrapper bypasses the path deny patterns. Path
+entitlement enforcement is therefore best-effort at the tool layer: a
+command reaching a governed path through an interpreter wrapper is not
+caught. The authoritative check runs after the step returns: before the
+orchestrator pushes, it evaluates the net diff of the step's commits and
+worktree against its effective `path_rules`, and blocks the push on a net
+non-zero change on a `read` or `none` path (see [What lands in
+git](#what-lands-in-git)).
 
 The body is seven required sections, in order:
 
@@ -944,6 +977,7 @@ has to parse back out.
 | Its output | Whatever the step produces — a review, a classification, a plan. Returned, not posted |
 | Its files, in the repository or scratch | Real work in the tree, working files in scratch. Nothing anywhere else |
 | Label changes it's requesting, if any | Which labels to add or remove, and on which issue — defaults to the item itself when the issue is omitted. Never applied directly; the orchestrator checks each request against the step's declared `allowed_labels` and applies only what clears, silently dropping the rest |
+| An `outcome_key`, when routing | Optional. When `outcome` is `review` and the key matches a route declared for that step in `pipeline.json`, the orchestrator routes to the target step: clears the routing step's label, clears `also_clear` steps' complete and gate labels, applies `{target}:requested`, and posts an artefact comment. The target runs with `AI_AGILE_INVOCATION_MODE=review`. An unknown key is malformed; a key on a `blocked` result is malformed |
 
 No result is a failure. A step that returns nothing has not returned a
 value, and nothing is inferred from a clean exit. The orchestrator
@@ -1050,6 +1084,22 @@ shared store. The orchestrator pushes the branch after the step returns.
 If the step never returns, the branch is still ahead of its remote, and a
 later tick pushes it — recovering by reading what is actually there
 rather than what a record claims.
+
+**Commit supervision enforces `path_rules` at the push boundary.** When a
+step has effective `path_rules`, the orchestrator inspects the net diff of
+all commits and any uncommitted worktree changes against those rules before
+the branch is pushed. A net non-zero change on a `read` or `none` path
+blocks the push: if the step has a `review_loop`, it is re-invoked with a
+finding that names each violating path; if no loop exists or the cycle cap
+is reached, the outcome is set to blocked. A net-zero change — a violation
+followed by a full revert — passes. Uncommitted worktree changes on a
+protected path are caught the same way. Supervision runs in all three
+execution paths — the headless result-application path, the
+`--interactive-result` path, and the salvage exhaustion path — so the
+outcome for the same violation is consistent regardless of how the
+orchestrator was invoked. The step artefact comment lists the paths checked
+and any violating paths; the step record carries a violation count. Steps
+with no `path_rules` are not supervised and push normally.
 
 **Exhaustion is the case where there is no later tick to rely on.** A
 step killed at its budget ceiling never writes a result, so nothing
@@ -1165,23 +1215,39 @@ happened. The attempt is still recorded — time passed and budget may
 have been spent — so a person reading the trail finds evidence, not
 silence.
 
-Three more states exist because a person put them there directly, not
-because a run produced them:
+Two more states advance the pipeline outside the automatic run-and-record
+sequence:
 
 | Status | Set by | Means |
 |---|---|---|
-| `requested` | a person | Run this step on this item now, whatever its normal trigger would say |
+| `requested` | a person, or the orchestrator on a route | Run this step on this item now, whatever its normal trigger would say. When the orchestrator sets it, it is the target of an `outcome_key` route being re-invoked |
 | `approved` | a person | The gate is crossed. This is the record of a human decision (MI-7) |
-| `skipped` | a person | This step does not apply to this item, and I am accountable for that |
+
+`skipped` has two sources. A person sets it directly — meaning "this
+step does not apply to this item, and I am accountable for that." The
+orchestrator sets it when the step declares `skip_if` and the evaluation
+script exits 0; the script's last output line is recorded as the reason
+in an artefact comment. `skip_if` is evaluated in both headless and
+interactive mode: when the script exits 0 the step is skipped
+automatically and the reason is printed; when it exits 1 the step runs
+normally; any other exit code, a timeout, or a missing script blocks the
+step. This differs from `exclude_labels`, which is a static, label-based
+exclusion checked before the step is ever considered eligible —
+`skip_if` is a runtime check on conditions that can only be known at the
+moment the step would run, and it applies to steps run for an issue: a step
+run for a pull request that declares `skip_if` is blocked, not evaluated. In either case a step that declares
+`human_gate_after` does not wait for its gate label; the pipeline
+advances without manual intervention.
 
 `skipped` is terminal and counts as `complete` when the orchestrator
 resolves what may run next, releasing everything downstream without
 pretending work was done.
 
 Together with `:wip`, these are the nine states a step can be in: five
-are the machine's account of a run, three are a person's instruction to
-the machine, and `:wip` is the mutex, present only while a step is
-actually running.
+are the machine's account of a run, two are a person's direct instruction
+to the machine, one (`skipped`) is set either by a person or by the
+orchestrator evaluating a `skip_if` condition, and `:wip` is the mutex,
+present only while a step is actually running.
 
 Two of the four return-obligations below are enforced structurally —
 `exhausted` exists as its own outcome, and the result format requires
@@ -1241,6 +1307,31 @@ review. Nothing records a disposition, so a round in which nothing was
 addressed reads exactly like one in which everything was disputed.
 Giving findings durable identity, and requiring each to be disposed of
 explicitly, is unfinished target-state work.
+
+A step may also signal targeted routing directly by returning an
+`outcome_key` with its `review` result. When the key matches a route
+declared on that step in `pipeline.json`, the orchestrator applies the
+route immediately — clearing the routing step's label, clearing any
+`also_clear` steps' complete and gate labels, applying
+`{target}:requested`, and posting an artefact comment whose heading
+names the key and routing step. The target runs in `review` mode
+(`AI_AGILE_INVOCATION_MODE=review`) with the routing reason in its
+prompt. This is a step-initiated route, distinct from the automatic
+round counting that `review_loop` applies when no key is returned. A
+key with no matching declared route is malformed; `outcome_key` on a
+`blocked` result is malformed.
+
+Routing by outcome carries its own governance limits. A route entry may
+declare `max_cycles`: when a `(step, key)` pair has been routed that
+many times in the current flow run, the next evaluation halts instead
+of routing — the routing step remains at `:review` with a comment
+naming the route key and cycle count, which a person can clear. A flow
+may also declare a `route_budget`: when the total number of route
+transitions taken in the current flow run reaches that budget, the
+routing step is left at `:review` with a comment stating the budget was
+spent. Both limits reuse the same `:review`-and-comment mechanism the
+`review_loop` round cap uses, so clearing either is the same operation
+as clearing any other halted routing step.
 
 ### What a step must never do
 
@@ -1918,6 +2009,7 @@ command spawns steps that are themselves `headless` regardless.
 | How you address the pipeline | Labels and comments on the issue | The same, or in your own words to the chat-AI, which writes them for you | Only the channel differs; what lands on the issue is identical |
 | Who writes a gate label | Only the person, from their own account | The orchestrator, on a confirmation the driver relays | The decision is the person's either way; only the evidence available to show it differs (MI-7) |
 | Whether the emergency stop applies | Blocks steps at or below the active stop level before they are invoked (a marker with no `level` field defaults to level 3, blocking all steps) | Logged, and the run proceeds | A person driving one issue by hand is not unattended, and stopping them too would remove the means of investigating whatever caused the stop |
+| Whether `skip_if` is evaluated | Evaluated before each eligible step that declares it; a script exiting 0 marks the step skipped, exiting 1 runs it normally, any other exit code or timeout or missing script blocks the step | Evaluated before each eligible step that declares it, with the same exit-status contract; the skip reason is printed and the step is not executed — the operator is not prompted | The skip reason is recorded either way; a person who wants to override can apply `{step}:skipped` directly |
 | How many items advance at once | Several, where their components do not overlap — one run working through them in turn | Several, where their components do not overlap — one instance per item, each started by a person | The invariant is identical; only the shape differs |
 
 Everything else is governed by the promises above and must be

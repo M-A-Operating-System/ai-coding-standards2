@@ -39,6 +39,7 @@ OUT_DIR = REPO_ROOT / "docs" / "product" / "orchestrator" / "generated"
 sys.path.insert(0, str(PIPELINE_DIR))
 from entitlement_groups import resolve_group as _resolve_group_entry
 from entitlement_groups import resolve_pattern_groups as _resolve_pattern_groups
+from validate import merge_parameters as _merge_parameters
 
 BANNER = (
     "<!-- GENERATED FILE -- DO NOT EDIT.\n"
@@ -200,6 +201,23 @@ def render_steps(pipeline):
                 f"| `{step['agent']}` | {_cell(step.get('exclude_classifications'))} "
                 f"| {_cell(step.get('exclude_labels'))} | {_cell(step.get('max_retries'))} |"
             )
+
+        param_steps = [
+            (s, merged)
+            for s in flow_steps
+            for merged in [_merge_parameters(pipeline, s)]
+            if merged
+        ]
+        if param_steps:
+            lines += ["", "### Parameters", ""]
+            lines += [
+                "| Step | Parameters |",
+                "|---|---|",
+            ]
+            for step, merged in param_steps:
+                lines.append(
+                    f"| `{step['agent']}` | {_cell(merged)} |"
+                )
 
         lines += ["", "### Entitled activities", ""]
         lines += [

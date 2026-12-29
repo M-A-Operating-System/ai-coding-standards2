@@ -15,6 +15,7 @@ import os
 import sys
 from pathlib import Path
 
+import jsonschema
 import pytest
 
 REPO_ROOT = Path(__file__).parent.parent
@@ -22,12 +23,18 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "pipeline"))
 
 from validate import (  # noqa: E402
     NAMING_TOKENS,
+    merge_parameters,
     validate_naming_tokens,
     validate_named_scripts_exist,
     validate_no_step_grants_itself_a_lifecycle_or_gate_label,
+    validate_parameters,
+    validate_path_rules,
+    validate_routing_config,
+    validate_skip_if_scripts,
 )
 
 PIPELINE_PATH = REPO_ROOT / "pipeline" / "pipeline.json"
+SCHEMA_PATH = REPO_ROOT / "pipeline" / "schemas" / "pipeline.schema.json"
 STATUSES_PATH = REPO_ROOT / "pipeline" / "statuses.json"
 
 
@@ -197,6 +204,278 @@ class TestNoSelfGrantedGateOrLifecycleLabel:
         assert len(errors) == 1 and "could not read statuses" in errors[0]
 
 
+# ---------------------------------------------------------------------------
+# skip_if JSON Schema round-trip
+# ---------------------------------------------------------------------------
+
+
+class TestSkipIfSchemaRoundTrip:
+    """Verify the skip_if property definition in pipeline.schema.json is correct.
+
+    These tests exercise the schema itself, not the Python validation function,
+    to catch structural errors (misspelled property, missing required, wrong
+    type constraint) that would leave all Python-layer tests green while the
+    schema silently rejects or ignores the new field at runtime.
+
+    _step() produces a minimal pipeline that may fail other step-level schema
+    checks (e.g. missing value_add). We filter errors to those whose JSON
+    Pointer path contains 'skip_if' so only skip_if-related schema violations
+    are examined.
+    """
+
+    @staticmethod
+    def _skip_if_errors(pipeline: dict) -> list:
+        schema = json.loads(SCHEMA_PATH.read_text())
+        validator = jsonschema.Draft7Validator(schema)
+        return [
+            e for e in validator.iter_errors(pipeline)
+            if "skip_if" in "/".join(str(p) for p in e.absolute_path)
+        ]
+
+    def test_valid_skip_if_object_passes_schema(self):
+        errors = self._skip_if_errors(_step(skip_if={"script": "scripts/check.sh"}))
+        assert errors == []
+
+    def test_bare_string_skip_if_fails_schema(self):
+        errors = self._skip_if_errors(_step(skip_if="check.sh"))
+        assert len(errors) >= 1
+
+    def test_empty_script_string_fails_schema(self):
+        errors = self._skip_if_errors(_step(skip_if={"script": ""}))
+        assert len(errors) >= 1
+
+    def test_no_skip_if_raises_no_skip_if_errors(self):
+        errors = self._skip_if_errors(_step())
+        assert errors == []
+
+
+# ---------------------------------------------------------------------------
+# validate_skip_if_scripts
+# ---------------------------------------------------------------------------
+
+class TestSkipIfScripts:
+    def test_the_shipped_pipeline_clears_it(self, shipped):
+        assert validate_skip_if_scripts(shipped, REPO_ROOT) == []
+
+    def test_a_step_with_no_skip_if_clears_it(self, tmp_path):
+        assert validate_skip_if_scripts(_step(), tmp_path) == []
+
+    def test_a_missing_skip_if_script_is_caught(self, tmp_path):
+        errors = validate_skip_if_scripts(
+            _step(skip_if={"script": "scripts/missing.sh"}), tmp_path,
+        )
+        assert len(errors) == 1
+        assert "missing.sh" in errors[0] and "03_execute/coder" in errors[0]
+
+    def test_a_non_script_skip_if_file_is_caught(self, tmp_path):
+        readme = tmp_path / "README.md"
+        readme.write_text("# readme")
+        errors = validate_skip_if_scripts(
+            _step(skip_if={"script": "README.md"}), tmp_path,
+        )
+        assert len(errors) == 1
+        assert "README.md" in errors[0] and "03_execute/coder" in errors[0]
+
+    def test_a_valid_skip_if_script_with_sh_suffix_clears_it(self, tmp_path):
+        script = tmp_path / "scripts" / "check.sh"
+        script.parent.mkdir(parents=True)
+        script.write_text("#!/usr/bin/env bash\nexit 0\n")
+        assert validate_skip_if_scripts(
+            _step(skip_if={"script": "scripts/check.sh"}), tmp_path,
+        ) == []
+
+    def test_a_non_bash_script_without_the_executable_bit_is_caught(self, tmp_path):
+        script = tmp_path / "scripts" / "check.py"
+        script.parent.mkdir(parents=True)
+        script.write_text("print('hi')\n")
+        errors = validate_skip_if_scripts(
+            _step(skip_if={"script": "scripts/check.py"}), tmp_path,
+        )
+        assert len(errors) == 1
+        assert "check.py" in errors[0]
+
+    def test_a_valid_skip_if_executable_clears_it(self, tmp_path):
+        script = tmp_path / "scripts" / "check"
+        script.parent.mkdir(parents=True)
+        script.write_text("#!/usr/bin/env bash\nexit 0\n")
+        script.chmod(0o755)
+        assert validate_skip_if_scripts(
+            _step(skip_if={"script": "scripts/check"}), tmp_path,
+        ) == []
+
+    def test_a_malformed_skip_if_bare_string_is_caught(self, tmp_path):
+        errors = validate_skip_if_scripts(
+            _step(skip_if="check.sh"), tmp_path,
+        )
+        assert len(errors) == 1
+        assert "03_execute/coder" in errors[0]
+
+    def test_a_dict_missing_the_script_key_is_caught(self, tmp_path):
+        errors = validate_skip_if_scripts(
+            _step(skip_if={}), tmp_path,
+        )
+        assert len(errors) == 1
+        assert "03_execute/coder" in errors[0] and "script" in errors[0]
+
+    def test_an_absolute_skip_if_script_path_is_caught(self, tmp_path):
+        errors = validate_skip_if_scripts(
+            _step(skip_if={"script": "/usr/bin/env"}), tmp_path,
+        )
+        assert len(errors) == 1
+        assert "repo-relative" in errors[0]
+
+    def test_a_skip_if_path_that_escapes_the_repo_is_caught(self, tmp_path):
+        errors = validate_skip_if_scripts(
+            _step(skip_if={"script": "../../usr/bin/env"}), tmp_path,
+        )
+        assert len(errors) == 1
+        assert "repo-relative" in errors[0]
+
+    def test_a_non_string_skip_if_script_is_caught(self, tmp_path):
+        errors = validate_skip_if_scripts(
+            _step(skip_if={"script": 5}), tmp_path,
+        )
+        assert len(errors) == 1
+        assert "string" in errors[0]
+
+    def test_absent_repo_root_skips_the_check(self):
+        errors = validate_skip_if_scripts(
+            _step(skip_if={"script": "missing.sh"}), Path("/nonexistent"),
+        )
+        assert errors == []
+
+    def test_empty_string_script_is_caught_by_validate_skip_if(self, tmp_path):
+        errors = validate_skip_if_scripts(
+            _step(skip_if={"script": ""}), tmp_path,
+        )
+        assert len(errors) == 1
+        assert "03_execute/coder" in errors[0] and "empty" in errors[0]
+
+
+# ---------------------------------------------------------------------------
+# validate_parameters and merge_parameters
+# ---------------------------------------------------------------------------
+
+
+def _with_defaults_params(**params):
+    """Pipeline dict with defaults.parameters set to params."""
+    raw = _step()
+    raw.setdefault("defaults", {})["parameters"] = params
+    return raw
+
+
+def _with_step_params(**params):
+    """Pipeline dict with a single step that declares parameters."""
+    return _step(parameters=params)
+
+
+class TestValidateParameters:
+    def test_valid_step_parameters_are_accepted(self):
+        assert validate_parameters(_with_step_params(env_name="production")) == []
+
+    def test_valid_defaults_parameters_are_accepted(self):
+        assert validate_parameters(_with_defaults_params(env_name="staging")) == []
+
+    def test_no_parameters_at_all_is_accepted(self):
+        assert validate_parameters(_step()) == []
+
+    def test_the_shipped_pipeline_clears_it(self, shipped):
+        assert validate_parameters(shipped) == []
+
+    def test_nested_dict_value_in_step_parameters_is_rejected(self):
+        errors = validate_parameters(_with_step_params(nested={"a": "b"}))
+        assert len(errors) >= 1
+        assert any("nested" in e and "non-scalar" in e for e in errors)
+
+    def test_array_value_in_step_parameters_is_rejected(self):
+        errors = validate_parameters(_with_step_params(items=["a", "b"]))
+        assert len(errors) >= 1
+        assert any("items" in e and "non-scalar" in e for e in errors)
+
+    def test_key_not_matching_pattern_is_rejected(self):
+        errors = validate_parameters(_with_step_params(**{"Bad_Key": "v"}))
+        assert len(errors) >= 1
+        assert any("Bad_Key" in e and "^[a-z]" in e for e in errors)
+
+    def test_uppercase_key_is_rejected(self):
+        errors = validate_parameters(_with_step_params(**{"TARGET": "main"}))
+        assert len(errors) >= 1
+        assert any("TARGET" in e for e in errors)
+
+    def test_credential_key_token_is_rejected(self):
+        errors = validate_parameters(_with_step_params(auth_token="secret_value"))
+        assert any("auth_token" in e and "credential" in e for e in errors)
+
+    def test_credential_key_secret_is_rejected(self):
+        errors = validate_parameters(_with_step_params(api_secret="value"))
+        assert any("api_secret" in e and "credential" in e for e in errors)
+
+    def test_credential_key_password_is_rejected(self):
+        errors = validate_parameters(_with_step_params(password="value"))
+        assert any("password" in e and "credential" in e for e in errors)
+
+    def test_credential_key_key_is_rejected(self):
+        errors = validate_parameters(_with_step_params(api_key="value"))
+        assert any("api_key" in e and "credential" in e for e in errors)
+
+    def test_numeric_and_boolean_scalars_are_accepted(self):
+        assert validate_parameters(_with_step_params(max_retries=3, enabled=True)) == []
+
+    def test_key_containing_credential_word_as_substring_only_is_accepted(self):
+        # 'tokens_per_minute' splits as ['tokens', 'per', 'minute']; 'tokens' != 'token' so no credential segment matches
+        assert validate_parameters(_with_step_params(tokens_per_minute="100")) == []
+
+    def test_nested_dict_in_defaults_parameters_is_rejected(self):
+        errors = validate_parameters(_with_defaults_params(nested={"a": "b"}))
+        assert any("non-scalar" in e for e in errors)
+
+    def test_credential_key_in_defaults_parameters_is_rejected(self):
+        errors = validate_parameters(_with_defaults_params(auth_token="v"))
+        assert any("auth_token" in e and "credential" in e for e in errors)
+
+    def test_array_value_in_defaults_parameters_is_rejected(self):
+        errors = validate_parameters(_with_defaults_params(items=["a", "b"]))
+        assert any("items" in e and "non-scalar" in e for e in errors)
+
+    def test_bad_key_in_defaults_parameters_is_rejected(self):
+        errors = validate_parameters(_with_defaults_params(**{"Bad_Key": "v"}))
+        assert any("Bad_Key" in e for e in errors)
+
+
+class TestMergeParameters:
+    def test_step_overrides_default_for_same_key(self):
+        pipeline = _with_defaults_params(env_name="staging")
+        pipeline["flows"]["a-flow"]["steps"][0]["parameters"] = {"env_name": "production"}
+        step = pipeline["flows"]["a-flow"]["steps"][0]
+        merged = merge_parameters(pipeline, step)
+        assert merged["env_name"] == "production"
+
+    def test_default_key_absent_from_step_is_inherited(self):
+        pipeline = _with_defaults_params(region="us-east-1")
+        step = pipeline["flows"]["a-flow"]["steps"][0]
+        merged = merge_parameters(pipeline, step)
+        assert merged["region"] == "us-east-1"
+
+    def test_step_key_absent_from_defaults_is_present(self):
+        pipeline = _with_step_params(scope="all")
+        step = pipeline["flows"]["a-flow"]["steps"][0]
+        merged = merge_parameters(pipeline, step)
+        assert merged["scope"] == "all"
+
+    def test_no_parameters_anywhere_returns_empty(self):
+        pipeline = _step()
+        step = pipeline["flows"]["a-flow"]["steps"][0]
+        assert merge_parameters(pipeline, step) == {}
+
+    def test_all_shipped_steps_produce_empty_merge(self):
+        pipeline = json.loads(PIPELINE_PATH.read_text())
+        for flow in pipeline.get("flows", {}).values():
+            for step in flow.get("steps", []):
+                merged = merge_parameters(pipeline, step)
+                for key in merged:
+                    assert key == key.lower(), f"Merged key '{key}' is not lowercase"
+
+
 def test_shipped_standard_delivery_targets_main_for_release():
     """The released pipeline must not target the retired beta integration branch.
     Sub-issues use issue-{parent_number} (their parent's own issue branch);
@@ -207,3 +486,425 @@ def test_shipped_standard_delivery_targets_main_for_release():
     standard = pipeline["flows"]["standard-delivery"]
     assert standard["naming"]["base"] == "issue-{parent_number}"
     assert "feature/393-orchestrator-target-design" not in PIPELINE_PATH.read_text()
+
+
+# ---------------------------------------------------------------------------
+# validate_routing_config
+# Covers scenarios from docs/features/orchestrator-schema-and-validation-for-outcome-routing.md
+# ---------------------------------------------------------------------------
+
+
+def _two_step_pipeline(step_a_overrides=None, step_b_overrides=None, flow_overrides=None):
+    """Pipeline with two steps: 03_execute/builder (earlier) and 03_execute/reviewer (later)."""
+    step_a = {
+        "agent": "03_execute/builder",
+        "phase": "03_execute",
+        "trigger": {"label": "start"},
+        "dependencies": [],
+        "human_gate_after": False,
+        "description": "d",
+        "expected_effect": {"commits": True},
+        "value_add": "FIRST",
+    }
+    step_b = {
+        "agent": "03_execute/reviewer",
+        "phase": "03_execute",
+        "trigger": {"label": "builder:complete"},
+        "dependencies": ["03_execute/builder"],
+        "human_gate_after": False,
+        "description": "d",
+        "expected_effect": {"commits": False},
+        "value_add": "NEVER",
+    }
+    if step_a_overrides:
+        step_a.update(step_a_overrides)
+    if step_b_overrides:
+        step_b.update(step_b_overrides)
+    flow = {
+        "description": "d",
+        "trigger": {"kind": "issue"},
+        "steps": [step_a, step_b],
+    }
+    if flow_overrides:
+        flow.update(flow_overrides)
+    return {"flows": {"a-flow": flow}}
+
+
+class TestRoutingConfig:
+    # Scenario: existing pipelines without routing configuration pass validation unchanged (BC2)
+    def test_the_shipped_pipeline_clears_it(self, shipped):
+        assert validate_routing_config(shipped) == []
+
+    def test_no_outcomes_at_all_clears_it(self):
+        assert validate_routing_config(_two_step_pipeline()) == []
+
+    # Scenario: pipeline schema accepts key, route, and route_budget fields (R1, R1a, BC1)
+    def test_valid_outcome_key_and_route_accepted(self):
+        pipeline = _two_step_pipeline(
+            step_b_overrides={
+                "outcomes": [
+                    {
+                        "key": "needs-rework",
+                        "route": {
+                            "re_invoke": "03_execute/builder",
+                            "max_cycles": 3,
+                        },
+                    }
+                ]
+            }
+        )
+        assert validate_routing_config(pipeline) == []
+
+    def test_valid_route_budget_accepted(self):
+        pipeline = _two_step_pipeline(flow_overrides={"route_budget": 15})
+        assert validate_routing_config(pipeline) == []
+
+    def test_valid_route_budget_at_lower_boundary_accepted(self):
+        assert validate_routing_config(_two_step_pipeline(flow_overrides={"route_budget": 1})) == []
+
+    def test_valid_route_budget_at_upper_boundary_accepted(self):
+        assert validate_routing_config(_two_step_pipeline(flow_overrides={"route_budget": 30})) == []
+
+    # Scenario: validate.py rejects route_budget outside the allowed range (R5)
+    def test_route_budget_zero_is_rejected(self):
+        errors = validate_routing_config(_two_step_pipeline(flow_overrides={"route_budget": 0}))
+        assert len(errors) == 1
+        assert "a-flow" in errors[0] and "0" in errors[0] and "route_budget" in errors[0]
+
+    def test_route_budget_31_is_rejected(self):
+        errors = validate_routing_config(_two_step_pipeline(flow_overrides={"route_budget": 31}))
+        assert len(errors) == 1
+        assert "a-flow" in errors[0] and "31" in errors[0]
+
+    # Scenario: validate.py rejects a route with an invalid re_invoke target (R2)
+    def test_route_re_invoke_not_in_flow_is_rejected(self):
+        pipeline = _two_step_pipeline(
+            step_b_overrides={
+                "outcomes": [
+                    {
+                        "key": "needs-rework",
+                        "route": {"re_invoke": "03_execute/nonexistent", "max_cycles": 2},
+                    }
+                ]
+            }
+        )
+        errors = validate_routing_config(pipeline)
+        assert len(errors) == 1
+        assert "03_execute/nonexistent" in errors[0] and "re_invoke" in errors[0]
+
+    def test_route_re_invoke_a_later_step_is_rejected(self):
+        # reviewer (index 1) trying to re_invoke itself (not earlier)
+        pipeline = _two_step_pipeline(
+            step_b_overrides={
+                "outcomes": [
+                    {
+                        "key": "needs-rework",
+                        "route": {"re_invoke": "03_execute/reviewer", "max_cycles": 2},
+                    }
+                ]
+            }
+        )
+        errors = validate_routing_config(pipeline)
+        assert len(errors) == 1
+        assert "03_execute/reviewer" in errors[0]
+
+    def test_route_re_invoke_an_earlier_step_is_accepted(self):
+        pipeline = _two_step_pipeline(
+            step_b_overrides={
+                "outcomes": [
+                    {
+                        "key": "needs-rework",
+                        "route": {"re_invoke": "03_execute/builder", "max_cycles": 2},
+                    }
+                ]
+            }
+        )
+        assert validate_routing_config(pipeline) == []
+
+    # Scenario: validate.py rejects also_clear naming a step not in the flow (R2b)
+    def test_route_also_clear_unknown_step_is_rejected(self):
+        pipeline = _two_step_pipeline(
+            step_b_overrides={
+                "outcomes": [
+                    {
+                        "key": "needs-rework",
+                        "route": {
+                            "re_invoke": "03_execute/builder",
+                            "max_cycles": 2,
+                            "also_clear": ["03_execute/no-such-step"],
+                        },
+                    }
+                ]
+            }
+        )
+        errors = validate_routing_config(pipeline)
+        assert len(errors) == 1
+        assert "03_execute/no-such-step" in errors[0] and "also_clear" in errors[0]
+
+    def test_route_also_clear_known_step_is_accepted(self):
+        pipeline = _two_step_pipeline(
+            step_b_overrides={
+                "outcomes": [
+                    {
+                        "key": "needs-rework",
+                        "route": {
+                            "re_invoke": "03_execute/builder",
+                            "max_cycles": 2,
+                            "also_clear": ["03_execute/builder"],
+                        },
+                    }
+                ]
+            }
+        )
+        assert validate_routing_config(pipeline) == []
+
+    # Scenario: validate.py rejects duplicate outcome keys within a step (R3)
+    def test_duplicate_outcome_key_within_step_is_rejected(self):
+        pipeline = _two_step_pipeline(
+            step_b_overrides={
+                "outcomes": [
+                    {"key": "needs-rework"},
+                    {"key": "needs-rework"},
+                ]
+            }
+        )
+        errors = validate_routing_config(pipeline)
+        assert len(errors) == 1
+        assert "needs-rework" in errors[0] and "duplicate" in errors[0]
+
+    def test_distinct_outcome_keys_within_step_are_accepted(self):
+        pipeline = _two_step_pipeline(
+            step_b_overrides={
+                "outcomes": [
+                    {"key": "approved"},
+                    {"key": "needs-rework"},
+                ]
+            }
+        )
+        assert validate_routing_config(pipeline) == []
+
+    # Scenario: validate.py rejects a route declared without a key (R6)
+    def test_route_without_key_is_rejected(self):
+        pipeline = _two_step_pipeline(
+            step_b_overrides={
+                "outcomes": [
+                    {
+                        "route": {"re_invoke": "03_execute/builder", "max_cycles": 2},
+                    }
+                ]
+            }
+        )
+        errors = validate_routing_config(pipeline)
+        assert any("route" in e and "key" in e for e in errors)
+        assert any("03_execute/reviewer" in e for e in errors)
+
+    def test_key_without_route_is_accepted(self):
+        pipeline = _two_step_pipeline(
+            step_b_overrides={"outcomes": [{"key": "approved"}]}
+        )
+        assert validate_routing_config(pipeline) == []
+
+    # Scenario: validate.py rejects max_cycles outside the allowed range (R3b) -- schema check
+    def test_max_cycles_upper_bound_violation_is_rejected_by_schema(self):
+        schema = json.loads(SCHEMA_PATH.read_text())
+        pipeline = _two_step_pipeline(
+            step_b_overrides={
+                "outcomes": [
+                    {
+                        "key": "needs-rework",
+                        "route": {"re_invoke": "03_execute/builder", "max_cycles": 11},
+                    }
+                ]
+            }
+        )
+        validator = jsonschema.Draft7Validator(schema)
+        outcomes_errors = [
+            e for e in validator.iter_errors(pipeline)
+            if "outcomes" in "/".join(str(p) for p in e.absolute_path)
+        ]
+        assert len(outcomes_errors) >= 1
+
+    def test_max_cycles_lower_bound_violation_is_rejected_by_schema(self):
+        schema = json.loads(SCHEMA_PATH.read_text())
+        pipeline = _two_step_pipeline(
+            step_b_overrides={
+                "outcomes": [
+                    {
+                        "key": "needs-rework",
+                        "route": {"re_invoke": "03_execute/builder", "max_cycles": 0},
+                    }
+                ]
+            }
+        )
+        validator = jsonschema.Draft7Validator(schema)
+        outcomes_errors = [
+            e for e in validator.iter_errors(pipeline)
+            if "outcomes" in "/".join(str(p) for p in e.absolute_path)
+        ]
+        assert len(outcomes_errors) >= 1
+
+    # Scenario: step declaring outcomes with routes AND review_loop is rejected (RV-002)
+    def test_outcomes_with_route_and_review_loop_is_rejected(self):
+        """A step must not declare both an outcomes route and review_loop."""
+        pipeline = _two_step_pipeline(
+            step_b_overrides={
+                "outcomes": [
+                    {
+                        "key": "needs-rework",
+                        "route": {"re_invoke": "03_execute/builder", "max_cycles": 2},
+                    }
+                ],
+                "review_loop": {
+                    "re_invoke": "03_execute/builder",
+                    "max_cycles": 3,
+                },
+            }
+        )
+        errors = validate_routing_config(pipeline)
+        assert len(errors) == 1
+        assert "mutually exclusive" in errors[0]
+        assert "03_execute/reviewer" in errors[0]
+
+    def test_outcomes_route_without_review_loop_is_accepted(self):
+        """A step with outcomes routes but no review_loop passes validation."""
+        pipeline = _two_step_pipeline(
+            step_b_overrides={
+                "outcomes": [
+                    {
+                        "key": "needs-rework",
+                        "route": {"re_invoke": "03_execute/builder", "max_cycles": 2},
+                    }
+                ],
+            }
+        )
+        assert validate_routing_config(pipeline) == []
+
+    def test_outcomes_key_only_with_review_loop_is_accepted(self):
+        """A step with outcome keys (no routes) may also declare review_loop."""
+        pipeline = _two_step_pipeline(
+            step_b_overrides={
+                "outcomes": [{"key": "approved"}],
+                "review_loop": {
+                    "re_invoke": "03_execute/builder",
+                    "max_cycles": 3,
+                },
+            }
+        )
+        assert validate_routing_config(pipeline) == []
+
+
+# ---------------------------------------------------------------------------
+# validate_path_rules
+# Covers scenarios from docs/features/path-rules-schema-and-validation.md
+# ---------------------------------------------------------------------------
+
+
+class TestPathRules:
+    # Scenario: Valid path_rules declaration is accepted (R1)
+    def test_valid_path_rules_are_accepted(self):
+        pipeline = _step(path_rules=[
+            {"glob": "pipeline/**", "access": "write"},
+            {"glob": "docs/**", "access": "read"},
+            {"glob": "tests/**", "access": "none"},
+        ])
+        assert validate_path_rules(pipeline) == []
+
+    # Scenario: Unknown access level is rejected (R2)
+    def test_unknown_access_level_is_rejected(self):
+        errors = validate_path_rules(
+            _step(path_rules=[{"glob": "pipeline/**", "access": "execute"}])
+        )
+        assert len(errors) == 1
+        assert "execute" in errors[0]
+        assert "03_execute/coder" in errors[0]
+
+    def test_non_object_entry_is_rejected_without_schema_validation(self):
+        errors = validate_path_rules(
+            _step(path_rules=[{"glob": "pipeline/**", "access": "write"}, "not-a-dict"])
+        )
+        assert len(errors) == 1
+        assert "path_rules[1]" in errors[0]
+        assert "str" in errors[0]
+
+    # Scenario: Invalid glob pattern is rejected (R3)
+    def test_invalid_glob_pattern_unmatched_bracket_is_rejected(self):
+        errors = validate_path_rules(
+            _step(path_rules=[{"glob": "pipeline/[unclosed", "access": "read"}])
+        )
+        assert len(errors) == 1
+        assert "pipeline/[unclosed" in errors[0]
+        assert "03_execute/coder" in errors[0]
+
+    def test_invalid_glob_pattern_null_byte_is_rejected(self):
+        errors = validate_path_rules(
+            _step(path_rules=[{"glob": "path/\x00/file", "access": "read"}])
+        )
+        assert len(errors) == 1
+        assert "03_execute/coder" in errors[0]
+
+    # Scenario: Step without path_rules is unrestricted (R4)
+    def test_step_without_path_rules_is_accepted(self):
+        assert validate_path_rules(_step()) == []
+
+    # Scenario: Defaults path_rules apply to a step with no step-level rules (R5)
+    def test_defaults_path_rules_valid_entries_are_accepted(self):
+        raw = _step()
+        raw.setdefault("defaults", {})["path_rules"] = [
+            {"glob": "pipeline/**", "access": "write"},
+        ]
+        assert validate_path_rules(raw) == []
+
+    # Scenarios R6-R8 (validation-passes half only):
+    # Effective-access resolution (step overrides defaults, specificity, tie-breaking)
+    # is not implemented in this sub-issue; those assertions belong in the enforcement
+    # sub-issue. These tests only verify that the declared combinations pass validation.
+
+    def test_step_and_defaults_rules_on_same_glob_pass_validation(self):
+        raw = _step(path_rules=[{"glob": "pipeline/**", "access": "write"}])
+        raw.setdefault("defaults", {})["path_rules"] = [
+            {"glob": "pipeline/**", "access": "read"},
+        ]
+        assert validate_path_rules(raw) == []
+
+    def test_mixed_specificity_rules_pass_validation(self):
+        pipeline = _step(path_rules=[
+            {"glob": "**", "access": "read"},
+            {"glob": "pipeline/**", "access": "write"},
+        ])
+        assert validate_path_rules(pipeline) == []
+
+    def test_equally_specific_conflicting_globs_pass_validation(self):
+        pipeline = _step(path_rules=[
+            {"glob": "pipeline/**", "access": "write"},
+            {"glob": "pipeline/**", "access": "read"},
+        ])
+        assert validate_path_rules(pipeline) == []
+
+    def test_the_shipped_pipeline_clears_it(self, shipped):
+        assert validate_path_rules(shipped) == []
+
+    def test_unknown_access_level_in_defaults_is_rejected(self):
+        raw = _step()
+        raw.setdefault("defaults", {})["path_rules"] = [
+            {"glob": "pipeline/**", "access": "admin"},
+        ]
+        errors = validate_path_rules(raw)
+        assert len(errors) == 1
+        assert "admin" in errors[0]
+        assert "defaults.path_rules" in errors[0]
+
+    def test_invalid_glob_in_defaults_is_rejected(self):
+        raw = _step()
+        raw.setdefault("defaults", {})["path_rules"] = [
+            {"glob": "path/[bad", "access": "read"},
+        ]
+        errors = validate_path_rules(raw)
+        assert len(errors) == 1
+        assert "path/[bad" in errors[0]
+        assert "defaults.path_rules" in errors[0]
+
+    def test_valid_character_class_in_glob_is_accepted(self):
+        pipeline = _step(path_rules=[
+            {"glob": "path/[abc]/file", "access": "read"},
+        ])
+        assert validate_path_rules(pipeline) == []

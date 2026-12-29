@@ -42,6 +42,17 @@
               "items": { "type": "string" }
             }
           }
+        },
+        "parameters": {
+          "type": "object",
+          "description": "Pipeline-wide default parameters merged into every step. Keys must match ^[a-z][a-z0-9_]*$ and values must be scalars (string, number, or boolean). A step's own parameters override a default of the same name. Credential-like keys (whole-word segment: token, secret, password, key) are rejected by validate.py. Script steps receive each parameter as AI_AGILE_PARAM_<UPPER_KEY>; agent steps receive each parameter as an AI_AGILE_PARAM_<UPPER_KEY>=<value> line in the Runtime context block of the prompt.",
+          "propertyNames": { "pattern": "^[a-z][a-z0-9_]*$" },
+          "additionalProperties": { "type": ["string", "number", "boolean"] }
+        },
+        "path_rules": {
+          "type": "array",
+          "description": "Pipeline-wide default path rules applied to every step. A step's own path_rules override a matching defaults entry for the same glob. Absent means no default path restrictions. validate.py checks access levels and glob syntax.",
+          "items": { "$ref": "#/definitions/pathRule" }
         }
       }
     },
@@ -83,6 +94,25 @@
   },
 
   "definitions": {
+    "pathRule": {
+      "type": "object",
+      "required": ["glob", "access"],
+      "additionalProperties": false,
+      "description": "One path access declaration: a glob pattern and the access level the step may exercise on matching files.",
+      "properties": {
+        "glob": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Glob pattern matching one or more repository paths, relative to the repository root. Syntactic validity is enforced by validate.py."
+        },
+        "access": {
+          "type": "string",
+          "enum": ["write", "read", "none"],
+          "description": "Access level for files matching this glob. write: may read and change. read: may read only. none: may not access."
+        }
+      }
+    },
+
     "flow": {
       "type": "object",
       "required": ["description", "trigger", "steps"],
@@ -193,6 +223,14 @@
               }
             }
           }
+        },
+
+        "route_budget": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 30,
+          "default": 10,
+          "description": "Maximum total outcome-keyed routing transitions across all outcome routes in this flow's steps. When reached, the routing step stays at :review with a comment that a person can clear. Absent means 10. Range 1-30 enforced by validate.py."
         },
 
         "steps": {
@@ -427,6 +465,46 @@
           }
         },
 
+        "outcomes": {
+          "type": "array",
+          "description": "Declared outcome entries for outcome-keyed routing. When a step returns review with an outcome_key matching one of these entries, the orchestrator routes immediately to the declared re_invoke target. Each (step, key) route is governed by max_cycles; the flow's route_budget caps total routing transitions. A step declaring outcomes with routes must not also declare review_loop.",
+          "items": {
+            "type": "object",
+            "required": ["key"],
+            "additionalProperties": false,
+            "properties": {
+              "key": {
+                "type": "string",
+                "description": "The outcome_key value that triggers this entry. Must be unique within the step's outcomes list."
+              },
+              "route": {
+                "type": "object",
+                "description": "Routing configuration that re-invokes an earlier step when this outcome fires.",
+                "required": ["re_invoke", "max_cycles"],
+                "additionalProperties": false,
+                "properties": {
+                  "re_invoke": {
+                    "type": "string",
+                    "description": "The step to re-invoke. Must be an earlier step in the same flow (enforced by validate.py)."
+                  },
+                  "max_cycles": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 10,
+                    "description": "Maximum times this (step, key) route may fire before the routing step is left at :review for human intervention."
+                  },
+                  "also_clear": {
+                    "type": "array",
+                    "items": { "type": "string" },
+                    "uniqueItems": true,
+                    "description": "Other steps whose complete and gate labels are also cleared when the route fires."
+                  }
+                }
+              }
+            }
+          }
+        },
+
         "max_retries": {
           "type": "integer",
           "minimum": 0,
@@ -459,10 +537,23 @@
           "description": "Ordered repo-relative script paths the orchestrator runs after this step's result is recorded. A non-zero exit transitions the step from complete to failed."
         },
 
+        "parameters": {
+          "type": "object",
+          "description": "Step-specific parameters merged with defaults.parameters (step values override defaults for the same key). Keys must match ^[a-z][a-z0-9_]*$ and values must be scalars (string, number, or boolean). Credential-like keys (whole-word segment: token, secret, password, key) are rejected by validate.py. Script steps receive each parameter as AI_AGILE_PARAM_<UPPER_KEY>; agent steps receive each parameter as an AI_AGILE_PARAM_<UPPER_KEY>=<value> line in the Runtime context block of the prompt.",
+          "propertyNames": { "pattern": "^[a-z][a-z0-9_]*$" },
+          "additionalProperties": { "type": ["string", "number", "boolean"] }
+        },
+
         "description": {
           "type": "string",
           "minLength": 1,
           "description": "What this step does, for a person reading pipeline.json."
+        },
+
+        "path_rules": {
+          "type": "array",
+          "description": "Per-glob path access declarations for this step. Each entry declares the access level (write, read, or none) the step may exercise on files matching the glob. When absent, the step inherits defaults.path_rules when set, or is unrestricted when neither is set. Step-level rules override defaults rules for the same glob; within one level, the most specific glob wins, and ties resolve to the more restrictive access. validate.py checks access levels and glob syntax.",
+          "items": { "$ref": "#/definitions/pathRule" }
         }
       },
       "allOf": [

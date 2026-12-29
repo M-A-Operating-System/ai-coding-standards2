@@ -28,6 +28,7 @@ from __future__ import annotations
 import argparse
 import fnmatch
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -305,6 +306,163 @@ def validate_named_scripts_exist(pipeline: dict, repo_root: Path) -> list[str]:
     return errors
 
 
+# The orchestrator runs a skip_if script with bash, so only bash suffixes qualify.
+_SCRIPT_SUFFIXES = frozenset({".sh", ".bash"})
+
+
+def validate_skip_if_scripts(pipeline: dict, repo_root: Path) -> list[str]:
+    """Every skip_if.script path must exist and be a recognized script file.
+
+    Checks two things the JSON Schema cannot: that the declared path exists on
+    disk, and that the file at that path is a script (by suffix or executable
+    bit). A bare string instead of an object is also caught here with a named
+    error, complementing the schema's type check.
+    """
+    if not repo_root.is_dir():
+        return []
+    errors = []
+    for entry in steps(pipeline):
+        skip_if = entry.get("skip_if")
+        if skip_if is None:
+            continue
+        agent = entry.get("agent", "<unknown>")
+        if not isinstance(skip_if, dict) or "script" not in skip_if:
+            errors.append(
+                f"step '{agent}' skip_if must be an object with a 'script' key"
+            )
+            continue
+        rel = skip_if["script"]
+        if not isinstance(rel, str):
+            errors.append(
+                f"step '{agent}' skip_if.script must be a string"
+            )
+            continue
+        if not rel:
+            errors.append(
+                f"step '{agent}' skip_if.script must not be empty"
+            )
+            continue
+        if Path(rel).is_absolute() or ".." in Path(rel).parts:
+            errors.append(
+                f"step '{agent}' skip_if.script '{rel}' must be a repo-relative path"
+            )
+            continue
+        target = repo_root / rel
+        if not target.is_file():
+            errors.append(
+                f"step '{agent}' skip_if.script '{rel}' does not exist"
+            )
+        elif target.suffix not in _SCRIPT_SUFFIXES and not os.access(target, os.X_OK):
+            errors.append(
+                f"step '{agent}' skip_if.script '{rel}' is not a recognized script file"
+            )
+    return errors
+
+
+_VALID_ACCESS_LEVELS = frozenset({"write", "read", "none"})
+# Strip valid [...] character classes before checking for unmatched '['.
+_CHAR_CLASS_RE = re.compile(r"\[[^\]]*\]")
+
+_PARAM_KEY_RE = re.compile(r"^[a-z][a-z0-9_]*$")
+_CREDENTIAL_SEGMENTS = frozenset({"token", "secret", "password", "key"})
+
+
+def _param_errors(params: dict, context: str) -> list[str]:
+    errors = []
+    for key, value in params.items():
+        if not _PARAM_KEY_RE.match(key):
+            errors.append(
+                f"{context}: key '{key}' does not match ^[a-z][a-z0-9_]*$"
+            )
+        elif _CREDENTIAL_SEGMENTS & set(key.split("_")):
+            matched = sorted(_CREDENTIAL_SEGMENTS & set(key.split("_")))
+            errors.append(
+                f"{context}: key '{key}' contains a credential-like segment "
+                f"({', '.join(matched)})"
+            )
+        if isinstance(value, (dict, list)):
+            errors.append(
+                f"{context}: key '{key}' has a non-scalar value "
+                f"(nested objects and arrays are not allowed)"
+            )
+    return errors
+
+
+def _glob_is_valid(pattern: str) -> bool:
+    """Return True when the glob pattern is syntactically usable.
+
+    Null bytes are invalid in any path. An unmatched opening bracket would
+    silently become a literal '[' under fnmatch but is almost certainly a
+    typo, so it is flagged here before enforcement is in place.
+    """
+    if "\x00" in pattern:
+        return False
+    stripped = _CHAR_CLASS_RE.sub("", pattern)
+    return "[" not in stripped
+
+
+def _path_rule_errors(rules: list, context: str) -> list[str]:
+    errors = []
+    for i, rule in enumerate(rules):
+        if not isinstance(rule, dict):
+            errors.append(
+                f"{context}[{i}]: entry must be an object, got {type(rule).__name__}"
+            )
+            continue
+        access = rule.get("access")
+        glob = rule.get("glob")
+        if isinstance(access, str) and access not in _VALID_ACCESS_LEVELS:
+            errors.append(
+                f"{context}[{i}]: unknown access level '{access}' "
+                f"(must be one of: {', '.join(sorted(_VALID_ACCESS_LEVELS))})"
+            )
+        if isinstance(glob, str) and glob and not _glob_is_valid(glob):
+            errors.append(
+                f"{context}[{i}]: invalid glob pattern '{glob}'"
+            )
+    return errors
+
+
+def validate_path_rules(pipeline: dict) -> list[str]:
+    """Validate path_rules entries in defaults and in each step.
+
+    Checks that every access level is one of write, read, or none, and
+    that every glob pattern is syntactically valid.
+    """
+    errors = []
+    defaults_rules = (pipeline.get("defaults") or {}).get("path_rules") or []
+    errors += _path_rule_errors(defaults_rules, "defaults.path_rules")
+    for entry in steps(pipeline):
+        agent = entry.get("agent", "<unknown>")
+        rules = entry.get("path_rules") or []
+        errors += _path_rule_errors(rules, f"step '{agent}' path_rules")
+    return errors
+
+
+def validate_parameters(pipeline: dict) -> list[str]:
+    """Reject parameters whose keys or values violate naming and type rules.
+
+    The JSON Schema enforces key pattern and scalar type; this function adds
+    the credential-like key check the schema cannot express (whole-word segment
+    matching on underscore-delimited names).
+    """
+    errors = []
+    defaults_params = (pipeline.get("defaults") or {}).get("parameters") or {}
+    errors += _param_errors(defaults_params, "defaults.parameters")
+    for entry in steps(pipeline):
+        agent = entry.get("agent", "<unknown>")
+        params = entry.get("parameters") or {}
+        errors += _param_errors(params, f"step '{agent}' parameters")
+    return errors
+
+
+def merge_parameters(pipeline: dict, step: dict) -> dict:
+    """Return the effective parameters for a step: defaults overridden by step values."""
+    defaults_params = (pipeline.get("defaults") or {}).get("parameters") or {}
+    step_params = step.get("parameters") or {}
+    return {**defaults_params, **step_params}
+
+
 _VALID_VALUE_ADD = frozenset({"NEVER", "FIRST", "ALL"})
 
 
@@ -391,6 +549,80 @@ def validate_no_step_grants_itself_a_lifecycle_or_gate_label(
     return errors
 
 
+def validate_routing_config(pipeline: dict) -> list[str]:
+    """Validate outcome routing fields that the JSON Schema cannot express.
+
+    Checks:
+    - route_budget on a flow is in [1, 30]
+    - each step's outcomes entries have no duplicate key values
+    - an outcome entry that declares route must also declare key
+    - route.re_invoke names an earlier step (by position) in the same flow
+    - each route.also_clear entry names a step in the same flow
+    - a step that declares outcomes with routes must not also declare review_loop
+    """
+    errors = []
+    for flow_name, flow in (pipeline.get("flows") or {}).items():
+        route_budget = flow.get("route_budget")
+        if route_budget is not None and not (1 <= route_budget <= 30):
+            errors.append(
+                f"flow '{flow_name}' route_budget {route_budget} is out of range "
+                f"(must be 1 to 30)"
+            )
+
+        flow_steps = flow.get("steps") or []
+        all_step_names = {s.get("agent", "") for s in flow_steps} - {""}
+
+        for step_index, entry in enumerate(flow_steps):
+            agent = entry.get("agent", "<unknown>")
+            outcomes = entry.get("outcomes")
+            if not outcomes:
+                continue
+
+            seen_keys: set[str] = set()
+            earlier_steps = {s.get("agent", "") for s in flow_steps[:step_index]} - {""}
+
+            has_route = any(o.get("route") for o in outcomes)
+            if has_route and entry.get("review_loop"):
+                errors.append(
+                    f"step '{agent}' declares outcomes with routes and review_loop; "
+                    f"these are mutually exclusive"
+                )
+
+            for outcome in outcomes:
+                key = outcome.get("key")
+                route = outcome.get("route")
+
+                if key is not None:
+                    if key in seen_keys:
+                        errors.append(
+                            f"step '{agent}' has duplicate outcome key '{key}'"
+                        )
+                    seen_keys.add(key)
+
+                if route is not None:
+                    if key is None:
+                        errors.append(
+                            f"step '{agent}' declares a route without a key; "
+                            f"route requires key"
+                        )
+
+                    re_invoke = route.get("re_invoke", "")
+                    if re_invoke not in earlier_steps:
+                        errors.append(
+                            f"step '{agent}' route re_invoke '{re_invoke}' is not "
+                            f"an earlier step in flow '{flow_name}'"
+                        )
+
+                    for clear_name in route.get("also_clear") or []:
+                        if clear_name not in all_step_names:
+                            errors.append(
+                                f"step '{agent}' route also_clear '{clear_name}' "
+                                f"names no step in flow '{flow_name}'"
+                            )
+
+    return errors
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Validate pipeline.json")
     parser.add_argument("--pipeline", type=Path, default=DEFAULT_PIPELINE)
@@ -423,6 +655,8 @@ def main() -> int:
 
     all_errors = []
     all_errors += validate_schema(pipeline, schema)
+    all_errors += validate_path_rules(pipeline)
+    all_errors += validate_parameters(pipeline)
     all_errors += validate_agent_names_unique(pipeline)
     all_errors += validate_agent_phase_prefix(pipeline)
     all_errors += validate_dependency_references(pipeline)
@@ -430,11 +664,13 @@ def main() -> int:
     all_errors += validate_flow_naming(pipeline)
     all_errors += validate_naming_tokens(pipeline)
     all_errors += validate_value_add_field(pipeline)
+    all_errors += validate_routing_config(pipeline)
     all_errors += validate_no_step_grants_itself_a_lifecycle_or_gate_label(
         pipeline, args.statuses,
     )
     if args.repo_root:
         all_errors += validate_named_scripts_exist(pipeline, args.repo_root)
+        all_errors += validate_skip_if_scripts(pipeline, args.repo_root)
     if args.agents_dir:
         all_errors += validate_agent_files(pipeline, args.agents_dir)
 

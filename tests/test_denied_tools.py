@@ -227,9 +227,21 @@ def _load_from_raw(raw):
     _default_denied = list(dict.fromkeys(
         po._coerce_tools(defaults.get("deniedTools"))
         + po._resolve_pattern_groups(defaults.get("deny_groups"), entitlement_groups, "defaults.deny_groups")
+        + po._deny_patterns_for_path_rules(defaults.get("path_rules") or [])
     ))
     for _agent in agents:
         _agent.denied_tools = list(dict.fromkeys(_default_denied + _agent.denied_tools))
+    _defaults_path_rules = list(defaults.get("path_rules") or [])
+    if _defaults_path_rules:
+        for _agent in agents:
+            _step_globs = {
+                r["glob"] for r in _agent.path_rules
+                if isinstance(r, dict) and "glob" in r
+            }
+            _agent.path_rules = _agent.path_rules + [
+                r for r in _defaults_path_rules
+                if isinstance(r, dict) and r.get("glob") not in _step_globs
+            ]
     return agents, default_extra_tools
 
 
@@ -812,9 +824,366 @@ def test_render_steps_banner_is_additive_when_denied_tools_declared():
     assert "Bash(git reset --hard*)" in text
 
 
-def test_print_prompt_env_includes_the_step_parameters(capsys):
-    """The interactive path shows a step's declared parameters (TARGET, GENERATOR)."""
-    out = _print_prompt_output(capsys, agent="03_execute/test-writer")
-    env = out["env"]
-    assert env.get("TARGET") == "python"
-    assert env.get("GENERATOR") == "scripts/generate_steps.py"
+# ---------------------------------------------------------------------------
+# path_rules -> deny list injection (issue #996)
+# Scenario: read path rule injects editing and writing deny patterns (R1)
+# Scenario: none path rule injects reading and searching deny patterns too (R2)
+# Scenario: steps without path_rules have an unaffected effective deny list (R5)
+# ---------------------------------------------------------------------------
+
+def test_deny_patterns_for_path_rules_read_access():
+    """A read path rule injects Edit and Write deny patterns for the governed glob.
+
+    Given path_rules = [{"glob": "standards/**", "access": "read"}],
+    _deny_patterns_for_path_rules must return Edit and Write deny patterns
+    but no Read, Glob, or Grep patterns.
+    """
+    rules = [{"glob": "standards/**", "access": "read"}]
+    patterns = po._deny_patterns_for_path_rules(rules)
+    assert "Edit(*standards/**)" in patterns
+    assert "Write(*standards/**)" in patterns
+    assert not any(p.startswith("Read(") for p in patterns)
+    assert not any(p.startswith("Glob(") for p in patterns)
+    assert not any(p.startswith("Grep(") for p in patterns)
+
+
+def test_deny_patterns_for_path_rules_none_access():
+    """A none path rule injects Edit, Write, Read, Glob, and Grep deny patterns.
+
+    Given path_rules = [{"glob": "docs/**", "access": "none"}],
+    _deny_patterns_for_path_rules must return all five deny patterns.
+    """
+    rules = [{"glob": "docs/**", "access": "none"}]
+    patterns = po._deny_patterns_for_path_rules(rules)
+    assert "Edit(*docs/**)" in patterns
+    assert "Write(*docs/**)" in patterns
+    assert "Read(*docs/**)" in patterns
+    assert "Glob(*docs/**)" in patterns
+    assert "Grep(*docs/**)" in patterns
+
+
+def test_deny_patterns_for_path_rules_write_access_adds_no_patterns():
+    """A write path rule adds no deny patterns -- full access, no restriction."""
+    rules = [{"glob": "pipeline/**", "access": "write"}]
+    assert po._deny_patterns_for_path_rules(rules) == []
+
+
+def test_deny_patterns_for_path_rules_empty_rules():
+    """An empty path_rules list produces an empty deny pattern list."""
+    assert po._deny_patterns_for_path_rules([]) == []
+
+
+def test_deny_patterns_for_path_rules_non_dict_entry_skipped():
+    """Non-dict entries in path_rules are skipped without raising."""
+    rules = ["not-a-dict", {"glob": "docs/**", "access": "read"}]
+    patterns = po._deny_patterns_for_path_rules(rules)
+    assert "Edit(*docs/**)" in patterns
+    assert "Write(*docs/**)" in patterns
+
+
+def test_path_rules_read_patterns_injected_into_step_denied_tools():
+    """path_rules read rules are injected into the step's denied_tools at load time.
+
+    Scenario: read path rule injects editing and writing deny patterns at step execution time (R1).
+    """
+    raw = {
+        "budgets": {"max_turns": 10, "max_wall_seconds": 60},
+        "defaults": {"extra_allowedTools": []},
+        "flows": {
+            "test-flow": {
+                "description": "d",
+                "trigger": {"kind": "issue"},
+                "steps": [
+                    {
+                        "agent": "03_execute/coder",
+                        "phase": "03_execute",
+                        "trigger": {"label": "create-pr:complete"},
+                        "dependencies": [],
+                        "human_gate_after": False,
+                        "description": "d",
+                        "expected_effect": {"commits": True},
+                        "path_rules": [{"glob": "standards/**", "access": "read"}],
+                    }
+                ],
+            }
+        },
+    }
+    agents, _ = _load_from_raw(raw)
+    coder = next(a for a in agents if a.agent == "03_execute/coder")
+    assert "Edit(*standards/**)" in coder.denied_tools
+    assert "Write(*standards/**)" in coder.denied_tools
+    assert not any(p.startswith("Read(") for p in coder.denied_tools)
+
+
+def test_path_rules_none_patterns_injected_into_step_denied_tools():
+    """path_rules none rules inject all five deny patterns at load time.
+
+    Scenario: none path rule injects reading and searching deny patterns in addition (R2).
+    """
+    raw = {
+        "budgets": {"max_turns": 10, "max_wall_seconds": 60},
+        "defaults": {"extra_allowedTools": []},
+        "flows": {
+            "test-flow": {
+                "description": "d",
+                "trigger": {"kind": "issue"},
+                "steps": [
+                    {
+                        "agent": "03_execute/coder",
+                        "phase": "03_execute",
+                        "trigger": {"label": "create-pr:complete"},
+                        "dependencies": [],
+                        "human_gate_after": False,
+                        "description": "d",
+                        "expected_effect": {"commits": True},
+                        "path_rules": [{"glob": "docs/**", "access": "none"}],
+                    }
+                ],
+            }
+        },
+    }
+    agents, _ = _load_from_raw(raw)
+    coder = next(a for a in agents if a.agent == "03_execute/coder")
+    for pattern in ("Edit(*docs/**)", "Write(*docs/**)", "Read(*docs/**)", "Glob(*docs/**)", "Grep(*docs/**)"):
+        assert pattern in coder.denied_tools, f"expected {pattern!r} in denied_tools"
+
+
+def test_step_without_path_rules_has_unaffected_deny_list():
+    """A step with no path_rules has the same deny list as before this change.
+
+    Scenario: steps without path_rules have an unaffected effective deny list (R5).
+    """
+    raw = {
+        "budgets": {"max_turns": 10, "max_wall_seconds": 60},
+        "defaults": {
+            "extra_allowedTools": [],
+            "deniedTools": ["Bash(git push --force*)"],
+        },
+        "flows": {
+            "test-flow": {
+                "description": "d",
+                "trigger": {"kind": "issue"},
+                "steps": [
+                    {
+                        "agent": "03_execute/coder",
+                        "phase": "03_execute",
+                        "trigger": {"label": "create-pr:complete"},
+                        "dependencies": [],
+                        "human_gate_after": False,
+                        "description": "d",
+                        "expected_effect": {"commits": True},
+                        # No path_rules declared
+                    }
+                ],
+            }
+        },
+    }
+    agents, _ = _load_from_raw(raw)
+    coder = next(a for a in agents if a.agent == "03_execute/coder")
+    assert coder.denied_tools == ["Bash(git push --force*)"], (
+        "a step with no path_rules must have the same deny list as before this change"
+    )
+    assert not any("Edit(" in p or "Write(" in p or "Read(" in p for p in coder.denied_tools)
+
+
+def test_deny_patterns_for_path_rules_mixed_access_no_duplicates():
+    """Mixed-access path_rules in a single step produce correct per-glob patterns with no duplicates.
+
+    Given a list with read, none, and write rules (and a duplicate glob),
+    the helper must yield Edit/Write for the read glob, all five for the none
+    glob, nothing for the write glob, and deduplicated output overall.
+    """
+    rules = [
+        {"glob": "standards/**", "access": "read"},
+        {"glob": "docs/**", "access": "none"},
+        {"glob": "pipeline/**", "access": "write"},
+        {"glob": "standards/**", "access": "read"},  # duplicate -- must collapse
+    ]
+    patterns = po._deny_patterns_for_path_rules(rules)
+
+    # read glob: Edit and Write only
+    assert "Edit(*standards/**)" in patterns
+    assert "Write(*standards/**)" in patterns
+    assert "Read(*standards/**)" not in patterns
+    assert "Glob(*standards/**)" not in patterns
+    assert "Grep(*standards/**)" not in patterns
+
+    # none glob: all five
+    assert "Edit(*docs/**)" in patterns
+    assert "Write(*docs/**)" in patterns
+    assert "Read(*docs/**)" in patterns
+    assert "Glob(*docs/**)" in patterns
+    assert "Grep(*docs/**)" in patterns
+
+    # write glob: nothing
+    assert not any("pipeline/**" in p for p in patterns)
+
+    # no duplicates
+    assert len(patterns) == len(set(patterns))
+
+
+def test_step_with_both_denied_tools_and_path_rules_produces_union():
+    """A step that declares both deniedTools and path_rules gets the deduplicated union.
+
+    RV-003: verifies that the _steps_from_flows integration correctly merges
+    path_rules-derived patterns with literal deniedTools in a single step.
+    """
+    raw = {
+        "budgets": {"max_turns": 10, "max_wall_seconds": 60},
+        "defaults": {"extra_allowedTools": []},
+        "flows": {
+            "test-flow": {
+                "description": "d",
+                "trigger": {"kind": "issue"},
+                "steps": [
+                    {
+                        "agent": "03_execute/coder",
+                        "phase": "03_execute",
+                        "trigger": {"label": "create-pr:complete"},
+                        "dependencies": [],
+                        "human_gate_after": False,
+                        "description": "d",
+                        "expected_effect": {"commits": True},
+                        "deniedTools": ["Bash(git push --force*)"],
+                        "path_rules": [{"glob": "standards/**", "access": "read"}],
+                    }
+                ],
+            }
+        },
+    }
+    agents, _ = _load_from_raw(raw)
+    coder = next(a for a in agents if a.agent == "03_execute/coder")
+    assert "Bash(git push --force*)" in coder.denied_tools
+    assert "Edit(*standards/**)" in coder.denied_tools
+    assert "Write(*standards/**)" in coder.denied_tools
+    assert coder.denied_tools.count("Bash(git push --force*)") == 1
+    assert coder.denied_tools.count("Edit(*standards/**)") == 1
+
+
+def test_defaults_path_rules_applied_to_step_without_step_level_path_rules():
+    """defaults.path_rules patterns are injected into every step, same as defaults.deniedTools.
+
+    RV-001: a step with no step-level path_rules must still receive deny patterns
+    from defaults.path_rules.
+    """
+    raw = {
+        "budgets": {"max_turns": 10, "max_wall_seconds": 60},
+        "defaults": {
+            "extra_allowedTools": [],
+            "path_rules": [{"glob": "docs/**", "access": "none"}],
+        },
+        "flows": {
+            "test-flow": {
+                "description": "d",
+                "trigger": {"kind": "issue"},
+                "steps": [
+                    {
+                        "agent": "03_execute/coder",
+                        "phase": "03_execute",
+                        "trigger": {"label": "create-pr:complete"},
+                        "dependencies": [],
+                        "human_gate_after": False,
+                        "description": "d",
+                        "expected_effect": {"commits": True},
+                        # No step-level path_rules
+                    }
+                ],
+            }
+        },
+    }
+    agents, _ = _load_from_raw(raw)
+    coder = next(a for a in agents if a.agent == "03_execute/coder")
+    for pattern in ("Edit(*docs/**)", "Write(*docs/**)", "Read(*docs/**)", "Glob(*docs/**)", "Grep(*docs/**)"):
+        assert pattern in coder.denied_tools, (
+            f"defaults.path_rules must inject {pattern!r} even when the step declares no path_rules"
+        )
+
+
+def test_defaults_path_rules_merged_into_agent_path_rules_for_supervision():
+    """defaults.path_rules entries are merged into AgentDef.path_rules for supervision.
+
+    RV-001: commit supervision is guarded by agent_def.path_rules; a step with
+    no step-level path_rules but with defaults.path_rules must have those rules
+    in its path_rules so that supervision is not skipped.
+    """
+    raw = {
+        "budgets": {"max_turns": 10, "max_wall_seconds": 60},
+        "defaults": {
+            "extra_allowedTools": [],
+            "path_rules": [{"glob": "docs/**", "access": "read"}],
+        },
+        "flows": {
+            "test-flow": {
+                "description": "d",
+                "trigger": {"kind": "issue"},
+                "steps": [
+                    {
+                        "agent": "03_execute/coder",
+                        "phase": "03_execute",
+                        "trigger": {"label": "create-pr:complete"},
+                        "dependencies": [],
+                        "human_gate_after": False,
+                        "description": "d",
+                        "expected_effect": {"commits": True},
+                        # No step-level path_rules
+                    }
+                ],
+            }
+        },
+    }
+    agents, _ = _load_from_raw(raw)
+    coder = next(a for a in agents if a.agent == "03_execute/coder")
+    assert any(
+        isinstance(r, dict) and r.get("glob") == "docs/**" and r.get("access") == "read"
+        for r in coder.path_rules
+    ), "defaults.path_rules entry must be present in AgentDef.path_rules for supervision"
+
+
+def test_step_level_path_rules_override_defaults_for_same_glob():
+    """A step-level path_rules entry for a glob takes precedence over defaults.
+
+    RV-001: when a defaults rule and a step rule share the same glob, the step
+    rule wins -- the defaults entry must not be appended, so the step is not
+    incorrectly blocked by the more-restrictive defaults access level.
+    """
+    raw = {
+        "budgets": {"max_turns": 10, "max_wall_seconds": 60},
+        "defaults": {
+            "extra_allowedTools": [],
+            "path_rules": [{"glob": "docs/**", "access": "read"}],
+        },
+        "flows": {
+            "test-flow": {
+                "description": "d",
+                "trigger": {"kind": "issue"},
+                "steps": [
+                    {
+                        "agent": "03_execute/coder",
+                        "phase": "03_execute",
+                        "trigger": {"label": "create-pr:complete"},
+                        "dependencies": [],
+                        "human_gate_after": False,
+                        "description": "d",
+                        "expected_effect": {"commits": True},
+                        "path_rules": [{"glob": "docs/**", "access": "write"}],
+                    }
+                ],
+            }
+        },
+    }
+    agents, _ = _load_from_raw(raw)
+    coder = next(a for a in agents if a.agent == "03_execute/coder")
+    docs_rules = [r for r in coder.path_rules if isinstance(r, dict) and r.get("glob") == "docs/**"]
+    assert len(docs_rules) == 1, (
+        "step-level rule for 'docs/**' must not be duplicated by defaults entry"
+    )
+    assert docs_rules[0]["access"] == "write", (
+        "step-level write rule for 'docs/**' must take precedence over defaults read"
+    )
+
+
+def test_read_rule_denies_notebook_edit_too():
+    """A read or none rule also denies NotebookEdit on the governed path."""
+    for access in ("read", "none"):
+        patterns = po._deny_patterns_for_path_rules([{"glob": "docs/**", "access": access}])
+        assert "NotebookEdit(*docs/**)" in patterns

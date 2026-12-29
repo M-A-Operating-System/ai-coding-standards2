@@ -300,7 +300,7 @@
           "agent": "03_execute/feature-to-tests",
           "type": "script",
           "script": "scripts/feature-to-tests.sh",
-          "skip_if": "scripts/not-adopted.sh",
+          "skip_if": { "script": "scripts/not-adopted.sh" },
           "phase": "03_execute",
           "trigger": {
             "label": "create-pr:complete"
@@ -326,10 +326,10 @@
           "human_gate_after": false,
           "dependencies": ["03_execute/feature-to-tests"],
           "max_retries": 1,
-          "skip_if": "scripts/not-adopted.sh",
+          "skip_if": { "script": "scripts/not-adopted.sh" },
           "parameters": {
-            "TARGET": "python",
-            "GENERATOR": "scripts/generate_steps.py"
+            "target": "python",
+            "generator": "scripts/generate_steps.py"
           },
           "session": { "scope": "per_issue" },
           "extra_allowedTools": [
@@ -359,7 +359,7 @@
           "human_gate_after": false,
           "dependencies": ["03_execute/test-writer"],
           "max_retries": 1,
-          "skip_if": "scripts/not-adopted.sh",
+          "skip_if": { "script": "scripts/not-adopted.sh" },
           "session": { "scope": "per_issue" },
           "review_loop": {
             "re_invoke": "03_execute/test-writer",
@@ -379,7 +379,7 @@
           "agent": "03_execute/validate-test-design",
           "type": "script",
           "script": "scripts/validate-test-design.sh",
-          "skip_if": "scripts/not-adopted.sh",
+          "skip_if": { "script": "scripts/not-adopted.sh" },
           "phase": "03_execute",
           "trigger": {
             "label": "test-reviewer:complete"
@@ -456,7 +456,7 @@
           "agent": "03_execute/testing",
           "type": "script",
           "script": "scripts/testing.sh",
-          "skip_if": "scripts/not-adopted.sh",
+          "skip_if": { "script": "scripts/not-adopted.sh" },
           "phase": "03_execute",
           "trigger": {
             "label": "ci-gate:complete"
@@ -465,8 +465,8 @@
           "dependencies": ["03_execute/ci-gate"],
           "max_retries": 1,
           "parameters": {
-            "TEST_SCOPE": "all",
-            "TEST_LEVEL": "lite"
+            "test_scope": "all",
+            "test_level": "lite"
           },
           "review_loop": {
             "re_invoke": "03_execute/coder",
@@ -524,7 +524,7 @@
           "agent": "03_execute/regenerate-steps",
           "type": "script",
           "script": "scripts/regenerate-steps.sh",
-          "skip_if": "scripts/not-adopted.sh",
+          "skip_if": { "script": "scripts/not-adopted.sh" },
           "phase": "03_execute",
           "trigger": {
             "label": "merge-conflict:complete"

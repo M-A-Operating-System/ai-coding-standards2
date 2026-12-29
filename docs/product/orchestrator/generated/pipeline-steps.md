@@ -78,6 +78,13 @@ authoritative and these tables are a view of it.
 | `03_execute/regenerate-steps` | `spike` | `epic`, `blocked` | `1` |
 | `03_execute/pr-reviewer` | `spike` | `epic`, `blocked` | `1` |
 
+### Parameters
+
+| Step | Parameters |
+|---|---|
+| `03_execute/test-writer` | `target="python"`, `generator="scripts/generate_steps.py"` |
+| `03_execute/testing` | `test_scope="all"`, `test_level="lite"` |
+
 ### Entitled activities
 
 | Step | Additional entitlements | Declared prohibitions | Git operations |
