@@ -34,7 +34,6 @@ from pipeline_orchestrator import (
     AgentRunResult,
     WorkItem,
     _compute_agent_session_id,
-    _emit_terminal_audit,
     _run_agent,
     _scratch_path,
     AgentDef,
@@ -133,32 +132,19 @@ def _scan_conditions(src_path: Path) -> set:
     """Return the set of condition tokens that appear as actual code conditions
     (not in comments or string literals) in the orchestrator source.
 
-    Uses the AST so string literals and comments are automatically excluded.
+    Walks AST Name nodes. String literals are Constant nodes (never Name), so
+    they are excluded automatically without any line-level filtering. Comments
+    are not in the AST at all, so they are excluded too. A line that both
+    contains a string literal and uses a token as a bare name is handled
+    correctly because the Name node for the bare name is distinct from the
+    Constant node for the string.
     """
     source = src_path.read_text()
     tree = ast.parse(source)
     found = set()
-
-    # Collect line numbers of string literals and comments to exclude.
-    # AST Constant nodes cover string literals.
-    string_lines = set()
     for node in ast.walk(tree):
-        if isinstance(node, ast.Constant) and isinstance(node.value, str):
-            # Multi-line strings span a range; mark all their lines.
-            if hasattr(node, "lineno") and hasattr(node, "end_lineno"):
-                for ln in range(node.lineno, (node.end_lineno or node.lineno) + 1):
-                    string_lines.add(ln)
-
-    lines = source.splitlines()
-    for lineno, line in enumerate(lines, start=1):
-        if lineno in string_lines:
-            continue
-        # Strip inline comments (everything after a bare #)
-        code_part = line.split("#")[0]
-        for token in _CONDITION_TOKENS:
-            if token in code_part:
-                found.add(token)
-
+        if isinstance(node, ast.Name) and node.id in _CONDITION_TOKENS:
+            found.add(node.id)
     return found
 
 
@@ -200,24 +186,51 @@ class TestInvocationModeParity:
     """
 
     def test_performed_by_attribution_matches_mode(self, scenario, monkeypatch):
-        """performed_by in the audit event reflects the invocation mode."""
-        events = []
-        monkeypatch.setattr(orch, "_emit_audit_event", lambda e: events.append(e))
+        """performed_by passed to _apply_result reflects the invocation mode.
+
+        Tests the routing at process_work_item line 9704:
+            performed_by="human" if interactive_result else "agent"
+        If that expression were changed (e.g. always "agent"), interactive_result
+        scenarios would fail here because _apply_result would receive "agent" not "human".
+        """
+        from unittest.mock import MagicMock
+
+        is_interactive = scenario["mode"] == "interactive_result"
+        expected = scenario["performed_by"]
+        captured = []
+
+        def _capture_apply(*a, **k):
+            captured.append(k.get("performed_by", "agent"))
+            return True  # stop the agent loop after the first agent
+
+        monkeypatch.setattr(orch, "is_pipeline_paused", lambda: (False, None, None))
+        monkeypatch.setattr(orch, "is_pipeline_stopped", lambda: (0, ""))
+        monkeypatch.setattr(orch, "promote_gated_agents", lambda *a, **k: a[0])
+        monkeypatch.setattr(orch, "_reclaim_stale_wip", lambda *a, **k: a[3])
+        monkeypatch.setattr(orch, "_clear_satisfied_blocks", lambda *a, **k: a[2])
+        monkeypatch.setattr(orch, "_work_item_has_started", lambda *a, **k: True)
+        monkeypatch.setattr(orch, "_should_run", lambda *a, **k: True)
+        monkeypatch.setattr(orch, "_run_agent", lambda *a, **k: (
+            AgentRunResult(success=True), "complete", "", None, 0.0, 1, False, None, None,
+        ))
+        monkeypatch.setattr(orch, "_apply_result", _capture_apply)
+
+        gh = MagicMock()
+        gh.get_issue_labels.return_value = set()
 
         agent_def = _make_agent_def()
         work_item = _make_work_item()
 
-        _emit_terminal_audit(
-            agent_def, work_item, orch.STATUS_COMPLETE,
-            invoked_at=0.0, session_id="parity-sess", repo="test/repo",
-            performed_by=scenario["performed_by"],
+        orch.process_work_item(
+            work_item, [agent_def], {},
+            gh, dry_run=False, repo="test/repo",
+            interactive_result=is_interactive,
         )
 
-        assert events, "audit event must be emitted"
-        detail = events[0].get("detail", "")
-        expected = f"performed_by={scenario['performed_by']}"
-        assert expected in detail, (
-            f"scenario {scenario['id']!r}: expected {expected!r} in audit detail, got {detail!r}"
+        assert captured, f"scenario {scenario['id']!r}: _apply_result was not called"
+        assert captured[0] == expected, (
+            f"scenario {scenario['id']!r}: expected performed_by={expected!r}, "
+            f"got {captured[0]!r}"
         )
 
     def test_mark_pr_ready_graphql_fallback_path(self, scenario, monkeypatch):
