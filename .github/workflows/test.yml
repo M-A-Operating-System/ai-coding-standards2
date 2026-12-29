@@ -23,6 +23,7 @@ on:
       - 'standards/**'
       - 'taxonomy/**'
       - 'tests/**'
+      - 'docs/features/**'
       - 'ruff.toml'
 permissions:
   contents: read
@@ -55,9 +56,13 @@ jobs:
           pip install ruff==0.16.4
           ruff check .
       - name: Run tests
-        run: pytest tests/ -v
+        run: bash scripts/test.sh
       - name: Run integration tests
-        run: pytest tests/integration/ -v
+        run: bash scripts/test.sh tests/integration/
+      - name: Check drift
+        run: |
+          pytest -m "not pending" tests/ --junitxml=test-results.xml -q --tb=no || true
+          python pipeline/check_drift.py --junit test-results.xml --features docs/features/
       - name: Run shell tests
         run: |
           set -euo pipefail

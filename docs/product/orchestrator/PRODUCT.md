@@ -1957,7 +1957,7 @@ and it is made of commands that already exist; there is no `/maos-hotfix`
 command, because AS-3 admits a hand-written command only when it names a
 single script, and a hotfix sequences chat-AI work that no script can.
 
-Six rules define it:
+Seven rules define it:
 
 1. **Interactive only.** A person runs it in a session. It is never
    scheduled or run headless, and it adds no flow to `pipeline.json`. This
@@ -1972,10 +1972,15 @@ Six rules define it:
    through `prd-writer`, so the coder's dependencies are unmet; run it with
    `--skip-dependency-check`, which bypasses only that check, for that one
    step on that one issue, and is logged when it takes effect.
-5. **Review:** `/maos-pr-reviewer-i {N}`, again with
+5. **Write tests:** `/maos-test-writer-i {N}`, with
+   `--skip-dependency-check`. Writes fixtures, executors, and code-backed
+   functions for the delivered cases; runs the target's generator and
+   commits the result. Skip when the repository has not adopted the testing
+   framework (`scripts/not-adopted.sh` exits 0).
+6. **Review:** `/maos-pr-reviewer-i {N}`, again with
    `--skip-dependency-check`, before merge. Blocking findings are fixed, or
    the person explicitly decides to accept them.
-6. **Merge:** only on the person's explicit instruction, through
+7. **Merge:** only on the person's explicit instruction, through
    `/maos-merge`, which closes the issue (MI-7).
 
 A hotfix skips the sizer, the PRD and docs gates, and the docs PR. The
