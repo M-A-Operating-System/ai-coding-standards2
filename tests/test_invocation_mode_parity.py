@@ -38,7 +38,6 @@ from pipeline_orchestrator import (
     _run_agent,
     _scratch_path,
     AgentDef,
-    _apply_result,
 )
 
 ORCHESTRATOR_SRC = Path(__file__).parent.parent / "pipeline" / "pipeline_orchestrator.py"

@@ -396,6 +396,8 @@ class TestStandardDeliveryRegression:
             assert count >= 1, f"Expected at least 1 triggered step, got {count}"
             assert gh.has_label(42, "coder:complete"), "coder:complete not set"
             assert not gh.has_label(42, "coder:wip"), "coder:wip should be cleared"
+            coder = pipeline_map["03_execute/coder"]
+            assert step_branch(coder, work_item) == "issue-42"
             assert gh.closing_announcement_count(42) >= 1, "No closing announcement found"
             assert not fixture_patches.push_calls, (
                 "interactive_result mode must not call _push_step_branch"
@@ -523,6 +525,8 @@ class TestEpicTwoChildrenRegression:
             assert count >= 1, f"Expected at least 1 triggered step, got {count}"
             assert gh.has_label(100, "coder:complete"), "coder:complete not set"
             assert not gh.has_label(100, "coder:wip"), "coder:wip should be cleared"
+            coder_def = pipeline_map["04_evaluate/coder"]
+            assert step_branch(coder_def, work_item) == "issue-100"
             assert gh.closing_announcement_count(100) >= 1, "No closing announcement found"
             assert not fixture_patches.push_calls, (
                 "interactive_result mode must not call _push_step_branch"
