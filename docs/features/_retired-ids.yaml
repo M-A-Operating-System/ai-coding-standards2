@@ -1,0 +1,5 @@
+# Retired case IDs (STD-PROC-034).
+# Add an ID here when a scenario is removed from main rather than renamed.
+# A retired ID listed here is exempt from the base-branch immutability check
+# and must not be reused in any feature file.
+[]

@@ -112,7 +112,13 @@
         "scripts/scratch-teardown.sh"
       ]
     },
-    "schedule_timezone": "America/New_York"
+    "schedule_timezone": "America/New_York",
+    "path_rules": [
+      {"glob": "tests/product/**", "access": "read"},
+      {"glob": "tests/support/executors/**", "access": "read"},
+      {"glob": "docs/features/**", "access": "read"},
+      {"glob": "docs/features/_steps/**", "access": "read"}
+    ]
   },
 
   "flows": {
@@ -255,7 +261,11 @@
           "stopOnLevel": 1,
           "expected_effect": { "commits": true },
           "value_add": "FIRST",
-          "description": "Runs after create-docs-pr opens the design PR. Copies the approved PRD's Gherkin scenarios into docs/features/{feature}.md (mechanical) and cross-checks the PRD against existing product documentation in docs/product/. Writes changes using its Write tool and commits them in its own worktree; the orchestrator then pushes the DESIGN branch (issue-{N}-docs, this flow's 'docs' pull request) so they land in the design PR. Posts a summary comment. self_gates: true -- the agent itself decides whether to gate on prd-docs-updater:approved (only when docs/product/ prose changed) or advance straight (mechanical docs/features/ copy only, or no changes needed); either way merge-docs-pr then publishes the design to main ahead of the build phase (two-phase design->build, issue #247). Skipped for spike issues. Skipped for epic/blocked issues."
+          "description": "Runs after create-docs-pr opens the design PR. Copies the approved PRD's Gherkin scenarios into docs/features/{capability}/{feature}.feature (mechanical; the issue must carry a capability: label, otherwise the step blocks with a named reason) and cross-checks the PRD against existing product documentation in docs/product/. Writes changes using its Write tool and commits them in its own worktree; the orchestrator then pushes the DESIGN branch (issue-{N}-docs, this flow's 'docs' pull request) so they land in the design PR. Posts a summary comment. self_gates: true -- the agent itself decides whether to gate on prd-docs-updater:approved (only when docs/product/ prose changed) or advance straight (mechanical docs/features/ copy only, or no changes needed); either way merge-docs-pr then publishes the design to main ahead of the build phase (two-phase design->build, issue #247). Skipped for spike issues. Skipped for epic/blocked issues.",
+          "path_rules": [
+            {"glob": "docs/features/**", "access": "write"},
+            {"glob": "docs/features/_steps/**", "access": "write"}
+          ]
         },
 
         {
@@ -297,14 +307,132 @@
         },
 
         {
-          "agent": "03_execute/coder",
+          "agent": "03_execute/feature-to-tests",
+          "type": "script",
+          "script": "scripts/feature-to-tests.sh",
+          "skip_if": { "script": "scripts/not-adopted.sh" },
           "phase": "03_execute",
           "trigger": {
             "label": "create-pr:complete"
           },
           "human_gate_after": false,
-          "resolve_pr_number": true,
           "dependencies": ["01_product_docs/create-pr"],
+          "max_retries": 1,
+          "exclude_classifications": ["spike"],
+          "exclude_labels": ["epic", "blocked"],
+          "git_ops": { "commit_after": false, "commits_to": "code" },
+          "stopOnLevel": 2,
+          "expected_effect": { "commits": false },
+          "value_add": "NEVER",
+          "description": "Scripted step (issue #896, step 3.1): compiles the approved feature files for the change and publishes the concrete case inventory as a structured artefact on the driving issue. Reports source paths, case IDs, and the approved revision. Blocks on invalid Gherkin or case-identity errors. Completes with a note when the issue delivers no pending scenario. Repositories that have not adopted the testing process (no scripts/test.sh or no docs/features/_steps/) complete cleanly with no action.",
+          "outcomes": [{"key": "complete"}]
+        },
+
+        {
+          "agent": "03_execute/test-writer",
+          "phase": "03_execute",
+          "trigger": {
+            "label": "feature-to-tests:complete"
+          },
+          "human_gate_after": false,
+          "dependencies": ["03_execute/feature-to-tests"],
+          "max_retries": 1,
+          "skip_if": { "script": "scripts/not-adopted.sh" },
+          "parameters": {
+            "target": "python",
+            "generator": "scripts/generate_steps.py"
+          },
+          "session": { "scope": "per_issue" },
+          "extra_allowedTools": [
+            "Bash(git add *)",
+            "Bash(git commit *)",
+            "Bash(git status *)",
+            "Bash(git diff *)",
+            "Bash(python3 *)"
+          ],
+          "git_ops": { "commit_after": true, "commits_to": "code" },
+          "exclude_classifications": ["spike"],
+          "exclude_labels": ["epic", "blocked"],
+          "model": "claude-sonnet-4-6",
+          "budgets": { "max_turns": 60 },
+          "stopOnLevel": 1,
+          "expected_effect": { "commits": true },
+          "deny_groups": ["destructive-git-operations", "repository-safety-bypass", "sensitive-host-access"],
+          "value_add": "FIRST",
+          "description": "Agent step (issue #938, req 3.2): runs the repository's configured generator for the pending cases, adds fixtures, executors for new kinds, and code-backed step functions, then commits to the build branch. The target and generator come from this step's parameters block. Blocks with a named reason when a required product decision is absent. Skipped when the repository has not adopted the testing process.",
+          "outcomes": [{"key": "complete"}],
+          "path_rules": [
+            {"glob": "tests/product/**", "access": "write"},
+            {"glob": "tests/support/executors/**", "access": "write"}
+          ]
+        },
+
+        {
+          "agent": "03_execute/test-reviewer",
+          "phase": "03_execute",
+          "trigger": {
+            "label": "test-writer:complete"
+          },
+          "human_gate_after": false,
+          "dependencies": ["03_execute/test-writer"],
+          "max_retries": 1,
+          "skip_if": { "script": "scripts/not-adopted.sh" },
+          "session": { "scope": "per_issue" },
+          "review_loop": {
+            "re_invoke": "03_execute/test-writer",
+            "max_cycles": 2
+          },
+          "exclude_classifications": ["spike"],
+          "exclude_labels": ["epic", "blocked"],
+          "model": "claude-sonnet-4-6",
+          "budgets": { "max_turns": 40 },
+          "stopOnLevel": 1,
+          "expected_effect": { "commits": false },
+          "deny_groups": ["destructive-git-operations", "repository-safety-bypass", "sensitive-host-access"],
+          "value_add": "FIRST",
+          "description": "Agent step (issue #939, req 3.3): reviews each test file committed by test-writer for six correctness properties -- observable present, expected value sourced from the scenario, comparison uses the declared oracle, oracle fails when expectation does not hold, oracle passes when expectation holds, and parameters as data. Returns structured findings only; makes no commits and edits no files. Blocking findings return outcome: review and route back to test-writer through the configured review loop. Skipped when the repository has not adopted the testing process.",
+          "outcomes": [{"key": "approve"}, {"key": "revise"}]
+        },
+
+        {
+          "agent": "03_execute/validate-test-design",
+          "type": "script",
+          "script": "scripts/validate-test-design.sh",
+          "skip_if": { "script": "scripts/not-adopted.sh" },
+          "phase": "03_execute",
+          "trigger": {
+            "label": "test-reviewer:complete"
+          },
+          "human_gate_after": false,
+          "dependencies": ["03_execute/test-reviewer"],
+          "max_retries": 1,
+          "review_loop": {
+            "re_invoke": "03_execute/test-writer",
+            "max_cycles": 2
+          },
+          "exclude_classifications": ["spike"],
+          "exclude_labels": ["epic", "blocked"],
+          "git_ops": { "commit_after": true, "commits_to": "code" },
+          "stopOnLevel": 2,
+          "expected_effect": { "commits": true },
+          "value_add": "NEVER",
+          "description": "Scripted step (issue #896, step 3.4): verifies every delivered case is present in the feature files, every step resolves to exactly one catalogue entry, and runs the cases on the baseline by case ID overriding the @pending exclusion. Classifies each result: assertion_failure, setup_failure, unreadable_response, error. A setup failure, unreadable response, error, or a new-behaviour case that does not fail with an assertion failure returns to test-writer. On success, removes @pending from exactly the delivered cases and commits; refuses if the diff touches non-@pending lines. Repositories that have not adopted the testing process complete cleanly with no action.",
+          "outcomes": [{"key": "complete"}, {"key": "reject"}],
+          "path_rules": [
+            {"glob": "docs/features/**", "access": "write"},
+            {"glob": "docs/features/_steps/**", "access": "write"}
+          ]
+        },
+
+        {
+          "agent": "03_execute/coder",
+          "phase": "03_execute",
+          "trigger": {
+            "label": "validate-test-design:complete"
+          },
+          "human_gate_after": false,
+          "resolve_pr_number": true,
+          "dependencies": ["03_execute/validate-test-design"],
           "max_retries": 1,
           "session": { "scope": "per_issue" },
           "extra_allowedTools": ["Bash"],
@@ -349,16 +477,45 @@
         },
 
         {
-          "agent": "03_execute/merge-conflict",
+          "agent": "03_execute/testing",
+          "type": "script",
+          "script": "scripts/testing.sh",
+          "skip_if": { "script": "scripts/not-adopted.sh" },
           "phase": "03_execute",
           "trigger": {
             "label": "ci-gate:complete"
+          },
+          "human_gate_after": false,
+          "dependencies": ["03_execute/ci-gate"],
+          "max_retries": 1,
+          "parameters": {
+            "test_scope": "all",
+            "test_level": "lite"
+          },
+          "review_loop": {
+            "re_invoke": "03_execute/coder",
+            "max_cycles": 3
+          },
+          "exclude_classifications": ["spike"],
+          "exclude_labels": ["epic", "blocked"],
+          "budgets": { "max_wall_seconds": 600 },
+          "stopOnLevel": 2,
+          "expected_effect": { "commits": false },
+          "value_add": "NEVER",
+          "description": "Scripted step (issue #898, step 3.5): runs scripts/test.sh in a throwaway worktree of the PR head with the configured test_scope and test_level. Reports tested revision, case IDs, runner, outcome, and failure reason. Records baseline and candidate evidence for the change type (06 s7): for enhancements and bugs, runs delivered cases on the baseline to verify they fail with assertion failure before the fix; for security, runs the functional pack on both revisions. Assertion failures return to the coder; infrastructure errors block. Repositories that have not adopted the testing process (no scripts/test.sh or no docs/features/_steps/) complete cleanly with no action."
+        },
+
+        {
+          "agent": "03_execute/merge-conflict",
+          "phase": "03_execute",
+          "trigger": {
+            "label": "testing:complete"
           },
           "human_gate_after": true,
           "human_gate_label": "merge-conflict:approved",
           "self_gates": true,
           "resolve_pr_number": true,
-          "dependencies": ["03_execute/ci-gate"],
+          "dependencies": ["03_execute/ci-gate", "03_execute/testing"],
           "max_retries": 1,
           "session": { "scope": "per_issue", "resume": false },
           "extra_allowedTools": [
@@ -384,7 +541,31 @@
           "stopOnLevel": 1,
           "expected_effect": { "commits": false },
           "value_add": "NEVER",
-          "description": "Checks for merge conflicts on the issue PR after CI passes. If the branch is clean, immediately emits complete; self_gates (issue #425) lets that :complete stand as-is with no gate label ever applied, so the pipeline advances to pr-reviewer uninterrupted. If conflicts are found, emits review -- the pipeline pauses at the merge-conflict:approved gate until a human approves the resolution plan, then the coder is re-invoked to apply the agreed resolutions. Skipped for epic/blocked issues."
+          "description": "Checks for merge conflicts on the issue PR after CI passes. Is instructed in its prompt to write to product code only and to treat the product test paths and feature files as read-only. If the branch is clean, immediately emits complete; self_gates (issue #425) lets that :complete stand as-is with no gate label ever applied, so the pipeline advances to regenerate-steps and then pr-reviewer uninterrupted. If conflicts are found in generated step definition files, routes to regenerate-steps. Conflicts in a fixture, executor or code-backed step return to test-writer; conflicts in a feature file return to the design gate. All other conflicts emit review -- the pipeline pauses at the merge-conflict:approved gate until a human approves the resolution plan, then the coder is re-invoked to apply the agreed resolutions. Skipped for epic/blocked issues."
+        },
+
+        {
+          "agent": "03_execute/regenerate-steps",
+          "type": "script",
+          "script": "scripts/regenerate-steps.sh",
+          "skip_if": { "script": "scripts/not-adopted.sh" },
+          "phase": "03_execute",
+          "trigger": {
+            "label": "merge-conflict:complete"
+          },
+          "human_gate_after": false,
+          "dependencies": ["03_execute/merge-conflict"],
+          "max_retries": 1,
+          "exclude_classifications": ["spike"],
+          "exclude_labels": ["epic", "blocked"],
+          "git_ops": { "commit_after": true, "commits_to": "code" },
+          "stopOnLevel": 2,
+          "expected_effect": { "commits": true },
+          "value_add": "NEVER",
+          "description": "Scripted step (issue #940, req 3.6): runs after merge-conflict:complete; exits without committing when the generated step definitions are already up to date, and rebuilds them from the catalogue when they are stale. Runs the step-definition generator for the python target, regenerates from the current catalogue state, and commits only the generated-steps directory. Completes with a note and commits nothing when the generated files are already up to date. Repositories that have not adopted the testing process (no scripts/test.sh or no docs/features/_steps/) are skipped via skip_if.",
+          "path_rules": [
+            {"glob": "tests/product/**/steps/generated/**", "access": "write"}
+          ]
         },
 
         {
@@ -395,7 +576,7 @@
           },
           "human_gate_after": false,
           "resolve_pr_number": true,
-          "dependencies": ["03_execute/merge-conflict"],
+          "dependencies": ["03_execute/merge-conflict", "03_execute/regenerate-steps"],
           "max_retries": 1,
           "session": { "scope": "per_issue", "resume": false },
           "allow_groups": ["github-read-access"],
@@ -409,7 +590,7 @@
           "review_loop": {
             "re_invoke": "03_execute/coder",
             "max_cycles": 3,
-            "also_clear": ["03_execute/ci-gate", "03_execute/merge-conflict"]
+            "also_clear": ["03_execute/ci-gate", "03_execute/testing", "03_execute/merge-conflict"]
           },
           "git_ops": {
             "commit_after": false
