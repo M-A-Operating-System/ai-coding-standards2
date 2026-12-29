@@ -64,9 +64,9 @@ SCENARIOS = [
         "performed_by": "agent",
         "graphql": "available",
         "covers": {
-            "interactive_result",   # headless path -- not interactive_result
-            "performed_by",         # performed_by=agent
-            "mark_pr_ready",        # GraphQL-equivalent REST path attempted
+            "interactive_result",    # headless path -- not interactive_result
+            "performed_by",          # performed_by=agent
+            "_ready_pr_number",      # GraphQL fallback try/except in _mark_pr_ready_if_requested
         },
     },
     {
@@ -75,9 +75,9 @@ SCENARIOS = [
         "performed_by": "human",
         "graphql": "available",
         "covers": {
-            "interactive_result",   # interactive_result=True branch
-            "performed_by",         # performed_by=human
-            "mark_pr_ready",
+            "interactive_result",    # interactive_result=True branch
+            "performed_by",          # performed_by=human
+            "_ready_pr_number",
         },
     },
     {
@@ -88,7 +88,7 @@ SCENARIOS = [
         "covers": {
             "interactive_result",
             "performed_by",
-            "mark_pr_ready",        # mark_pr_ready raises -> fallback / warning path
+            "_ready_pr_number",      # gh.mark_pr_ready raises -> except branch logs WARNING
         },
     },
     {
@@ -99,7 +99,7 @@ SCENARIOS = [
         "covers": {
             "interactive_result",
             "performed_by",
-            "mark_pr_ready",
+            "_ready_pr_number",
         },
     },
 ]
@@ -113,10 +113,16 @@ _ALL_COVERED = {token for s in SCENARIOS for token in s["covers"]}
 
 # Tokens the scanner looks for in orchestrator source lines.
 # A line containing a token is a "condition" that must be covered.
+#
+# "mark_pr_ready" is NOT used as a token because it appears on function
+# definition and call-site lines that are not conditional branches.
+# "_ready_pr_number" is a local variable unique to _mark_pr_ready_if_requested
+# and appears only inside the try/except block that is the actual GraphQL
+# fallback conditional; it is a precise proxy for that branch.
 _CONDITION_TOKENS = {
     "interactive_result": "interactive_result",
     "performed_by": "performed_by",
-    "mark_pr_ready": "mark_pr_ready",
+    "_ready_pr_number": "_ready_pr_number",
 }
 
 # Lines that contain a token only as part of a string literal, docstring, or
@@ -280,6 +286,9 @@ class TestInvocationModeParity:
         monkeypatch.setattr(orch, "_emit_audit_event", lambda *a, **k: None)
         monkeypatch.setattr(orch, "_post_cycle_metrics", lambda *a, **k: None)
         monkeypatch.setattr(orch.subprocess, "run", _boom_subprocess)
+        # Redirect _WORKTREE_ROOT to tmp_path so _create_run_worktree's mkdir
+        # stays inside pytest's managed temp directory and is cleaned up automatically.
+        monkeypatch.setattr(orch, "_WORKTREE_ROOT", tmp_path / "worktree_root")
 
         from unittest.mock import MagicMock
         gh = MagicMock()

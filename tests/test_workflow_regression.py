@@ -26,6 +26,7 @@ import logging
 import re
 import shutil
 import sys
+import types
 from pathlib import Path
 
 import pytest
@@ -274,7 +275,8 @@ def fixture_patches(monkeypatch, tmp_path):
     Path(worktree_dir).mkdir(parents=True, exist_ok=True)
     monkeypatch.setattr(orch, "_create_run_worktree", lambda branch: worktree_dir)
     monkeypatch.setattr(orch, "_remove_run_worktree", lambda p: None)
-    monkeypatch.setattr(orch, "_push_step_branch", lambda *a, **k: None)
+    push_calls = []
+    monkeypatch.setattr(orch, "_push_step_branch", lambda *a, **k: push_calls.append((a, k)))
     monkeypatch.setattr(orch, "_post_cycle_metrics", lambda *a, **k: None)
     monkeypatch.setattr(orch, "_emit_audit_event", lambda *a, **k: None)
     monkeypatch.setattr(orch, "_gate_label_human_applied", lambda *a, **k: True)
@@ -282,7 +284,7 @@ def fixture_patches(monkeypatch, tmp_path):
     monkeypatch.setattr(orch, "is_pipeline_stopped", lambda: (0, ""))
     monkeypatch.setattr(orch, "_run_lifecycle_scripts", lambda *a, **k: None)
     monkeypatch.setattr(orch, "_HEADLESS", True)
-    return tmp_path
+    return types.SimpleNamespace(tmp_path=tmp_path, push_calls=push_calls)
 
 
 # ---------------------------------------------------------------------------
@@ -358,6 +360,9 @@ class TestStandardDeliveryRegression:
             coder = pipeline_map["03_execute/coder"]
             assert step_branch(coder, work_item) == "issue-42"
             assert gh.closing_announcement_count(42) >= 1, "No closing announcement found"
+            assert fixture_patches.push_calls, (
+                "coder has commit_after=True; _push_step_branch must be called in headless mode"
+            )
             for rec in caplog.records:
                 if rec.levelno == logging.WARNING:
                     assert _allowlisted(rec.message), (
@@ -392,6 +397,9 @@ class TestStandardDeliveryRegression:
             assert gh.has_label(42, "coder:complete"), "coder:complete not set"
             assert not gh.has_label(42, "coder:wip"), "coder:wip should be cleared"
             assert gh.closing_announcement_count(42) >= 1, "No closing announcement found"
+            assert not fixture_patches.push_calls, (
+                "interactive_result mode must not call _push_step_branch"
+            )
             for rec in caplog.records:
                 if rec.levelno == logging.WARNING:
                     assert _allowlisted(rec.message), (
@@ -446,9 +454,15 @@ class TestEpicTwoChildrenRegression:
     def test_headless_create_pr_triggers_when_all_children_closed(
         self, fixture_patches, caplog
     ):
-        """headless mode: create-pr script runs once both children are closed."""
+        """headless mode: create-pr script runs once both children are closed.
+
+        Only the create-pr agent is loaded here (coder is excluded) so this
+        test isolates the trigger behaviour without also running the coder.
+        """
         gh = self._build_fixture()
         agents, pipeline_map = self._load_agents()
+        # Narrow to create-pr only so the coder step doesn't run in the same tick.
+        agents_create_pr = [a for a in agents if a.agent == "04_evaluate/create-pr"]
         work_item = WorkItem(
             number=100, kind="issue", title="Epic issue",
             labels=set(gh.get_issue_labels(100)),
@@ -457,7 +471,7 @@ class TestEpicTwoChildrenRegression:
 
         with caplog.at_level(logging.WARNING, logger="orchestrator"):
             count = process_work_item(
-                work_item, agents, pipeline_map, gh,
+                work_item, agents_create_pr, pipeline_map, gh,
                 dry_run=False, repo=FIXTURE_REPO,
                 session_id="test-session",
                 interactive_result=False,
@@ -470,13 +484,17 @@ class TestEpicTwoChildrenRegression:
             create_pr = pipeline_map["04_evaluate/create-pr"]
             assert step_branch(create_pr, work_item) == "issue-100"
             assert gh.closing_announcement_count(100) >= 1, "No closing announcement found"
+            # create-pr is a script step without commit_after; push must not fire.
+            assert not fixture_patches.push_calls, (
+                "create-pr is a script step (commit_after=False); _push_step_branch must not be called"
+            )
             for rec in caplog.records:
                 if rec.levelno == logging.WARNING:
                     assert _allowlisted(rec.message), (
                         f"Unexpected WARNING: {rec.message!r}"
                     )
         finally:
-            _cleanup_scratch(agents, work_item, FIXTURE_REPO)
+            _cleanup_scratch(agents_create_pr, work_item, FIXTURE_REPO)
 
     def test_interactive_result_coder_runs_after_create_pr(
         self, fixture_patches, caplog
@@ -506,6 +524,9 @@ class TestEpicTwoChildrenRegression:
             assert gh.has_label(100, "coder:complete"), "coder:complete not set"
             assert not gh.has_label(100, "coder:wip"), "coder:wip should be cleared"
             assert gh.closing_announcement_count(100) >= 1, "No closing announcement found"
+            assert not fixture_patches.push_calls, (
+                "interactive_result mode must not call _push_step_branch"
+            )
             for rec in caplog.records:
                 if rec.levelno == logging.WARNING:
                     assert _allowlisted(rec.message), (
@@ -513,3 +534,85 @@ class TestEpicTwoChildrenRegression:
                     )
         finally:
             shutil.rmtree(scratch, ignore_errors=True)
+
+    def test_headless_coder_runs_after_create_pr(
+        self, fixture_patches, caplog
+    ):
+        """headless mode: coder step runs once create-pr:complete is set."""
+        gh = self._build_fixture(pre_labels={"create-pr:complete"})
+        agents, pipeline_map = self._load_agents()
+        work_item = WorkItem(
+            number=100, kind="issue", title="Epic issue",
+            labels=set(gh.get_issue_labels(100)),
+            url="https://github.com/fixture/repo/issues/100",
+        )
+
+        with caplog.at_level(logging.WARNING, logger="orchestrator"):
+            count = process_work_item(
+                work_item, agents, pipeline_map, gh,
+                dry_run=False, repo=FIXTURE_REPO,
+                session_id="test-session",
+                interactive_result=False,
+            )
+
+        try:
+            assert count >= 1, f"Expected at least 1 triggered step, got {count}"
+            assert gh.has_label(100, "coder:complete"), "coder:complete not set"
+            assert not gh.has_label(100, "coder:wip"), "coder:wip should be cleared"
+            coder = pipeline_map["04_evaluate/coder"]
+            assert step_branch(coder, work_item) == "issue-100"
+            assert gh.closing_announcement_count(100) >= 1, "No closing announcement found"
+            assert fixture_patches.push_calls, (
+                "coder has commit_after=True; _push_step_branch must be called in headless mode"
+            )
+            for rec in caplog.records:
+                if rec.levelno == logging.WARNING:
+                    assert _allowlisted(rec.message), (
+                        f"Unexpected WARNING: {rec.message!r}"
+                    )
+        finally:
+            _cleanup_scratch(agents, work_item, FIXTURE_REPO)
+
+    def test_interactive_result_create_pr_completes(
+        self, fixture_patches, caplog
+    ):
+        """--interactive-result mode: create-pr (a script step) still runs correctly.
+
+        Script steps are not affected by interactive_result mode -- they always
+        run via invoke_script. This test confirms that setting interactive_result=True
+        on process_work_item does not break a script-type step. Only the create-pr
+        agent is loaded (coder is excluded) to isolate this scenario.
+        """
+        gh = self._build_fixture()
+        agents, pipeline_map = self._load_agents()
+        # Narrow to create-pr only so the coder step doesn't run in the same tick.
+        agents_create_pr = [a for a in agents if a.agent == "04_evaluate/create-pr"]
+        work_item = WorkItem(
+            number=100, kind="issue", title="Epic issue",
+            labels=set(gh.get_issue_labels(100)),
+            url="https://github.com/fixture/repo/issues/100",
+        )
+
+        with caplog.at_level(logging.WARNING, logger="orchestrator"):
+            count = process_work_item(
+                work_item, agents_create_pr, pipeline_map, gh,
+                dry_run=False, repo=FIXTURE_REPO,
+                session_id="test-session",
+                interactive_result=True,
+            )
+
+        try:
+            assert count >= 1, f"Expected at least 1 triggered step, got {count}"
+            assert gh.has_label(100, "create-pr:complete"), "create-pr:complete not set"
+            assert not gh.has_label(100, "create-pr:wip"), "create-pr:wip should be cleared"
+            assert gh.closing_announcement_count(100) >= 1, "No closing announcement found"
+            assert not fixture_patches.push_calls, (
+                "create-pr is a script step (commit_after=False); _push_step_branch must not be called"
+            )
+            for rec in caplog.records:
+                if rec.levelno == logging.WARNING:
+                    assert _allowlisted(rec.message), (
+                        f"Unexpected WARNING: {rec.message!r}"
+                    )
+        finally:
+            _cleanup_scratch(agents_create_pr, work_item, FIXTURE_REPO)
