@@ -425,13 +425,15 @@ def _extract_dropdown_value(body: str, field_id: str, options: list[str]) -> Opt
     }
     heading = label_map.get(field_id, field_id)
     heading_full = f"### {heading}"
+    matched_len = len(heading_full)
     idx = body.find(heading_full)
     if idx == -1:
         idx = body.lower().find(heading.lower())
+        matched_len = len(heading)
     if idx == -1:
         return None
     # Bound the snippet to this section only: stop at the next '###' heading.
-    next_heading_pos = body.find("###", idx + len(heading_full))
+    next_heading_pos = body.find("###", idx + matched_len)
     snippet = body[idx: next_heading_pos if next_heading_pos != -1 else len(body)].lower()
     for option in options:
         if option.lower() in snippet:

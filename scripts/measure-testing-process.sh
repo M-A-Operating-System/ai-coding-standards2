@@ -46,17 +46,16 @@ fi
 SCRATCH="${AI_AGILE_SCRATCH:-/tmp}"
 tmpdir=$(mktemp -d)
 trap 'rm -rf -- "$tmpdir"' EXIT
-json_out="${tmpdir}/metrics.json"
+report_out="${tmpdir}/report.txt"
 stderr_file="${tmpdir}/stderr"
 
-# Run the script.
+# Run the script once; capture the report so it is printed without a second run.
 _py_exit=0
 python3 -I "$PYTHON_SCRIPT" \
     --features "${REPO_ROOT}/docs/features" \
     --baselines "$BASELINES_FILE" \
     --repo "${REPO:-}" \
-    --json \
-    > "$json_out" 2>"$stderr_file" || _py_exit=$?
+    > "$report_out" 2>"$stderr_file" || _py_exit=$?
 
 if [[ -s "$stderr_file" ]]; then
     cat -- "$stderr_file" >&2
@@ -68,12 +67,8 @@ if [[ $_py_exit -ne 0 ]]; then
     exit 0
 fi
 
-# Print the human-readable report (runs the script again in report mode).
-python3 -I "$PYTHON_SCRIPT" \
-    --features "${REPO_ROOT}/docs/features" \
-    --baselines "$BASELINES_FILE" \
-    --repo "${REPO:-}" \
-    2>/dev/null || true
+# Print the human-readable report.
+cat -- "$report_out"
 
 # If no baselines file exists yet, record it now.
 if [[ ! -f "$BASELINES_FILE" ]]; then

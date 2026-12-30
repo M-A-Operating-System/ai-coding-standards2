@@ -545,6 +545,11 @@ class TestExtractDropdownValue:
         result = _extract_dropdown_value(body, "root-cause-class", ROOT_CAUSE_CLASSES)
         assert result == "test gap"
 
+    def test_fallback_heading_match_stops_at_the_next_section(self):
+        """The case-insensitive fallback bounds the snippet with the matched heading length."""
+        body = "where found\n### Root-cause class\n\nreview"
+        assert _extract_dropdown_value(body, "where-found", WHERE_FOUND_OPTIONS) is None
+
     def test_returns_none_when_no_match(self):
         body = "### Some other heading\n\nsome value"
         result = _extract_dropdown_value(body, "where-found", WHERE_FOUND_OPTIONS)
