@@ -37,7 +37,7 @@ class WorkflowWorld:
         self.labels: dict[str, list[str]] = {}
         self.comments: dict[str, list[dict]] = {}
         self.agent_calls: list[dict] = []
-        self.step_outcomes: dict[str, str] = {}
+        self.step_outcomes: dict[str, Any] = {}
 
     def setup(self) -> "WorkflowWorld":
         """Create a fresh throwaway git repository and state directory."""

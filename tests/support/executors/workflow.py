@@ -232,11 +232,21 @@ def run(
 def check_workflow(
     world: "WorkflowWorld", observable: str, oracle: str, expected: Any
 ) -> ExecutorResult:
-    """Check workflow step outcomes in the world state.
+    """Check workflow-kind observables in the world state.
 
-    observable forms:
-      "steps"       -- the full dict of step outcomes
-      "<step_name>" -- the outcome string for a single named step
+    world.step_outcomes (dict[str, Any]) is the backing store for ALL
+    workflow-kind observables.  Generated step definitions place their state
+    here by observable name.  Values may be strings, ints, or lists depending
+    on the observable; the oracle is applied to whatever is stored.
+
+    Observable forms:
+      "steps"            -- the full step_outcomes dict
+      "<observable_name>" -- the value stored under that key, e.g.:
+                            "coder"            -> outcome string ("complete")
+                            "case_inventory"   -> list of case-identity strings
+                            "block.reason"     -> string
+                            "ci.result"        -> string
+                            "git.push.count"   -> int
     """
     if observable == "steps":
         return _apply(oracle, world.step_outcomes, expected)
