@@ -762,6 +762,25 @@ class TestEveryOracleOnRepresentativeExecutors:
             self._assert_fails(check_workflow(world, "steps", "count", 2))
 
 
+class TestRepositoryGitCallsAreBounded:
+    """A stuck git process fails the observation instead of hanging the run."""
+
+    @pytest.mark.parametrize("observable", ["branch:main", "commits"])
+    def test_a_git_call_that_never_returns_is_an_error(self, observable, tmp_path, monkeypatch):
+        from tests.support.executors import workflow as workflow_executors
+
+        fake_git = tmp_path / "git"
+        fake_git.write_text("#!/bin/sh\nsleep 30\n")
+        fake_git.chmod(0o755)
+        with WorkflowWorld() as world:
+            # Put the stuck git first on PATH only after the world is built.
+            monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
+            monkeypatch.setattr(workflow_executors, "_GIT_TIMEOUT_SECONDS", 1)
+            result = check_repository(world, observable, "equals", 1)
+        assert result.passed is False
+        assert result.failure_kind == "error"
+
+
 class TestRepositoryExecutorRunInterface:
     """Tests for repository.run() -- the generated-step executor interface."""
 
