@@ -27,6 +27,7 @@ authoritative and these tables are a view of it.
 | `metrics-aggregation` | schedule `0 0 * * 1` | -- |
 | `metrics-aggregation-daily` | schedule `0 1 * * *` | -- |
 | `metrics-report` | schedule `0 2 * * 1` | -- |
+| `testing-process-metrics` | schedule `0 6 * * 4` | -- |
 | `weekly-release` | schedule `0 9 * * 3` | -- |
 | `patch-tag` | event `pull_request.closed` | -- |
 
@@ -550,6 +551,26 @@ The groups below are this step's authoritative deny list, flattened at load time
 | Step | Additional entitlements | Declared prohibitions | Git operations |
 |---|---|---|---|
 | `05_continuous/metrics-report` | -- | -- | -- |
+
+## Flow: `testing-process-metrics`
+
+### Sequence and gates
+
+| Step | Kind | Unit | Trigger | Depends on | Human gate |
+|---|---|---|---|---|---|
+| `05_continuous/testing-process-metrics` | script | `item` | event `schedule` | -- | -- |
+
+### Exclusions and retries
+
+| Step | Excluded classifications | Excluded labels | Max retries |
+|---|---|---|---|
+| `05_continuous/testing-process-metrics` | -- | -- | `1` |
+
+### Entitled activities
+
+| Step | Additional entitlements | Declared prohibitions | Git operations |
+|---|---|---|---|
+| `05_continuous/testing-process-metrics` | -- | -- | -- |
 
 ## Flow: `weekly-release`
 

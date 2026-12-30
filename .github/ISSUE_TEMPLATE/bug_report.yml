@@ -52,6 +52,30 @@ body:
       description: How would we know this is fixed? A short checklist is fine.
     validations:
       required: true
+  - type: dropdown
+    id: where-found
+    attributes:
+      label: Where found
+      description: Where was this bug discovered?
+      options:
+        - client repository
+        - development
+        - review
+    validations:
+      required: true
+  - type: dropdown
+    id: root-cause-class
+    attributes:
+      label: Root-cause class
+      description: Which class of root cause best describes this bug?
+      options:
+        - mode parity
+        - step seam
+        - prompt or agent behaviour
+        - silent default
+        - test gap
+    validations:
+      required: true
   - type: textarea
     id: root-cause
     attributes:
