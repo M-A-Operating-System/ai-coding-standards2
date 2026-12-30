@@ -37,7 +37,7 @@ class WorkflowWorld:
         self.labels: dict[str, list[str]] = {}
         self.comments: dict[str, list[dict]] = {}
         self.agent_calls: list[dict] = []
-        self.step_outcomes: dict[str, str] = {}
+        self.step_outcomes: dict[str, Any] = {}
 
     def setup(self) -> "WorkflowWorld":
         """Create a fresh throwaway git repository and state directory."""
@@ -106,7 +106,7 @@ class WorkflowWorld:
         """Record that an agent was invoked with a given outcome."""
         self.agent_calls.append({"agent": agent, "outcome": outcome, "summary": summary})
 
-    def record_step_outcome(self, step: str, outcome: str) -> None:
+    def record_step_outcome(self, step: str, outcome: Any) -> None:
         """Record the outcome of a workflow step."""
         self.step_outcomes[step] = outcome
 

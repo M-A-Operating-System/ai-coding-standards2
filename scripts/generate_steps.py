@@ -53,6 +53,14 @@ KIND_TARGETS = {
     "http": ("http_url", '""'),
     "file": ("file_path", '""'),
     "process": ("process_command", "[]"),
+    "records": ("workflow_world", "None"),
+    "exit": ("workflow_world", "None"),
+    "repository": ("workflow_world", "None"),
+    "content": ("workflow_world", "None"),
+    "labels": ("workflow_world", "None"),
+    "comments": ("workflow_world", "None"),
+    "agent": ("workflow_world", "None"),
+    "workflow": ("workflow_world", "None"),
 }
 
 TYPE_FORMAT_SPECS = {
@@ -215,6 +223,12 @@ def generate(features_root: Path, out_dir: Path) -> None:
 
     for entry, source in entries:
         filename = _phrase_to_filename(entry["phrase"])
+        if entry.get("code_backed"):
+            print(
+                f"note: skipping code_backed entry '{entry['phrase']}' in {source}",
+                file=sys.stderr,
+            )
+            continue
         if filename in phrase_for_file:
             raise SystemExit(
                 f"error: {source}: phrase '{entry['phrase']}' would write {filename}, "

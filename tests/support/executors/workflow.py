@@ -10,7 +10,8 @@ distinguishes the four named outcomes:
   error              -- unexpected runtime error during the observation
 
 Kinds and their observable specifiers:
-  records    -- any string key (observes world.records); "all" for the full list
+  records    -- the observable is ignored: the oracle is always applied to the
+                full world.records list ("all" is conventional)
   exit       -- any value (observes world.exit_code); "code" is conventional
   repository -- "branch:<name>" (branch existence), "file:<path>" (file content),
                 "commits" (commit count on HEAD)
@@ -27,6 +28,10 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from . import ExecutorResult, apply_oracle
+
+# Upper bound for each git call, so a locked index or a stuck filesystem fails
+# the observation instead of hanging the test run.
+_GIT_TIMEOUT_SECONDS = 30
 
 if TYPE_CHECKING:
     from tests.support.workflow_world import WorkflowWorld
@@ -70,7 +75,7 @@ def _inside_repo(world: "WorkflowWorld", rel: str) -> "Path | None":
 def check_records(
     world: "WorkflowWorld", observable: str, oracle: str, expected: Any
 ) -> ExecutorResult:
-    """Check the pipeline records list in the world."""
+    """Check the pipeline records list in the world (the observable is ignored)."""
     return _apply(oracle, world.records, expected)
 
 
@@ -104,6 +109,7 @@ def check_repository(
                 cwd=world.repo_path,
                 capture_output=True,
                 text=True,
+                timeout=_GIT_TIMEOUT_SECONDS,
             )
             observed = branch if proc.returncode == 0 else None
         except Exception as exc:
@@ -130,6 +136,7 @@ def check_repository(
                 cwd=world.repo_path,
                 capture_output=True,
                 text=True,
+                timeout=_GIT_TIMEOUT_SECONDS,
             )
             if proc.returncode != 0:
                 return _fail_unreadable(expected, "no commits in repository")
@@ -219,14 +226,34 @@ def check_agent(
     )
 
 
+def run(
+    world: "WorkflowWorld", observable: str, oracle: str, expected: Any
+) -> ExecutorResult:
+    """Check workflow step outcomes via the WorkflowWorld.
+
+    Standard executor interface for generated step definitions using the workflow kind.
+    """
+    return check_workflow(world, observable, oracle, expected)
+
+
 def check_workflow(
     world: "WorkflowWorld", observable: str, oracle: str, expected: Any
 ) -> ExecutorResult:
-    """Check workflow step outcomes in the world state.
+    """Check workflow-kind observables in the world state.
 
-    observable forms:
-      "steps"       -- the full dict of step outcomes
-      "<step_name>" -- the outcome string for a single named step
+    world.step_outcomes (dict[str, Any]) is the backing store for ALL
+    workflow-kind observables.  Generated step definitions place their state
+    here by observable name.  Values may be strings, ints, or lists depending
+    on the observable; the oracle is applied to whatever is stored.
+
+    Observable forms:
+      "steps"            -- the full step_outcomes dict
+      "<observable_name>" -- the value stored under that key, e.g.:
+                            "coder"            -> outcome string ("complete")
+                            "case_inventory"   -> list of case-identity strings
+                            "block.reason"     -> string
+                            "ci.result"        -> string
+                            "git.push.count"   -> int
     """
     if observable == "steps":
         return _apply(oracle, world.step_outcomes, expected)
