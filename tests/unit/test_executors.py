@@ -689,3 +689,16 @@ class TestWorkflowExecutor:
             result = check_workflow(world, "case_inventory", "contains", "case-1")
             assert result.passed
 
+    def test_integer_valued_observable_equals_passes(self):
+        with WorkflowWorld() as world:
+            world.step_outcomes["git.push.count"] = 0
+            result = check_workflow(world, "git.push.count", "equals", 0)
+            assert result.passed
+
+    def test_integer_valued_observable_equals_fails_on_mismatch(self):
+        with WorkflowWorld() as world:
+            world.step_outcomes["git.push.count"] = 0
+            result = check_workflow(world, "git.push.count", "equals", 1)
+            assert not result.passed
+            assert result.failure_kind == "assertion_failure"
+

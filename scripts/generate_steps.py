@@ -223,6 +223,12 @@ def generate(features_root: Path, out_dir: Path) -> None:
 
     for entry, source in entries:
         filename = _phrase_to_filename(entry["phrase"])
+        if entry.get("code_backed"):
+            print(
+                f"note: skipping code_backed entry '{entry['phrase']}' in {source}",
+                file=sys.stderr,
+            )
+            continue
         if filename in phrase_for_file:
             raise SystemExit(
                 f"error: {source}: phrase '{entry['phrase']}' would write {filename}, "
