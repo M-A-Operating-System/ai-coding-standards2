@@ -1133,6 +1133,30 @@
       ]
     },
 
+    "testing-process-metrics": {
+      "description": "Weekly testing-process and vocabulary metrics (issue #1023). Computes all measures from 06_testing-strategy.md section 11 and 07_step-catalogue.md section 10: scenarios realised, drift count, pending count and oldest age, bugs per week by where found and by root-cause class, steps matched, phrases per kind, code-backed share, and executor mutation score. Records baselines on first run. Runs weekly on Thursdays.",
+      "trigger": {
+        "schedule": "0 6 * * 4"
+      },
+      "steps": [
+        {
+          "agent": "05_continuous/testing-process-metrics",
+          "type": "script",
+          "script": "scripts/measure-testing-process.sh",
+          "phase": "05_continuous",
+          "trigger": {"event": "schedule"},
+          "human_gate_after": false,
+          "dependencies": [],
+          "max_retries": 1,
+          "budgets": { "max_wall_seconds": 300 },
+          "stopOnLevel": 3,
+          "expected_effect": { "commits": true },
+          "value_add": "NEVER",
+          "description": "Computes testing-process and vocabulary measures from feature files, step catalogues, and GitHub bug issues. On first run writes pipeline/testing-process-baselines.json and commits it. On subsequent runs prints each measure against its baseline."
+        }
+      ]
+    },
+
     "weekly-release": {
       "description": "Weekly release flow (issue #604). Fires on the weekly Wednesday cadence and supports manual dispatch. Determines the previous published release boundary, discovers merged PRs and closed issues since that boundary, applies publication gates (coverage threshold, duplicate-release prevention), generates deterministic release-notes Markdown, and publishes a GitHub Release. A rerun with an existing tag exits cleanly without duplicating the release.",
       "trigger": {

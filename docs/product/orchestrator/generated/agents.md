@@ -353,6 +353,21 @@ Weekly performance report (issue #534). Reads weekly-aggregate rows (period=week
 
 Reads period=week rows (last 12 months) and period=day rows (last 2 months) from records.jsonl on the ai-agile/metrics branch. Generates paired 12-month (weekly) and 2-month (daily) charts for each metric via matplotlib (static PNG images). Assembles charts into portrait US Letter print-styled HTML with three chart rows per page and renders to PDF via WeasyPrint. By-agent metrics (cost, duration) use a per-agent total bar chart; all other metrics use dual line charts. The rendered PDF is written to AI_AGILE_SCRATCH, then committed to the ai-agile/reports branch so it persists after the run's scratch directory is removed.
 
+## Flow: `testing-process-metrics`
+
+- **Applies to:** schedule `0 6 * * 4`
+- **Naming:** --
+
+Weekly testing-process and vocabulary metrics (issue #1023). Computes all measures from 06_testing-strategy.md section 11 and 07_step-catalogue.md section 10: scenarios realised, drift count, pending count and oldest age, bugs per week by where found and by root-cause class, steps matched, phrases per kind, code-backed share, and executor mutation score. Records baselines on first run. Runs weekly on Thursdays.
+
+### `05_continuous/testing-process-metrics`
+
+- **Kind:** script
+- **Phase:** `05_continuous`
+- **Script:** `scripts/measure-testing-process.sh`
+
+Computes testing-process and vocabulary measures from feature files, step catalogues, and GitHub bug issues. On first run writes pipeline/testing-process-baselines.json and commits it. On subsequent runs prints each measure against its baseline.
+
 ## Flow: `weekly-release`
 
 - **Applies to:** schedule `0 9 * * 3`
