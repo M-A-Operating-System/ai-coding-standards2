@@ -219,6 +219,16 @@ def check_agent(
     )
 
 
+def run(
+    world: "WorkflowWorld", observable: str, oracle: str, expected: Any
+) -> ExecutorResult:
+    """Check workflow step outcomes via the WorkflowWorld.
+
+    Standard executor interface for generated step definitions using the workflow kind.
+    """
+    return check_workflow(world, observable, oracle, expected)
+
+
 def check_workflow(
     world: "WorkflowWorld", observable: str, oracle: str, expected: Any
 ) -> ExecutorResult:

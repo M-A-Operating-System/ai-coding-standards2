@@ -53,6 +53,14 @@ KIND_TARGETS = {
     "http": ("http_url", '""'),
     "file": ("file_path", '""'),
     "process": ("process_command", "[]"),
+    "records": ("workflow_world", "None"),
+    "exit": ("workflow_world", "None"),
+    "repository": ("workflow_world", "None"),
+    "content": ("workflow_world", "None"),
+    "labels": ("workflow_world", "None"),
+    "comments": ("workflow_world", "None"),
+    "agent": ("workflow_world", "None"),
+    "workflow": ("workflow_world", "None"),
 }
 
 TYPE_FORMAT_SPECS = {

@@ -760,3 +760,55 @@ class TestEveryOracleOnRepresentativeExecutors:
             world.step_outcomes["coder"] = "complete"
             assert check_workflow(world, "steps", "count", 1).passed
             self._assert_fails(check_workflow(world, "steps", "count", 2))
+
+
+class TestRepositoryExecutorRunInterface:
+    """Tests for repository.run() -- the generated-step executor interface."""
+
+    def test_run_passes_when_file_contains_expected(self):
+        from tests.support.executors import repository
+        with WorkflowWorld() as world:
+            (world.repo_path / "readme.txt").write_text("hello")
+            r = repository.run(world, "file:readme.txt", "contains", "hello")
+            assert r.passed
+
+    def test_run_fails_with_assertion_failure_when_content_differs(self):
+        from tests.support.executors import repository
+        with WorkflowWorld() as world:
+            (world.repo_path / "readme.txt").write_text("hello")
+            r = repository.run(world, "file:readme.txt", "contains", "not-there")
+            assert not r.passed
+            assert r.failure_kind == "assertion_failure"
+
+    def test_run_unreadable_when_file_absent(self):
+        from tests.support.executors import repository
+        with WorkflowWorld() as world:
+            r = repository.run(world, "file:nonexistent.txt", "equals", "x")
+            assert not r.passed
+            assert r.failure_kind != "assertion_failure"
+
+
+class TestWorkflowExecutorRunInterface:
+    """Tests for workflow.run() -- the generated-step executor interface."""
+
+    def test_run_passes_when_step_outcome_matches(self):
+        from tests.support.executors import workflow
+        with WorkflowWorld() as world:
+            world.record_step_outcome("coder", "complete")
+            r = workflow.run(world, "coder", "equals", "complete")
+            assert r.passed
+
+    def test_run_fails_with_assertion_failure_when_outcome_differs(self):
+        from tests.support.executors import workflow
+        with WorkflowWorld() as world:
+            world.record_step_outcome("coder", "complete")
+            r = workflow.run(world, "coder", "equals", "blocked")
+            assert not r.passed
+            assert r.failure_kind == "assertion_failure"
+
+    def test_run_unreadable_when_step_absent(self):
+        from tests.support.executors import workflow
+        with WorkflowWorld() as world:
+            r = workflow.run(world, "nonexistent-step", "equals", "complete")
+            assert not r.passed
+            assert r.failure_kind != "assertion_failure"
