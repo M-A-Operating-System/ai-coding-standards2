@@ -419,25 +419,23 @@ def _extract_dropdown_value(body: str, field_id: str, options: list[str]) -> Opt
     GitHub renders dropdown selections as the option text in the body section
     under the field's label heading.
     """
+    label_map = {
+        "where-found": "Where found",
+        "root-cause-class": "Root-cause class",
+    }
+    heading = label_map.get(field_id, field_id)
+    heading_full = f"### {heading}"
+    idx = body.find(heading_full)
+    if idx == -1:
+        idx = body.lower().find(heading.lower())
+    if idx == -1:
+        return None
+    # Bound the snippet to this section only: stop at the next '###' heading.
+    next_heading_pos = body.find("###", idx + len(heading_full))
+    snippet = body[idx: next_heading_pos if next_heading_pos != -1 else len(body)].lower()
     for option in options:
-        # Look for the option text in the body near a heading that matches
-        # the field's label. This is a heuristic: GitHub form fields are
-        # rendered as "### Label\n\nValue" in the issue body.
-        if option.lower() in body.lower():
-            # Confirm the option appears after the field heading.
-            label_map = {
-                "where-found": "Where found",
-                "root-cause-class": "Root-cause class",
-            }
-            heading = label_map.get(field_id, field_id)
-            # Find heading and check the following text.
-            idx = body.find(f"### {heading}")
-            if idx == -1:
-                idx = body.lower().find(heading.lower())
-            if idx != -1:
-                snippet = body[idx: idx + 300].lower()
-                if option.lower() in snippet:
-                    return option
+        if option.lower() in snippet:
+            return option
     return None
 
 

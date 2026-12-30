@@ -549,3 +549,23 @@ class TestExtractDropdownValue:
         body = "### Some other heading\n\nsome value"
         result = _extract_dropdown_value(body, "where-found", WHERE_FOUND_OPTIONS)
         assert result is None
+
+    def test_does_not_bleed_into_subsequent_section(self):
+        # 'mode parity' appears only in the Steps to reproduce section, not in
+        # Root-cause class. The function must return 'test gap', not 'mode parity'.
+        body = (
+            "### Root-cause class\n\ntest gap\n\n"
+            "### Steps to reproduce\n\nmode parity caused the regression"
+        )
+        result = _extract_dropdown_value(body, "root-cause-class", ROOT_CAUSE_CLASSES)
+        assert result == "test gap"
+
+    def test_first_option_in_subsequent_section_does_not_win(self):
+        # 'mode parity' (first in ROOT_CAUSE_CLASSES) appears only after the next ###.
+        # The actual selection 'test gap' is in the target section.
+        body = (
+            "### Root-cause class\n\ntest gap\n\n"
+            "### Description\n\nThis is related to mode parity behaviour"
+        )
+        result = _extract_dropdown_value(body, "root-cause-class", ROOT_CAUSE_CLASSES)
+        assert result == "test gap"
