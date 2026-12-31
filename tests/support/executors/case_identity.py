@@ -18,6 +18,8 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from . import step_catalogue
+
 REPO_ROOT = Path(__file__).resolve().parents[3]
 VALIDATE_CASES = REPO_ROOT / "pipeline" / "validate_cases.py"
 FEATURES = Path("docs") / "features"
@@ -61,7 +63,7 @@ def _commit_main(w: Any, message: str) -> None:
 
 def _scenario(tag: str | None, title: str = "A scenario") -> str:
     tag_line = f"  @id:{tag}\n" if tag else ""
-    return f"{tag_line}  Scenario: {title}\n    Given a precondition\n    Then an outcome\n"
+    return f"{tag_line}  Scenario: {title}\n    Given a fixture is ready\n    Then the fixture is ready\n"
 
 
 def _feature(*scenarios: str) -> str:
@@ -71,8 +73,8 @@ def _feature(*scenarios: str) -> str:
 def _outline(tag: str, rows: list[str], header: str = "row") -> str:
     body = "".join(f"      | {r} | 1 |\n" for r in rows)
     return (
-        f"  @id:{tag}\n  Scenario Outline: An outline\n    Given a value <v>\n"
-        f"    Then an outcome\n\n    Examples:\n      | {header} | v |\n{body}"
+        f"  @id:{tag}\n  Scenario Outline: An outline\n    Given a fixture is ready\n"
+        f"    Then the fixture is ready\n\n    Examples:\n      | {header} | v |\n{body}"
     )
 
 
@@ -95,9 +97,10 @@ def _use_new_file(world: dict, name: str, text: str) -> None:
 def given_fixture_with_approved_feature_file(world: dict) -> None:
     """A repository on main that already holds one valid approved feature file."""
     w = _wworld(world)
+    step_catalogue.install_base_catalogue(w)
     _write(w, FEATURES / "sample-capability" / "approved-feature.feature",
            _feature(_scenario("approved-scenario")))
-    _commit_main(w, "approved feature file")
+    _commit_main(w, "approved feature file and step catalogue")
 
 
 def given_capability_folder_with_feature_file(world: dict, capability: str, feature: str) -> None:
@@ -166,15 +169,18 @@ def _reason_for(messages: list[str]) -> str:
 
 
 def when_workflow_validates_design(world: dict) -> None:
-    """Run the real case-identity validator on the fixture repository."""
+    """Run the real case-identity and catalogue validators on the fixture repository."""
     w = _wworld(world)
     proc = subprocess.run(
         [sys.executable, str(VALIDATE_CASES), "--root", str(w.repo_path), "--base", "main"],
         cwd=w.repo_path, capture_output=True, text=True, timeout=60,
     )
     messages = [line for line in proc.stderr.splitlines() if line.strip()]
-    w.record_step_outcome("validation.result", "pass" if proc.returncode == 0 else "fail")
-    w.record_step_outcome("block.reason", _reason_for(messages) if proc.returncode else "none")
+    catalogue_rc, catalogue_messages = step_catalogue.run_validate_catalogue(w)
+    rc = proc.returncode or catalogue_rc
+    w.record_step_outcome("validation.result", "pass" if rc == 0 else "fail")
+    reason = _reason_for(messages) if proc.returncode else step_catalogue.reason_for(catalogue_messages)
+    w.record_step_outcome("block.reason", reason if rc else "none")
 
 
 def when_workflow_compiles_approved_cases(world: dict) -> None:

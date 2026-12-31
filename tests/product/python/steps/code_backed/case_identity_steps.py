@@ -71,3 +71,105 @@ def step_workflow_validates_design(world):
 @when("the workflow compiles the approved cases")
 def step_workflow_compiles_approved_cases(world):
     ci.when_workflow_compiles_approved_cases(world)
+
+
+# ---------------------------------------------------------------------------
+# Step-catalogue scenarios (drivers in tests/support/executors/step_catalogue.py)
+# ---------------------------------------------------------------------------
+
+from tests.support.executors import step_catalogue as sc  # noqa: E402
+
+
+@given("a fixture repository with an approved feature file and a step catalogue")
+def step_fixture_with_feature_file_and_catalogue(world):
+    sc.given_fixture_with_feature_file_and_catalogue(world)
+
+
+@given("every step of every scenario matches exactly one catalogue entry")
+def step_every_step_matches_one_entry(world):
+    sc.given_every_step_matches_one_entry(world)
+
+
+@given("a catalogue entry for a Then step that declares no oracle")
+def step_entry_with_no_oracle(world):
+    sc.given_entry_with_no_oracle(world)
+
+
+@given("a catalogue entry for a Then step whose expected value is empty")
+def step_entry_with_empty_expected_value(world):
+    sc.given_entry_with_empty_expected_value(world)
+
+
+@given("a Then step that matches only a precondition entry")
+def step_then_matches_only_precondition(world):
+    sc.given_then_step_matches_only_precondition(world)
+
+
+@given("a phrase defined in the catalogues of two capabilities")
+def step_phrase_defined_in_two_capabilities(world):
+    sc.given_phrase_defined_in_two_capabilities(world)
+
+
+@given("a phrase defined in the shared library")
+def step_phrase_defined_in_shared_library(world):
+    sc.given_phrase_defined_in_shared_library(world)
+
+
+@given("a scenario in a capability that uses the phrase")
+def step_scenario_in_capability_uses_phrase(world):
+    sc.given_scenario_in_capability_uses_phrase(world)
+
+
+@given("a step catalogue")
+def step_a_step_catalogue(world):
+    sc.given_a_step_catalogue(world)
+
+
+@given("committed step definitions that differ from the generator output")
+def step_committed_definitions_differ(world):
+    sc.given_committed_definitions_differ_from_generator_output(world)
+
+
+@given("generated step definitions for a phrase")
+def step_generated_definitions_for_a_phrase(world):
+    sc.given_generated_definitions_for_a_phrase(world)
+
+
+@given("the phrase is removed from the catalogue")
+def step_phrase_removed_from_catalogue(world):
+    sc.given_the_phrase_is_removed_from_catalogue(world)
+
+
+@given("a code-backed catalogue entry with no stated reason")
+def step_code_backed_entry_no_reason(world):
+    sc.given_code_backed_entry_with_no_reason(world)
+
+
+@given("a step whose parameter value contains shell metacharacters")
+def step_step_with_shell_metacharacters(world):
+    sc.given_step_with_shell_metacharacters(world)
+
+
+@when("the workflow validates the catalogue")
+def step_workflow_validates_catalogue(world):
+    sc.when_workflow_validates_catalogue(world)
+
+
+@when("the generator runs twice")
+def step_generator_runs_twice(world):
+    sc.when_generator_runs_twice(world)
+
+
+@when("CI regenerates the step definitions")
+def step_ci_regenerates_step_definitions(world):
+    sc.when_ci_regenerates_step_definitions(world)
+
+
+@when("the generator runs")
+def step_generator_runs(world):
+    sc.when_generator_runs(world)
+
+
+@when("the executor runs the step")
+def step_executor_runs_the_step(world):
+    sc.when_executor_runs_the_step(world)
