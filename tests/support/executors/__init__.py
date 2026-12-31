@@ -23,6 +23,17 @@ class ExecutorResult:
     reason: Optional[str] = None
 
 
+def unquote(value: str) -> str:
+    """Strip one pair of surrounding double quotes from a scenario parameter.
+
+    A named string parameter matches any text, so a scenario that writes the
+    value in quotes ("scenario has no id") delivers the quotes as well.
+    """
+    if len(value) >= 2 and value[0] == value[-1] == '"':
+        return value[1:-1]
+    return value
+
+
 VALID_ORACLES = frozenset({"equals", "contains", "matches", "absent", "count", "exists"})
 
 

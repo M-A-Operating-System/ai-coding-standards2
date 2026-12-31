@@ -6,11 +6,17 @@
 - phrase: the workflow compiles the approved cases
   role: action
   kind: workflow
+  code_backed:
+    function: case_identity.the_workflow_compiles_the_approved_cases
+    reason: The step builds a fixture or runs the real case-identity code (pipeline/validate_cases.py, pipeline/feature_to_tests.py) against it and records the outcome in the world; that cannot be expressed as a single-observable oracle.
   description: Runs the case compilation step of the workflow against the fixture repository.
 
 - phrase: the workflow validates the design
   role: action
   kind: workflow
+  code_backed:
+    function: case_identity.the_workflow_validates_the_design
+    reason: The step builds a fixture or runs the real case-identity code (pipeline/validate_cases.py, pipeline/feature_to_tests.py) against it and records the outcome in the world; that cannot be expressed as a single-observable oracle.
   description: Runs the design validation step of the workflow against the fixture repository.
 
 - phrase: the workflow validates the test design

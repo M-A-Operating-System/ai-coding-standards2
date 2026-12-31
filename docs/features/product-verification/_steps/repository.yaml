@@ -14,6 +14,9 @@
 - phrase: a fixture repository with an approved feature file
   role: precondition
   kind: repository
+  code_backed:
+    function: case_identity.a_fixture_repository_with_an_approved_feature_file
+    reason: The step builds a fixture or runs the real case-identity code (pipeline/validate_cases.py, pipeline/feature_to_tests.py) against it and records the outcome in the world; that cannot be expressed as a single-observable oracle.
   description: Initialises a fixture repository that already holds one approved feature file.
 
 - phrase: a fixture repository with an approved feature file and a step catalogue
@@ -27,6 +30,9 @@
   parameters:
     capability: string
     feature: string
+  code_backed:
+    function: case_identity.a_capability_folder_with_a_feature_file
+    reason: The step builds a fixture or runs the real case-identity code (pipeline/validate_cases.py, pipeline/feature_to_tests.py) against it and records the outcome in the world; that cannot be expressed as a single-observable oracle.
   description: Adds a capability folder with the given name and a feature file with the given name to the fixture repository.
 
 - phrase: an outline tagged {scenario_id} with a row {row}
@@ -35,6 +41,9 @@
   parameters:
     scenario_id: string
     row: string
+  code_backed:
+    function: case_identity.an_outline_tagged_with_a_row
+    reason: The step builds a fixture or runs the real case-identity code (pipeline/validate_cases.py, pipeline/feature_to_tests.py) against it and records the outcome in the world; that cannot be expressed as a single-observable oracle.
   description: Adds to the fixture repository an outline scenario tagged with the given identity and an Examples row carrying the given row key.
 
 - phrase: an approved case with a step that matches no catalogue entry
@@ -155,41 +164,65 @@
 - phrase: a scenario with no identity tag
   role: precondition
   kind: repository
+  code_backed:
+    function: case_identity.a_scenario_with_no_identity_tag
+    reason: The step builds a fixture or runs the real case-identity code (pipeline/validate_cases.py, pipeline/feature_to_tests.py) against it and records the outcome in the world; that cannot be expressed as a single-observable oracle.
   description: Adds to the fixture repository a scenario that carries no @id tag.
 
 - phrase: a scenario whose identity tag contains an uppercase letter
   role: precondition
   kind: repository
+  code_backed:
+    function: case_identity.a_scenario_whose_identity_tag_contains_an_uppercase_letter
+    reason: The step builds a fixture or runs the real case-identity code (pipeline/validate_cases.py, pipeline/feature_to_tests.py) against it and records the outcome in the world; that cannot be expressed as a single-observable oracle.
   description: Adds to the fixture repository a scenario whose @id tag is not fully lowercase kebab-case.
 
 - phrase: two scenarios in one feature file with the same identity tag
   role: precondition
   kind: repository
+  code_backed:
+    function: case_identity.two_scenarios_in_one_feature_file_with_the_same_identity_tag
+    reason: The step builds a fixture or runs the real case-identity code (pipeline/validate_cases.py, pipeline/feature_to_tests.py) against it and records the outcome in the world; that cannot be expressed as a single-observable oracle.
   description: Adds to the fixture repository two scenarios in one feature file that share the same @id tag.
 
 - phrase: an outline with a row that has no row key
   role: precondition
   kind: repository
+  code_backed:
+    function: case_identity.an_outline_with_a_row_that_has_no_row_key
+    reason: The step builds a fixture or runs the real case-identity code (pipeline/validate_cases.py, pipeline/feature_to_tests.py) against it and records the outcome in the world; that cannot be expressed as a single-observable oracle.
   description: Adds to the fixture repository an outline whose Examples table has at least one row with no value in the row column.
 
 - phrase: a scenario whose identity tag exists on main
   role: precondition
   kind: repository
+  code_backed:
+    function: case_identity.a_scenario_whose_identity_tag_exists_on_main
+    reason: The step builds a fixture or runs the real case-identity code (pipeline/validate_cases.py, pipeline/feature_to_tests.py) against it and records the outcome in the world; that cannot be expressed as a single-observable oracle.
   description: Adds to the fixture repository a scenario whose @id tag already exists on the main branch.
 
 - phrase: the change renames that identity tag
   role: precondition
   kind: repository
+  code_backed:
+    function: case_identity.the_change_renames_that_identity_tag
+    reason: The step builds a fixture or runs the real case-identity code (pipeline/validate_cases.py, pipeline/feature_to_tests.py) against it and records the outcome in the world; that cannot be expressed as a single-observable oracle.
   description: Modifies the fixture repository so that the scenario @id tag is changed to a new value without a formal retirement.
 
 - phrase: an identity listed as retired
   role: precondition
   kind: repository
+  code_backed:
+    function: case_identity.an_identity_listed_as_retired
+    reason: The step builds a fixture or runs the real case-identity code (pipeline/validate_cases.py, pipeline/feature_to_tests.py) against it and records the outcome in the world; that cannot be expressed as a single-observable oracle.
   description: Adds to the fixture repository a retired identity record in _retired-ids.yaml.
 
 - phrase: a new scenario that uses the retired identity
   role: precondition
   kind: repository
+  code_backed:
+    function: case_identity.a_new_scenario_that_uses_the_retired_identity
+    reason: The step builds a fixture or runs the real case-identity code (pipeline/validate_cases.py, pipeline/feature_to_tests.py) against it and records the outcome in the world; that cannot be expressed as a single-observable oracle.
   description: Adds to the fixture repository a new scenario that reuses a retired identity tag.
 
 - phrase: every step of every scenario matches exactly one catalogue entry

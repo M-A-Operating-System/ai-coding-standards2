@@ -3,11 +3,12 @@
 
 from pytest_bdd import then, parsers
 
-from tests.support.executors import workflow
+from tests.support.executors import workflow, unquote
 
 
 @then(parsers.parse("the case inventory lists {case}"))
 def step_the_case_inventory_lists(world, case):
+    case = unquote(case)
     result = workflow.run(
         world.get("workflow_world", None),
         observable='case_inventory',

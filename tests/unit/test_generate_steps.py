@@ -74,6 +74,29 @@ class TestGenerate:
         py_files = list(out.glob("*.py"))
         assert len(py_files) == 2
 
+    def test_string_parameter_is_unquoted_before_the_oracle_runs(self, tmp_path):
+        """A quoted scenario value is compared without its quotes."""
+        features = tmp_path / "features"
+        out = tmp_path / "generated"
+        _write_catalogue(
+            features / "_steps",
+            [_make_phrase_entry("the response body equals {value}")],
+        )
+        generate(features, out)
+        text = next(out.glob("*.py")).read_text()
+        assert "from tests.support.executors import http, unquote" in text
+        assert "value = unquote(value)" in text
+
+    def test_phrase_without_string_parameter_has_no_unquote(self, tmp_path):
+        features = tmp_path / "features"
+        out = tmp_path / "generated"
+        _write_catalogue(
+            features / "_steps",
+            [_make_phrase_entry("the status is active", role="precondition")],
+        )
+        generate(features, out)
+        assert "unquote" not in next(out.glob("*.py")).read_text()
+
     def test_marker_on_first_line(self, tmp_path):
         features = tmp_path / "features"
         out = tmp_path / "generated"

@@ -151,13 +151,23 @@ def _build_step_file(entry: dict, source_yaml: str) -> str:
     else:
         body = "    pass  # precondition/action -- no oracle"
 
+    string_params = [
+        name
+        for name, spec in parameters.items()
+        if (spec.get("type", "string") if isinstance(spec, dict) else spec) == "string"
+    ]
+    executor_imports = kind
+    if string_params:
+        executor_imports += ", unquote"
+        body = "\n".join(f"    {n} = unquote({n})" for n in string_params) + "\n" + body
+
     lines = [
         GENERATED_MARKER,
         f"# source: {source_yaml}",
         "",
         f"from pytest_bdd import {decorator}, parsers",
         "",
-        f"from tests.support.executors import {kind}",
+        f"from tests.support.executors import {executor_imports}",
         "",
         "",
         f'@{decorator}(parsers.parse("{parse_expr}"))',
