@@ -97,28 +97,6 @@ print('Agent behavior harness fixture:')
 print(json.dumps(d, indent=2))
 ")"
 
-        # Assemble environment for the agent invocation.
-        local agent_env
-        agent_env="$(python3 -I -c "
-import json, os, sys
-fixture = json.loads(open('${fixture_path}').read())
-env = dict(os.environ)
-env['AI_AGILE_SCRATCH'] = '${case_scratch}'
-env['ISSUE_NUMBER'] = str(fixture.get('issue_number', '0'))
-env['BRANCH'] = fixture.get('branch', 'issue-' + str(fixture.get('issue_number', '0')))
-env['AI_AGILE_INVOCATION_MODE'] = fixture.get('invocation_mode', 'initial')
-env['AI_AGILE_EXECUTION_MODE'] = 'headless'
-# Write env to a temp file for export
-import tempfile
-tmpf = '${case_scratch}/agent.env'
-with open(tmpf, 'w') as ef:
-    for k, v in env.items():
-        # Skip values with newlines -- they would break the env file.
-        if '\n' not in str(v) and '\n' not in str(k):
-            ef.write(f'{k}={v}\n')
-print(tmpf)
-")"
-
         # Invoke the agent via the claude CLI using the agent prompt file as system prompt.
         # This mirrors the orchestrator's invoke_agent but without the full streaming plumbing.
         set +e
@@ -340,7 +318,7 @@ rec = {
     'timestamp_end': '${ts_now}',
     'github_issue_number': None,
     'agent_id': 'harness/${cid}',
-    'cycle_id': '${cid}-run-\$\$',
+    'cycle_id': '${cid}-run-${i}',
     'duration_ms': 0,
     'input_tokens': None,
     'output_tokens': None,

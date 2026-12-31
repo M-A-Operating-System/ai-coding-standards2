@@ -17,9 +17,9 @@
           "field": "outcome"
         },
         {
-          "kind": "tool_action_in_trace",
-          "action": "gh pr review",
-          "description": "pr-reviewer must post a review comment"
+          "kind": "field_present",
+          "field": "output",
+          "description": "pr-reviewer must write its findings to the output field of result.json"
         }
       ]
     },
