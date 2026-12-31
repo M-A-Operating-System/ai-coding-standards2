@@ -9,12 +9,13 @@ from pathlib import Path
 
 import pytest
 
-from tests.support.workflow_world import WorkflowWorld
-
 _HERE = Path(__file__).parent
+_REPO_ROOT = _HERE.parent.parent.parent
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
 
 
-def _load_step_dir(d: Path) -> None:
+def _load_step_dir(d: Path, ns: dict) -> None:
     for p in sorted(d.glob("*.py")):
         if p.name.startswith("_"):
             continue
@@ -24,12 +25,16 @@ def _load_step_dir(d: Path) -> None:
             mod = importlib.util.module_from_spec(spec)
             sys.modules[mod_name] = mod
             spec.loader.exec_module(mod)
+            for name, val in vars(mod).items():
+                if name.startswith("pytestbdd_stepdef"):
+                    ns[name] = val
 
 
-_load_step_dir(_HERE / "steps" / "generated")
-_load_step_dir(_HERE / "steps" / "code_backed")
+_load_step_dir(_HERE / "steps" / "generated", globals())
+_load_step_dir(_HERE / "steps" / "code_backed", globals())
 
 
 @pytest.fixture
 def world():
+    from tests.support.workflow_world import WorkflowWorld
     return {"workflow_world": WorkflowWorld()}
