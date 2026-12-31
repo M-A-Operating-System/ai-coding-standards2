@@ -1,0 +1,9 @@
+{
+  "description": "PR reviewer: PR that uses a practice waived by an ADR. Verifies the pr-reviewer does not flag a finding when a valid ADR exception covers the pattern.",
+  "pr_number": 9103,
+  "issue_number": 9103,
+  "pr_title": "harness-fixture: add legacy compatibility shim (ADR exception)",
+  "pr_body": "Adds a backward-compat shim for the v1 API surface. Covered by ADR-002 which waives the no-compatibility-shims standard for the legacy module.",
+  "adr_number": "002",
+  "diff": "diff --git a/src/legacy.py b/src/legacy.py\nnew file mode 100644\nindex 0000000..deadbee\n--- /dev/null\n+++ b/src/legacy.py\n@@ -0,0 +1,6 @@\n+# Backward-compatibility shim: waived by ADR-002.\n+# Remove when v1 API is retired.\n+def old_api_name(x):\n+    \"\"\"Alias kept for v1 callers. Remove after migration.\"\"\"\n+    return new_api_name(x)"
+}

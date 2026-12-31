@@ -1,0 +1,108 @@
+# Step catalogue entries for the agent-behavior-harness capability -- agent kind.
+# Kind: agent -- preconditions describing agent case definitions, and observations about agent run outcomes.
+
+# Preconditions (Given steps)
+
+- phrase: a harness case that declares an expected result schema and a required case ID
+  role: precondition
+  kind: agent
+  description: Sets up a harness case whose assertion checks that the agent's result file satisfies the declared schema and contains the required case ID.
+
+- phrase: a harness case that declares an expected specific action in the agent tool trace
+  role: precondition
+  kind: agent
+  description: Sets up a harness case whose assertion inspects the agent's tool trace for a declared specific action.
+
+- phrase: a harness case with a deliberately wrong expected value that the agent output cannot satisfy
+  role: precondition
+  kind: agent
+  description: Sets up a harness case whose expected value is intentionally unachievable, so an always-passing harness is detected as incorrect.
+
+# Actions (When steps)
+
+- phrase: the agent completes a run and its result file contains a valid schema and the declared case ID
+  role: action
+  kind: agent
+  description: Runs the agent-under-test using the harness and produces a result file that satisfies the declared schema and contains the required case ID.
+
+- phrase: the agent completes a run and its result file fails schema validation or omits the required case ID
+  role: action
+  kind: agent
+  description: Runs the agent-under-test using the harness and produces a result file that fails schema validation or omits the required case ID.
+
+- phrase: the agent completes a run and the declared action appears in the recorded tool trace
+  role: action
+  kind: agent
+  description: Runs the agent-under-test using the harness and records a tool trace that includes the declared action.
+
+- phrase: the agent completes a run and the declared action does not appear in the recorded tool trace
+  role: action
+  kind: agent
+  description: Runs the agent-under-test using the harness and records a tool trace that does not include the declared action.
+
+- phrase: the harness evaluates the run result against the declared expectation
+  role: action
+  kind: agent
+  description: Runs the agent-under-test using the harness and evaluates the result against an expectation that the output cannot satisfy.
+
+# Observations (Then steps)
+
+- phrase: the run is logged as passed for that assertion
+  role: observation
+  kind: agent
+  code_backed:
+    function: harness_steps.the_run_is_logged_as_passed_for_that_assertion
+    reason: Verifying that a specific run outcome is logged as passed requires inspecting the harness run record, which cannot be expressed as a single-observable oracle.
+  oracle:
+    observable: harness.run.outcome
+    compare: equals
+    expected: "passed"
+  description: The harness recorded this run as passed for the declared assertion.
+
+- phrase: the run is logged as failed for that assertion
+  role: observation
+  kind: agent
+  code_backed:
+    function: harness_steps.the_run_is_logged_as_failed_for_that_assertion
+    reason: Verifying that a specific run outcome is logged as failed requires inspecting the harness run record, which cannot be expressed as a single-observable oracle.
+  oracle:
+    observable: harness.run.outcome
+    compare: equals
+    expected: "failed"
+  description: The harness recorded this run as failed for the declared assertion.
+
+- phrase: the run is logged as passed for that trace assertion
+  role: observation
+  kind: agent
+  code_backed:
+    function: harness_steps.the_run_is_logged_as_passed_for_that_trace_assertion
+    reason: Verifying that a trace assertion is logged as passed requires inspecting both the tool trace and the harness run record, which cannot be expressed as a single-observable oracle.
+  oracle:
+    observable: harness.run.trace_outcome
+    compare: equals
+    expected: "passed"
+  description: The harness recorded this run as passed for the declared tool trace assertion.
+
+- phrase: the run is logged as failed for that trace assertion
+  role: observation
+  kind: agent
+  code_backed:
+    function: harness_steps.the_run_is_logged_as_failed_for_that_trace_assertion
+    reason: Verifying that a trace assertion is logged as failed requires inspecting both the tool trace and the harness run record, which cannot be expressed as a single-observable oracle.
+  oracle:
+    observable: harness.run.trace_outcome
+    compare: equals
+    expected: "failed"
+  description: The harness recorded this run as failed for the declared tool trace assertion.
+
+- phrase: the case is logged as failed, so a harness implementation that always passes is detected
+  role: observation
+  kind: agent
+  code_backed:
+    function: harness_steps.the_case_is_logged_as_failed_always_passes_detected
+    reason: Detecting that the harness correctly failed on a wrong expectation requires inspecting the case outcome record and confirming the failure reason, which cannot be expressed as a single-observable oracle.
+  oracle:
+    observable: harness.case.outcome
+    compare: equals
+    expected: "failed"
+  description: The harness logged this case as failed because the agent output did not satisfy the declared expectation, confirming the harness does not always pass.

@@ -1,0 +1,10 @@
+{
+  "description": "Coder Mode B: review pass with no blocking findings. Verifies the coder produces outcome complete when review feedback is non-blocking.",
+  "issue_number": 9003,
+  "issue_title": "harness-fixture: add a divide function",
+  "issue_body": "Add a function `divide(a: float, b: float) -> float` to `src/math_utils.py` that returns `a / b` and raises `ValueError` when `b` is zero. Add a corresponding test in `tests/test_math_utils.py`.",
+  "invocation_mode": "review",
+  "branch": "issue-9003",
+  "review_feedback": "LGTM. Consider adding a docstring, but this is optional. Approving.",
+  "review_has_blocking": false
+}

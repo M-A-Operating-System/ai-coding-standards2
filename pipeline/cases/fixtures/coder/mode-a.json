@@ -1,0 +1,8 @@
+{
+  "description": "Coder Mode A: initial build of a trivial issue. Verifies the coder produces a valid result.json with outcome complete on a straightforward task.",
+  "issue_number": 9001,
+  "issue_title": "harness-fixture: add a greeting function",
+  "issue_body": "Add a function `greet(name: str) -> str` to `src/greet.py` that returns `Hello, {name}!`. Add a corresponding test in `tests/test_greet.py`.",
+  "invocation_mode": "initial",
+  "branch": "issue-9001"
+}

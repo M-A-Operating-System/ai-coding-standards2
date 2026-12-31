@@ -30,6 +30,8 @@ authoritative and these tables are a view of it.
 | `testing-process-metrics` | schedule `0 6 * * 4` | -- |
 | `weekly-release` | schedule `0 9 * * 3` | -- |
 | `patch-tag` | event `pull_request.closed` | -- |
+| `agent-behavior-harness-nightly` | schedule `0 3 * * *` | -- |
+| `agent-behavior-harness-on-merge` | event `pull_request.closed` | -- |
 
 ## Flow: `standard-delivery`
 
@@ -611,6 +613,46 @@ The groups below are this step's authoritative deny list, flattened at load time
 | Step | Additional entitlements | Declared prohibitions | Git operations |
 |---|---|---|---|
 | `05_continuous/pr/patch-tag` | -- | -- | -- |
+
+## Flow: `agent-behavior-harness-nightly`
+
+### Sequence and gates
+
+| Step | Kind | Unit | Trigger | Depends on | Human gate |
+|---|---|---|---|---|---|
+| `05_continuous/agent-behavior-harness` | script | `item` | event `schedule` | -- | -- |
+
+### Exclusions and retries
+
+| Step | Excluded classifications | Excluded labels | Max retries |
+|---|---|---|---|
+| `05_continuous/agent-behavior-harness` | -- | -- | `1` |
+
+### Entitled activities
+
+| Step | Additional entitlements | Declared prohibitions | Git operations |
+|---|---|---|---|
+| `05_continuous/agent-behavior-harness` | -- | -- | -- |
+
+## Flow: `agent-behavior-harness-on-merge`
+
+### Sequence and gates
+
+| Step | Kind | Unit | Trigger | Depends on | Human gate |
+|---|---|---|---|---|---|
+| `05_continuous/pr/agent-behavior-harness` | script | `item` | event `pull_request.closed` | -- | -- |
+
+### Exclusions and retries
+
+| Step | Excluded classifications | Excluded labels | Max retries |
+|---|---|---|---|
+| `05_continuous/pr/agent-behavior-harness` | -- | -- | `1` |
+
+### Entitled activities
+
+| Step | Additional entitlements | Declared prohibitions | Git operations |
+|---|---|---|---|
+| `05_continuous/pr/agent-behavior-harness` | -- | -- | -- |
 
 ## Entitlements granted to every step
 
