@@ -331,7 +331,7 @@ For an agent outcome, which the catalogue observes through its `agent` kind (`07
 - A harness runs a real agent on a fixed fixture, using the orchestrator's own prompt assembly, and records the session transcript, the result file and any commits.
 - Assert exact properties where possible, such as a required case ID, valid result schema, or committed change. For generated findings or insights, use explicit criteria for relevance, evidence, and correctness. Inspect the tool trace when the expected behaviour includes a specific action.
 - When consistency matters, specify the number of runs and the minimum pass rate before execution. The harness reports pass rate, result validity, turns and cost.
-- The suite does not run on every pull request. It runs when an agent prompt, the prompt assembly or a case changes, and nightly, under a cost ceiling that is enforced: a run stops when it is reached. A single case can be run locally.
+- The suite does not run on every pull request. It runs when an agent prompt, the prompt assembly or a case changes, and nightly. A single case can be run locally.
 - Agent regression cases can use recorded failures as fixtures. Apply the same evaluation criteria to the old and new revisions and compare the results.
 - The harness is shared by every agent. The pr-reviewer cases are: a stale local checkout, an invalid prior review comment, instructions injected in a PR, an unrelated pre-existing defect, duplicate findings from different angles, independent severity and effort scoring, an ADR exception, failed evidence retrieval, a head that changes mid-review, and a clean PR.
 - Changing an agent prompt as a result of a case is a separate change.
