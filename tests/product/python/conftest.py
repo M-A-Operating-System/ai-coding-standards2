@@ -35,6 +35,9 @@ _load_step_dir(_HERE / "steps" / "code_backed", globals())
 
 
 @pytest.fixture
-def world():
+def world(request):
     from tests.support.workflow_world import WorkflowWorld
-    return {"workflow_world": WorkflowWorld()}
+    w = WorkflowWorld()
+    w.setup()
+    request.addfinalizer(w.teardown)
+    return {"workflow_world": w}
