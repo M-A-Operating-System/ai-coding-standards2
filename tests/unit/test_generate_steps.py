@@ -9,6 +9,8 @@ Scenario mapping (docs/features/testing.md):
     -> TestGenerate.test_deterministic
   Generator removes step files for phrases no longer in the catalogue
     -> TestGenerate.test_stale_removal
+  A code-backed catalogue entry produces no generated file; sibling entries still generate
+    -> TestGenerate.test_code_backed_entry_produces_no_file
   Generator does not touch code-backed steps
     -> TestGenerate.test_does_not_touch_code_backed
   Freshness check exits non-zero when a committed file differs
@@ -157,6 +159,28 @@ class TestGenerate:
         _write_catalogue(features / "_steps", [])
         generate(features, out)
         assert hand_file.exists(), "file without exact generated marker must not be removed"
+
+    def test_code_backed_entry_produces_no_file(self, tmp_path):
+        """A code_backed catalogue entry is skipped; a sibling ordinary entry still generates."""
+        import yaml
+        features = tmp_path / "features"
+        out = tmp_path / "generated"
+        steps_dir = features / "_steps"
+        steps_dir.mkdir(parents=True)
+        ordinary = _make_phrase_entry("the response body equals {value}")
+        cb_entry = {
+            "phrase": "the fixture repository is set up",
+            "role": "precondition",
+            "code_backed": True,
+            "reason": "requires filesystem manipulation",
+        }
+        (steps_dir / "mixed.yaml").write_text(
+            yaml.dump([ordinary, cb_entry], default_flow_style=False), encoding="utf-8"
+        )
+        generate(features, out)
+        generated = list(out.glob("*.py"))
+        assert len(generated) == 1
+        assert "the_response_body_equals" in generated[0].name
 
     def test_does_not_touch_code_backed(self, tmp_path):
         features = tmp_path / "features"
