@@ -3,7 +3,7 @@
 
 from pytest_bdd import when, parsers
 
-from tests.support.executors import workflow, unquote
+from tests.support.executors import unquote
 
 
 @when(parsers.parse("the coder finishes with the outcome {outcome}"))

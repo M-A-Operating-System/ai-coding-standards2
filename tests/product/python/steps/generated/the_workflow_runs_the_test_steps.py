@@ -3,8 +3,6 @@
 
 from pytest_bdd import when, parsers
 
-from tests.support.executors import workflow
-
 
 @when(parsers.parse("the workflow runs the test steps"))
 def step_the_workflow_runs_the_test_steps(world):

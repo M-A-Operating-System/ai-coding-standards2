@@ -3,8 +3,6 @@
 
 from pytest_bdd import given, parsers
 
-from tests.support.executors import repository
-
 
 @given(parsers.parse("a catalogue entry used by an approved scenario"))
 def step_a_catalogue_entry_used_by_an_approved_scenario(world):

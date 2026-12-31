@@ -3,8 +3,6 @@
 
 from pytest_bdd import when, parsers
 
-from tests.support.executors import workflow
-
 
 @when(parsers.parse("the hotfix route starts"))
 def step_the_hotfix_route_starts(world):

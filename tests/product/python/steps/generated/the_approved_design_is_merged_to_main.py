@@ -3,8 +3,6 @@
 
 from pytest_bdd import when, parsers
 
-from tests.support.executors import workflow
-
 
 @when(parsers.parse("the approved design is merged to main"))
 def step_the_approved_design_is_merged_to_main(world):

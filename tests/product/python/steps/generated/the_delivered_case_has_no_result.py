@@ -3,8 +3,6 @@
 
 from pytest_bdd import given, parsers
 
-from tests.support.executors import repository
-
 
 @given(parsers.parse("the delivered case has no result"))
 def step_the_delivered_case_has_no_result(world):

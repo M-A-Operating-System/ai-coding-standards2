@@ -3,8 +3,6 @@
 
 from pytest_bdd import given, parsers
 
-from tests.support.executors import repository
-
 
 @given(parsers.parse("the coder believes an approved test is wrong"))
 def step_the_coder_believes_an_approved_test_is_wrong(world):

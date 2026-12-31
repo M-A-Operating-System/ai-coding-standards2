@@ -3,8 +3,6 @@
 
 from pytest_bdd import given, parsers
 
-from tests.support.executors import repository
-
 
 @given(parsers.parse("an approved case that needs a kind of observable with no executor"))
 def step_an_approved_case_that_needs_a_kind_of_observable_with_no_executor(world):

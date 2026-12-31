@@ -3,8 +3,6 @@
 
 from pytest_bdd import given, parsers
 
-from tests.support.executors import repository
-
 
 @given(parsers.parse("a design that adds one scenario and changes another and leaves a third unchanged"))
 def step_a_design_that_adds_one_scenario_and_changes_another_and_leaves_a_third_unchanged(world):

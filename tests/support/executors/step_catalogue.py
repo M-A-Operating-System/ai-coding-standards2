@@ -196,7 +196,7 @@ def given_code_backed_entry_with_no_reason(world: dict) -> None:
 
 def given_step_with_shell_metacharacters(world: dict) -> None:
     w, ctx = _wworld(world), _ctx(world)
-    ctx["sentinel"] = Path(w._tmpdir) / "command-ran"
+    ctx["sentinel"] = w.state_dir.parent / "command-ran"
     ctx["value"] = f"x; touch {ctx['sentinel']}; $(touch {ctx['sentinel']}) `touch {ctx['sentinel']}`"
 
 

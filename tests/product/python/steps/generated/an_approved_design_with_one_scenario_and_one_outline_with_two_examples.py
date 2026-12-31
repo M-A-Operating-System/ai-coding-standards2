@@ -3,8 +3,6 @@
 
 from pytest_bdd import given, parsers
 
-from tests.support.executors import repository
-
 
 @given(parsers.parse("an approved design with one scenario and one outline with two examples"))
 def step_an_approved_design_with_one_scenario_and_one_outline_with_two_examples(world):

@@ -3,8 +3,6 @@
 
 from pytest_bdd import when, parsers
 
-from tests.support.executors import workflow
-
 
 @when(parsers.parse("the orchestrator supervises the coder's commits"))
 def step_the_orchestrator_supervises_the_coder_s_commits(world):

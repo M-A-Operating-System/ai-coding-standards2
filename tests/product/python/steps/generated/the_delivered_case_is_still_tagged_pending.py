@@ -3,8 +3,6 @@
 
 from pytest_bdd import given, parsers
 
-from tests.support.executors import repository
-
 
 @given(parsers.parse("the delivered case is still tagged pending"))
 def step_the_delivered_case_is_still_tagged_pending(world):

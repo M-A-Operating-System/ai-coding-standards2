@@ -3,8 +3,6 @@
 
 from pytest_bdd import given, parsers
 
-from tests.support.executors import repository
-
 
 @given(parsers.parse("a fixture repository started from a known process version"))
 def step_a_fixture_repository_started_from_a_known_process_version(world):

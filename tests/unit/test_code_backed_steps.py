@@ -13,6 +13,9 @@ from tests.support.executors.code_backed import (
 
 
 def _world_with(**outcomes):
+    # setup() is intentionally omitted: code_backed functions only access
+    # world.step_outcomes (a plain dict initialised in __init__), so no
+    # filesystem state is needed and skipping setup() keeps these tests fast.
     w = WorkflowWorld()
     for k, v in outcomes.items():
         w.record_step_outcome(k, v)

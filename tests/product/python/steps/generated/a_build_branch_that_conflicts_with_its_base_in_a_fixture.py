@@ -3,8 +3,6 @@
 
 from pytest_bdd import given, parsers
 
-from tests.support.executors import repository
-
 
 @given(parsers.parse("a build branch that conflicts with its base in a fixture"))
 def step_a_build_branch_that_conflicts_with_its_base_in_a_fixture(world):

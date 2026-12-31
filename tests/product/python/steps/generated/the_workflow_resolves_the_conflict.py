@@ -3,8 +3,6 @@
 
 from pytest_bdd import when, parsers
 
-from tests.support.executors import workflow
-
 
 @when(parsers.parse("the workflow resolves the conflict"))
 def step_the_workflow_resolves_the_conflict(world):

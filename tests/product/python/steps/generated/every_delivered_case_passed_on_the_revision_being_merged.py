@@ -3,8 +3,6 @@
 
 from pytest_bdd import given, parsers
 
-from tests.support.executors import repository
-
 
 @given(parsers.parse("every delivered case passed on the revision being merged"))
 def step_every_delivered_case_passed_on_the_revision_being_merged(world):

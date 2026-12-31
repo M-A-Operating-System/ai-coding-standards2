@@ -3,8 +3,6 @@
 
 from pytest_bdd import given, parsers
 
-from tests.support.executors import repository
-
 
 @given(parsers.parse("the change alters what the entry checks"))
 def step_the_change_alters_what_the_entry_checks(world):

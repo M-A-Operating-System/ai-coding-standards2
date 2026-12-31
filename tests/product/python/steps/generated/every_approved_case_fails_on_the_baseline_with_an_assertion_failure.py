@@ -3,8 +3,6 @@
 
 from pytest_bdd import given, parsers
 
-from tests.support.executors import repository
-
 
 @given(parsers.parse("every approved case fails on the baseline with an assertion failure"))
 def step_every_approved_case_fails_on_the_baseline_with_an_assertion_failure(world):

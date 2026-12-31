@@ -3,8 +3,6 @@
 
 from pytest_bdd import given, parsers
 
-from tests.support.executors import repository
-
 
 @given(parsers.parse("a build that delivers every approved case"))
 def step_a_build_that_delivers_every_approved_case(world):

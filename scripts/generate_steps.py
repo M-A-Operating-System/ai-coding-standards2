@@ -156,9 +156,11 @@ def _build_step_file(entry: dict, source_yaml: str) -> str:
         for name, spec in parameters.items()
         if (spec.get("type", "string") if isinstance(spec, dict) else spec) == "string"
     ]
-    executor_imports = kind
+    executor_import_parts = []
+    if oracle_def:
+        executor_import_parts.append(kind)
     if string_params:
-        executor_imports += ", unquote"
+        executor_import_parts.append("unquote")
         body = "\n".join(f"    {n} = unquote({n})" for n in string_params) + "\n" + body
 
     lines = [
@@ -166,8 +168,13 @@ def _build_step_file(entry: dict, source_yaml: str) -> str:
         f"# source: {source_yaml}",
         "",
         f"from pytest_bdd import {decorator}, parsers",
-        "",
-        f"from tests.support.executors import {executor_imports}",
+    ]
+    if executor_import_parts:
+        lines += [
+            "",
+            f"from tests.support.executors import {', '.join(executor_import_parts)}",
+        ]
+    lines += [
         "",
         "",
         f'@{decorator}(parsers.parse("{parse_expr}"))',

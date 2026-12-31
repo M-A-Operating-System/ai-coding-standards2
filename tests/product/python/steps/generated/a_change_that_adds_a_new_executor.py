@@ -3,8 +3,6 @@
 
 from pytest_bdd import given, parsers
 
-from tests.support.executors import repository
-
 
 @given(parsers.parse("a change that adds a new executor"))
 def step_a_change_that_adds_a_new_executor(world):

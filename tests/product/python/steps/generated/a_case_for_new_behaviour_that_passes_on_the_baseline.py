@@ -3,8 +3,6 @@
 
 from pytest_bdd import given, parsers
 
-from tests.support.executors import repository
-
 
 @given(parsers.parse("a case for new behaviour that passes on the baseline"))
 def step_a_case_for_new_behaviour_that_passes_on_the_baseline(world):

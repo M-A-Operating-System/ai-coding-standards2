@@ -3,8 +3,6 @@
 
 from pytest_bdd import given, parsers
 
-from tests.support.executors import repository
-
 
 @given(parsers.parse("an approved case with a step that matches no catalogue entry"))
 def step_an_approved_case_with_a_step_that_matches_no_catalogue_entry(world):

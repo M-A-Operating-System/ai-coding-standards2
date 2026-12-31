@@ -3,8 +3,6 @@
 
 from pytest_bdd import when, parsers
 
-from tests.support.executors import workflow
-
 
 @when(parsers.parse("full CI runs on main"))
 def step_full_ci_runs_on_main(world):

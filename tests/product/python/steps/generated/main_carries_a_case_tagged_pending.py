@@ -3,8 +3,6 @@
 
 from pytest_bdd import given, parsers
 
-from tests.support.executors import repository
-
 
 @given(parsers.parse("main carries a case tagged pending"))
 def step_main_carries_a_case_tagged_pending(world):

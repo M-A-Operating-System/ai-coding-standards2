@@ -3,8 +3,6 @@
 
 from pytest_bdd import given, parsers
 
-from tests.support.executors import repository
-
 
 @given(parsers.parse("a hotfix for a defect in behaviour that an approved scenario covers"))
 def step_a_hotfix_for_a_defect_in_behaviour_that_an_approved_scenario_covers(world):

@@ -3,8 +3,6 @@
 
 from pytest_bdd import given, parsers
 
-from tests.support.executors import repository
-
 
 @given(parsers.parse("an issue whose design adds or changes no scenario"))
 def step_an_issue_whose_design_adds_or_changes_no_scenario(world):

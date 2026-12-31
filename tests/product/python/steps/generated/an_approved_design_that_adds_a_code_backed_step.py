@@ -3,8 +3,6 @@
 
 from pytest_bdd import given, parsers
 
-from tests.support.executors import repository
-
 
 @given(parsers.parse("an approved design that adds a code-backed step"))
 def step_an_approved_design_that_adds_a_code_backed_step(world):

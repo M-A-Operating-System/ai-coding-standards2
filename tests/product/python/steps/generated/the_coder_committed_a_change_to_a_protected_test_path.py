@@ -3,8 +3,6 @@
 
 from pytest_bdd import given, parsers
 
-from tests.support.executors import repository
-
 
 @given(parsers.parse("the coder committed a change to a protected test path"))
 def step_the_coder_committed_a_change_to_a_protected_test_path(world):
