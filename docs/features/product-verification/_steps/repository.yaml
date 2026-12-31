@@ -14,11 +14,17 @@
 - phrase: a fixture repository with an approved feature file
   role: precondition
   kind: repository
+  code_backed:
+    function: case_identity.a_fixture_repository_with_an_approved_feature_file
+    reason: The step builds a fixture or runs the real case-identity code (pipeline/validate_cases.py, pipeline/feature_to_tests.py) against it and records the outcome in the world; that cannot be expressed as a single-observable oracle.
   description: Initialises a fixture repository that already holds one approved feature file.
 
 - phrase: a fixture repository with an approved feature file and a step catalogue
   role: precondition
   kind: repository
+  code_backed:
+    function: step_catalogue.a_fixture_repository_with_an_approved_feature_file_and_a_step_catalogue
+    reason: The step builds a fixture or runs the real step-catalogue code (pipeline/validate_catalogue.py, scripts/generate_steps.py, the process executor) against it and records the outcome in the world; that cannot be expressed as a single-observable oracle.
   description: Initialises a fixture repository that holds one approved feature file and a matching step catalogue.
 
 - phrase: a capability folder {capability} with a feature file {feature}
@@ -27,6 +33,9 @@
   parameters:
     capability: string
     feature: string
+  code_backed:
+    function: case_identity.a_capability_folder_with_a_feature_file
+    reason: The step builds a fixture or runs the real case-identity code (pipeline/validate_cases.py, pipeline/feature_to_tests.py) against it and records the outcome in the world; that cannot be expressed as a single-observable oracle.
   description: Adds a capability folder with the given name and a feature file with the given name to the fixture repository.
 
 - phrase: an outline tagged {scenario_id} with a row {row}
@@ -35,6 +44,9 @@
   parameters:
     scenario_id: string
     row: string
+  code_backed:
+    function: case_identity.an_outline_tagged_with_a_row
+    reason: The step builds a fixture or runs the real case-identity code (pipeline/validate_cases.py, pipeline/feature_to_tests.py) against it and records the outcome in the world; that cannot be expressed as a single-observable oracle.
   description: Adds to the fixture repository an outline scenario tagged with the given identity and an Examples row carrying the given row key.
 
 - phrase: an approved case with a step that matches no catalogue entry
@@ -155,106 +167,169 @@
 - phrase: a scenario with no identity tag
   role: precondition
   kind: repository
+  code_backed:
+    function: case_identity.a_scenario_with_no_identity_tag
+    reason: The step builds a fixture or runs the real case-identity code (pipeline/validate_cases.py, pipeline/feature_to_tests.py) against it and records the outcome in the world; that cannot be expressed as a single-observable oracle.
   description: Adds to the fixture repository a scenario that carries no @id tag.
 
 - phrase: a scenario whose identity tag contains an uppercase letter
   role: precondition
   kind: repository
+  code_backed:
+    function: case_identity.a_scenario_whose_identity_tag_contains_an_uppercase_letter
+    reason: The step builds a fixture or runs the real case-identity code (pipeline/validate_cases.py, pipeline/feature_to_tests.py) against it and records the outcome in the world; that cannot be expressed as a single-observable oracle.
   description: Adds to the fixture repository a scenario whose @id tag is not fully lowercase kebab-case.
 
 - phrase: two scenarios in one feature file with the same identity tag
   role: precondition
   kind: repository
+  code_backed:
+    function: case_identity.two_scenarios_in_one_feature_file_with_the_same_identity_tag
+    reason: The step builds a fixture or runs the real case-identity code (pipeline/validate_cases.py, pipeline/feature_to_tests.py) against it and records the outcome in the world; that cannot be expressed as a single-observable oracle.
   description: Adds to the fixture repository two scenarios in one feature file that share the same @id tag.
 
 - phrase: an outline with a row that has no row key
   role: precondition
   kind: repository
+  code_backed:
+    function: case_identity.an_outline_with_a_row_that_has_no_row_key
+    reason: The step builds a fixture or runs the real case-identity code (pipeline/validate_cases.py, pipeline/feature_to_tests.py) against it and records the outcome in the world; that cannot be expressed as a single-observable oracle.
   description: Adds to the fixture repository an outline whose Examples table has at least one row with no value in the row column.
 
 - phrase: a scenario whose identity tag exists on main
   role: precondition
   kind: repository
+  code_backed:
+    function: case_identity.a_scenario_whose_identity_tag_exists_on_main
+    reason: The step builds a fixture or runs the real case-identity code (pipeline/validate_cases.py, pipeline/feature_to_tests.py) against it and records the outcome in the world; that cannot be expressed as a single-observable oracle.
   description: Adds to the fixture repository a scenario whose @id tag already exists on the main branch.
 
 - phrase: the change renames that identity tag
   role: precondition
   kind: repository
+  code_backed:
+    function: case_identity.the_change_renames_that_identity_tag
+    reason: The step builds a fixture or runs the real case-identity code (pipeline/validate_cases.py, pipeline/feature_to_tests.py) against it and records the outcome in the world; that cannot be expressed as a single-observable oracle.
   description: Modifies the fixture repository so that the scenario @id tag is changed to a new value without a formal retirement.
 
 - phrase: an identity listed as retired
   role: precondition
   kind: repository
+  code_backed:
+    function: case_identity.an_identity_listed_as_retired
+    reason: The step builds a fixture or runs the real case-identity code (pipeline/validate_cases.py, pipeline/feature_to_tests.py) against it and records the outcome in the world; that cannot be expressed as a single-observable oracle.
   description: Adds to the fixture repository a retired identity record in _retired-ids.yaml.
 
 - phrase: a new scenario that uses the retired identity
   role: precondition
   kind: repository
+  code_backed:
+    function: case_identity.a_new_scenario_that_uses_the_retired_identity
+    reason: The step builds a fixture or runs the real case-identity code (pipeline/validate_cases.py, pipeline/feature_to_tests.py) against it and records the outcome in the world; that cannot be expressed as a single-observable oracle.
   description: Adds to the fixture repository a new scenario that reuses a retired identity tag.
 
 - phrase: every step of every scenario matches exactly one catalogue entry
   role: precondition
   kind: repository
+  code_backed:
+    function: step_catalogue.every_step_of_every_scenario_matches_exactly_one_catalogue_entry
+    reason: The step builds a fixture or runs the real step-catalogue code (pipeline/validate_catalogue.py, scripts/generate_steps.py, the process executor) against it and records the outcome in the world; that cannot be expressed as a single-observable oracle.
   description: Configures the fixture repository so that every step phrase in every scenario has exactly one matching catalogue entry.
 
 - phrase: a catalogue entry for a Then step that declares no oracle
   role: precondition
   kind: repository
+  code_backed:
+    function: step_catalogue.a_catalogue_entry_for_a_then_step_that_declares_no_oracle
+    reason: The step builds a fixture or runs the real step-catalogue code (pipeline/validate_catalogue.py, scripts/generate_steps.py, the process executor) against it and records the outcome in the world; that cannot be expressed as a single-observable oracle.
   description: Adds to the fixture repository a catalogue entry for a Then step that omits the oracle field.
 
 - phrase: a catalogue entry for a Then step whose expected value is empty
   role: precondition
   kind: repository
+  code_backed:
+    function: step_catalogue.a_catalogue_entry_for_a_then_step_whose_expected_value_is_empty
+    reason: The step builds a fixture or runs the real step-catalogue code (pipeline/validate_catalogue.py, scripts/generate_steps.py, the process executor) against it and records the outcome in the world; that cannot be expressed as a single-observable oracle.
   description: Adds to the fixture repository a catalogue entry for a Then step whose expected value is an empty string.
 
 - phrase: a Then step that matches only a precondition entry
   role: precondition
   kind: repository
+  code_backed:
+    function: step_catalogue.a_then_step_that_matches_only_a_precondition_entry
+    reason: The step builds a fixture or runs the real step-catalogue code (pipeline/validate_catalogue.py, scripts/generate_steps.py, the process executor) against it and records the outcome in the world; that cannot be expressed as a single-observable oracle.
   description: Adds to the fixture repository a Then step that can only be matched against a catalogue entry with role precondition.
 
 - phrase: a phrase defined in the catalogues of two capabilities
   role: precondition
   kind: repository
+  code_backed:
+    function: step_catalogue.a_phrase_defined_in_the_catalogues_of_two_capabilities
+    reason: The step builds a fixture or runs the real step-catalogue code (pipeline/validate_catalogue.py, scripts/generate_steps.py, the process executor) against it and records the outcome in the world; that cannot be expressed as a single-observable oracle.
   description: Adds to the fixture repository the same catalogue phrase in the step catalogues of two different capabilities.
 
 - phrase: a phrase defined in the shared library
   role: precondition
   kind: repository
+  code_backed:
+    function: step_catalogue.a_phrase_defined_in_the_shared_library
+    reason: The step builds a fixture or runs the real step-catalogue code (pipeline/validate_catalogue.py, scripts/generate_steps.py, the process executor) against it and records the outcome in the world; that cannot be expressed as a single-observable oracle.
   description: Adds to the fixture repository a catalogue phrase in the shared step library.
 
 - phrase: a scenario in a capability that uses the phrase
   role: precondition
   kind: repository
+  code_backed:
+    function: step_catalogue.a_scenario_in_a_capability_that_uses_the_phrase
+    reason: The step builds a fixture or runs the real step-catalogue code (pipeline/validate_catalogue.py, scripts/generate_steps.py, the process executor) against it and records the outcome in the world; that cannot be expressed as a single-observable oracle.
   description: Adds to the fixture repository a scenario in a capability that uses a phrase defined in the shared library.
 
 - phrase: a step catalogue
   role: precondition
   kind: repository
+  code_backed:
+    function: step_catalogue.a_step_catalogue
+    reason: The step builds a fixture or runs the real step-catalogue code (pipeline/validate_catalogue.py, scripts/generate_steps.py, the process executor) against it and records the outcome in the world; that cannot be expressed as a single-observable oracle.
   description: Ensures the fixture repository has a step catalogue present.
 
 - phrase: committed step definitions that differ from the generator output
   role: precondition
   kind: repository
+  code_backed:
+    function: step_catalogue.committed_step_definitions_that_differ_from_the_generator_output
+    reason: The step builds a fixture or runs the real step-catalogue code (pipeline/validate_catalogue.py, scripts/generate_steps.py, the process executor) against it and records the outcome in the world; that cannot be expressed as a single-observable oracle.
   description: Adds to the fixture repository committed step definition files that differ from what the generator would produce for the current catalogue.
 
 - phrase: generated step definitions for a phrase
   role: precondition
   kind: repository
+  code_backed:
+    function: step_catalogue.generated_step_definitions_for_a_phrase
+    reason: The step builds a fixture or runs the real step-catalogue code (pipeline/validate_catalogue.py, scripts/generate_steps.py, the process executor) against it and records the outcome in the world; that cannot be expressed as a single-observable oracle.
   description: Adds to the fixture repository generated step definitions that include a definition for a specific phrase.
 
 - phrase: the phrase is removed from the catalogue
   role: precondition
   kind: repository
+  code_backed:
+    function: step_catalogue.the_phrase_is_removed_from_the_catalogue
+    reason: The step builds a fixture or runs the real step-catalogue code (pipeline/validate_catalogue.py, scripts/generate_steps.py, the process executor) against it and records the outcome in the world; that cannot be expressed as a single-observable oracle.
   description: Removes from the fixture repository step catalogue a phrase whose step definitions were previously generated.
 
 - phrase: a code-backed catalogue entry with no stated reason
   role: precondition
   kind: repository
+  code_backed:
+    function: step_catalogue.a_code_backed_catalogue_entry_with_no_stated_reason
+    reason: The step builds a fixture or runs the real step-catalogue code (pipeline/validate_catalogue.py, scripts/generate_steps.py, the process executor) against it and records the outcome in the world; that cannot be expressed as a single-observable oracle.
   description: Adds to the fixture repository a code-backed catalogue entry that does not declare a reason.
 
 - phrase: a step whose parameter value contains shell metacharacters
   role: precondition
   kind: repository
+  code_backed:
+    function: step_catalogue.a_step_whose_parameter_value_contains_shell_metacharacters
+    reason: The step builds a fixture or runs the real step-catalogue code (pipeline/validate_catalogue.py, scripts/generate_steps.py, the process executor) against it and records the outcome in the world; that cannot be expressed as a single-observable oracle.
   description: Adds to the fixture repository a step whose parameter value includes shell metacharacters such as backticks or dollar signs.
 
 - phrase: a catalogue entry used by an approved scenario

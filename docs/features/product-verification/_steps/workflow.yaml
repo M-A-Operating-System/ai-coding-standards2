@@ -6,11 +6,17 @@
 - phrase: the workflow compiles the approved cases
   role: action
   kind: workflow
+  code_backed:
+    function: case_identity.the_workflow_compiles_the_approved_cases
+    reason: The step builds a fixture or runs the real case-identity code (pipeline/validate_cases.py, pipeline/feature_to_tests.py) against it and records the outcome in the world; that cannot be expressed as a single-observable oracle.
   description: Runs the case compilation step of the workflow against the fixture repository.
 
 - phrase: the workflow validates the design
   role: action
   kind: workflow
+  code_backed:
+    function: case_identity.the_workflow_validates_the_design
+    reason: The step builds a fixture or runs the real case-identity code (pipeline/validate_cases.py, pipeline/feature_to_tests.py) against it and records the outcome in the world; that cannot be expressed as a single-observable oracle.
   description: Runs the design validation step of the workflow against the fixture repository.
 
 - phrase: the workflow validates the test design
@@ -63,26 +69,41 @@
 - phrase: the workflow validates the catalogue
   role: action
   kind: workflow
+  code_backed:
+    function: step_catalogue.the_workflow_validates_the_catalogue
+    reason: The step builds a fixture or runs the real step-catalogue code (pipeline/validate_catalogue.py, scripts/generate_steps.py, the process executor) against it and records the outcome in the world; that cannot be expressed as a single-observable oracle.
   description: Runs the catalogue validation step of the workflow against the fixture repository.
 
 - phrase: the generator runs twice
   role: action
   kind: workflow
+  code_backed:
+    function: step_catalogue.the_generator_runs_twice
+    reason: The step builds a fixture or runs the real step-catalogue code (pipeline/validate_catalogue.py, scripts/generate_steps.py, the process executor) against it and records the outcome in the world; that cannot be expressed as a single-observable oracle.
   description: Runs the step definition generator twice in sequence against the fixture repository catalogue.
 
 - phrase: CI regenerates the step definitions
   role: action
   kind: workflow
+  code_backed:
+    function: step_catalogue.ci_regenerates_the_step_definitions
+    reason: The step builds a fixture or runs the real step-catalogue code (pipeline/validate_catalogue.py, scripts/generate_steps.py, the process executor) against it and records the outcome in the world; that cannot be expressed as a single-observable oracle.
   description: Runs the CI step that regenerates step definitions from the catalogue and compares them to committed files.
 
 - phrase: the generator runs
   role: action
   kind: workflow
+  code_backed:
+    function: step_catalogue.the_generator_runs
+    reason: The step builds a fixture or runs the real step-catalogue code (pipeline/validate_catalogue.py, scripts/generate_steps.py, the process executor) against it and records the outcome in the world; that cannot be expressed as a single-observable oracle.
   description: Runs the step definition generator once against the fixture repository catalogue.
 
 - phrase: the executor runs the step
   role: action
   kind: workflow
+  code_backed:
+    function: step_catalogue.the_executor_runs_the_step
+    reason: The step builds a fixture or runs the real step-catalogue code (pipeline/validate_catalogue.py, scripts/generate_steps.py, the process executor) against it and records the outcome in the world; that cannot be expressed as a single-observable oracle.
   description: Runs the executor for the step whose parameter value contains shell metacharacters.
 
 # Observations (Then steps and And steps that follow a Then)

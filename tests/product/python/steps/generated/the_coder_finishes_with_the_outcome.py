@@ -3,9 +3,10 @@
 
 from pytest_bdd import when, parsers
 
-from tests.support.executors import workflow
+from tests.support.executors import workflow, unquote
 
 
 @when(parsers.parse("the coder finishes with the outcome {outcome}"))
 def step_the_coder_finishes_with_the_outcome(world, outcome):
+    outcome = unquote(outcome)
     pass  # precondition/action -- no oracle

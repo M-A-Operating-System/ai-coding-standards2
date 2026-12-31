@@ -3,11 +3,12 @@
 
 from pytest_bdd import then, parsers
 
-from tests.support.executors import workflow
+from tests.support.executors import workflow, unquote
 
 
 @then(parsers.parse("the workflow blocks with the reason {reason}"))
 def step_the_workflow_blocks_with_the_reason(world, reason):
+    reason = unquote(reason)
     result = workflow.run(
         world.get("workflow_world", None),
         observable='block.reason',
