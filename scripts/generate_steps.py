@@ -53,6 +53,14 @@ KIND_TARGETS = {
     "http": ("http_url", '""'),
     "file": ("file_path", '""'),
     "process": ("process_command", "[]"),
+    "records": ("workflow_world", "None"),
+    "exit": ("workflow_world", "None"),
+    "repository": ("workflow_world", "None"),
+    "content": ("workflow_world", "None"),
+    "labels": ("workflow_world", "None"),
+    "comments": ("workflow_world", "None"),
+    "agent": ("workflow_world", "None"),
+    "workflow": ("workflow_world", "None"),
 }
 
 TYPE_FORMAT_SPECS = {
@@ -143,13 +151,30 @@ def _build_step_file(entry: dict, source_yaml: str) -> str:
     else:
         body = "    pass  # precondition/action -- no oracle"
 
+    string_params = [
+        name
+        for name, spec in parameters.items()
+        if (spec.get("type", "string") if isinstance(spec, dict) else spec) == "string"
+    ]
+    executor_import_parts = []
+    if oracle_def:
+        executor_import_parts.append(kind)
+    if string_params:
+        executor_import_parts.append("unquote")
+        body = "\n".join(f"    {n} = unquote({n})" for n in string_params) + "\n" + body
+
     lines = [
         GENERATED_MARKER,
         f"# source: {source_yaml}",
         "",
         f"from pytest_bdd import {decorator}, parsers",
-        "",
-        f"from tests.support.executors import {kind}",
+    ]
+    if executor_import_parts:
+        lines += [
+            "",
+            f"from tests.support.executors import {', '.join(executor_import_parts)}",
+        ]
+    lines += [
         "",
         "",
         f'@{decorator}(parsers.parse("{parse_expr}"))',
@@ -215,6 +240,12 @@ def generate(features_root: Path, out_dir: Path) -> None:
 
     for entry, source in entries:
         filename = _phrase_to_filename(entry["phrase"])
+        if entry.get("code_backed"):
+            print(
+                f"note: skipping code_backed entry '{entry['phrase']}' in {source}",
+                file=sys.stderr,
+            )
+            continue
         if filename in phrase_for_file:
             raise SystemExit(
                 f"error: {source}: phrase '{entry['phrase']}' would write {filename}, "

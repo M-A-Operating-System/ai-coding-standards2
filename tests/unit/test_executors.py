@@ -22,6 +22,7 @@ Scenario mapping (docs/features/testing.md):
     -> TestFailureKinds
 """
 import os
+import subprocess
 import tempfile
 from pathlib import Path
 from unittest.mock import MagicMock, PropertyMock
@@ -33,6 +34,8 @@ from tests.support.executors import ExecutorResult, apply_oracle
 from tests.support.executors import http as http_executor
 from tests.support.executors import file as file_executor
 from tests.support.executors import process as process_executor
+from tests.support.executors.workflow import check_repository, check_workflow
+from tests.support.workflow_world import WorkflowWorld
 
 
 # ---------------------------------------------------------------------------
@@ -592,4 +595,110 @@ class TestProcessExecutorCheck:
         result = process_executor.check({}, "stdout", "equals", "hello")
         assert result.passed is False
         assert result.failure_kind == "unreadable"
+
+
+# ---------------------------------------------------------------------------
+# Repository executor
+# ---------------------------------------------------------------------------
+
+class TestRepositoryExecutor:
+    def _commit(self, world):
+        subprocess.run(
+            ["git", "-C", str(world.repo_path), "-c", "user.name=t",
+             "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "x"],
+            check=True,
+            capture_output=True,
+        )
+
+    def test_branch_exists(self):
+        with WorkflowWorld() as world:
+            self._commit(world)
+            subprocess.run(
+                ["git", "-C", str(world.repo_path), "branch", "feature-x"],
+                check=True,
+                capture_output=True,
+            )
+            result = check_repository(world, "branch:feature-x", "equals", "feature-x")
+            assert result.passed
+
+    def test_branch_absent_is_not_assertion_failure(self):
+        with WorkflowWorld() as world:
+            self._commit(world)
+            result = check_repository(world, "branch:nope", "absent", "nope")
+            assert result.passed
+
+    def test_file_readable(self):
+        with WorkflowWorld() as world:
+            (world.repo_path / "data.txt").write_text("hello")
+            result = check_repository(world, "file:data.txt", "equals", "hello")
+            assert result.passed
+
+    def test_file_missing_is_unreadable_not_assertion_failure(self):
+        with WorkflowWorld() as world:
+            result = check_repository(world, "file:missing.txt", "equals", "x")
+            assert not result.passed
+            assert result.failure_kind == "unreadable"
+
+    def test_file_path_escapes_repo_is_unreadable(self):
+        with WorkflowWorld() as world:
+            result = check_repository(world, "file:../outside.txt", "equals", "x")
+            assert not result.passed
+            assert result.failure_kind == "unreadable"
+
+    def test_commits(self):
+        with WorkflowWorld() as world:
+            self._commit(world)
+            result = check_repository(world, "commits", "equals", 1)
+            assert result.passed
+
+    def test_setup_failure_when_repo_path_is_none(self):
+        world = WorkflowWorld()
+        world.repo_path = None
+        result = check_repository(world, "file:data.txt", "equals", "x")
+        assert not result.passed
+        assert result.failure_kind == "setup_failure"
+
+
+# ---------------------------------------------------------------------------
+# Workflow executor
+# ---------------------------------------------------------------------------
+
+class TestWorkflowExecutor:
+    def test_steps_aggregate_observable(self):
+        with WorkflowWorld() as world:
+            world.record_step_outcome("coder", "complete")
+            result = check_workflow(world, "steps", "contains", "coder")
+            assert result.passed
+
+    def test_named_step_present(self):
+        with WorkflowWorld() as world:
+            world.record_step_outcome("coder", "complete")
+            result = check_workflow(world, "coder", "equals", "complete")
+            assert result.passed
+
+    def test_named_step_absent_is_unreadable_not_assertion_failure(self):
+        with WorkflowWorld() as world:
+            result = check_workflow(world, "nonexistent-step", "equals", "complete")
+            assert not result.passed
+            assert result.failure_kind == "unreadable"
+            assert result.failure_kind != "assertion_failure"
+
+    def test_list_valued_observable_contains_oracle(self):
+        with WorkflowWorld() as world:
+            world.step_outcomes["case_inventory"] = ["case-1", "case-2"]
+            result = check_workflow(world, "case_inventory", "contains", "case-1")
+            assert result.passed
+
+    def test_integer_valued_observable_equals_passes(self):
+        with WorkflowWorld() as world:
+            world.step_outcomes["git.push.count"] = 0
+            result = check_workflow(world, "git.push.count", "equals", 0)
+            assert result.passed
+
+    def test_integer_valued_observable_equals_fails_on_mismatch(self):
+        with WorkflowWorld() as world:
+            world.step_outcomes["git.push.count"] = 0
+            result = check_workflow(world, "git.push.count", "equals", 1)
+            assert not result.passed
+            assert result.failure_kind == "assertion_failure"
 

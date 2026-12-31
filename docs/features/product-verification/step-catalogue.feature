@@ -29,6 +29,7 @@ Feature: Step catalogue
     Then the workflow blocks with the reason "expected value is empty"
 
   @id:role-mismatch-is-rejected
+  # Still pending: validate_catalogue.py reports a Then step that matches only a precondition entry as "no matching catalogue entry"; it has no distinct "step role does not match" reason.
   @pending
   Scenario: A Then step that matches a precondition entry is rejected
     Given a Then step that matches only a precondition entry
@@ -36,6 +37,7 @@ Feature: Step catalogue
     Then the workflow blocks with the reason "step role does not match"
 
   @id:phrase-defined-twice-is-rejected
+  # Still pending: validate_catalogue.py accepts one phrase defined in two separate capabilities; only the generator rejects it later.
   @pending
   Scenario: A phrase defined in two places is rejected
     Given a phrase defined in the catalogues of two capabilities
@@ -89,6 +91,7 @@ Feature: Step catalogue
     And no command is run from the value
 
   @id:changed-entry-marks-scenarios-changed
+  # Still pending: no code yet lists the scenarios that use a changed catalogue entry as changed.
   @pending
   Scenario: A change to an existing catalogue entry marks the scenarios that use it as changed
     Given a catalogue entry used by an approved scenario

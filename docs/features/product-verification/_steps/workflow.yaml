@@ -1,0 +1,488 @@
+# Step catalogue entries for the product-verification capability -- workflow kind.
+# Kind: workflow -- actions that drive the workflow and observations that check its outcomes.
+
+# Actions (When steps)
+
+- phrase: the workflow compiles the approved cases
+  role: action
+  kind: workflow
+  code_backed:
+    function: case_identity.the_workflow_compiles_the_approved_cases
+    reason: The step builds a fixture or runs the real case-identity code (pipeline/validate_cases.py, pipeline/feature_to_tests.py) against it and records the outcome in the world; that cannot be expressed as a single-observable oracle.
+  description: Runs the case compilation step of the workflow against the fixture repository.
+
+- phrase: the workflow validates the design
+  role: action
+  kind: workflow
+  code_backed:
+    function: case_identity.the_workflow_validates_the_design
+    reason: The step builds a fixture or runs the real case-identity code (pipeline/validate_cases.py, pipeline/feature_to_tests.py) against it and records the outcome in the world; that cannot be expressed as a single-observable oracle.
+  description: Runs the design validation step of the workflow against the fixture repository.
+
+- phrase: the workflow validates the test design
+  role: action
+  kind: workflow
+  description: Runs the test-design validation step of the workflow, which runs cases on the baseline and records evidence.
+
+- phrase: the approved design is merged to main
+  role: action
+  kind: workflow
+  description: Merges the approved design branch to main in the fixture repository, applying pending tags to new and changed scenarios.
+
+- phrase: full CI runs on main
+  role: action
+  kind: workflow
+  description: Runs the full CI suite on the main branch of the fixture repository.
+
+- phrase: the merge gate runs
+  role: action
+  kind: workflow
+  description: Runs the merge gate check against the fixture repository current build branch.
+
+- phrase: the workflow runs the test steps
+  role: action
+  kind: workflow
+  description: Runs the test-related pipeline steps for the fixture repository current issue.
+
+- phrase: the workflow resolves the conflict
+  role: action
+  kind: workflow
+  description: Runs the merge-conflict resolution step of the workflow against the fixture repository.
+
+- phrase: the hotfix route starts
+  role: action
+  kind: workflow
+  description: Initiates the hotfix route in the workflow for the fixture repository prepared hotfix issue.
+
+- phrase: the orchestrator supervises the coder's commits
+  role: action
+  kind: workflow
+  description: Triggers the orchestrator commit supervision check for the coder most recent commits.
+
+- phrase: the coder finishes with the outcome {outcome}
+  role: action
+  kind: workflow
+  parameters:
+    outcome: string
+  description: Simulates the coder completing its run and returning the given outcome value.
+
+- phrase: the workflow validates the catalogue
+  role: action
+  kind: workflow
+  code_backed:
+    function: step_catalogue.the_workflow_validates_the_catalogue
+    reason: The step builds a fixture or runs the real step-catalogue code (pipeline/validate_catalogue.py, scripts/generate_steps.py, the process executor) against it and records the outcome in the world; that cannot be expressed as a single-observable oracle.
+  description: Runs the catalogue validation step of the workflow against the fixture repository.
+
+- phrase: the generator runs twice
+  role: action
+  kind: workflow
+  code_backed:
+    function: step_catalogue.the_generator_runs_twice
+    reason: The step builds a fixture or runs the real step-catalogue code (pipeline/validate_catalogue.py, scripts/generate_steps.py, the process executor) against it and records the outcome in the world; that cannot be expressed as a single-observable oracle.
+  description: Runs the step definition generator twice in sequence against the fixture repository catalogue.
+
+- phrase: CI regenerates the step definitions
+  role: action
+  kind: workflow
+  code_backed:
+    function: step_catalogue.ci_regenerates_the_step_definitions
+    reason: The step builds a fixture or runs the real step-catalogue code (pipeline/validate_catalogue.py, scripts/generate_steps.py, the process executor) against it and records the outcome in the world; that cannot be expressed as a single-observable oracle.
+  description: Runs the CI step that regenerates step definitions from the catalogue and compares them to committed files.
+
+- phrase: the generator runs
+  role: action
+  kind: workflow
+  code_backed:
+    function: step_catalogue.the_generator_runs
+    reason: The step builds a fixture or runs the real step-catalogue code (pipeline/validate_catalogue.py, scripts/generate_steps.py, the process executor) against it and records the outcome in the world; that cannot be expressed as a single-observable oracle.
+  description: Runs the step definition generator once against the fixture repository catalogue.
+
+- phrase: the executor runs the step
+  role: action
+  kind: workflow
+  code_backed:
+    function: step_catalogue.the_executor_runs_the_step
+    reason: The step builds a fixture or runs the real step-catalogue code (pipeline/validate_catalogue.py, scripts/generate_steps.py, the process executor) against it and records the outcome in the world; that cannot be expressed as a single-observable oracle.
+  description: Runs the executor for the step whose parameter value contains shell metacharacters.
+
+# Observations (Then steps and And steps that follow a Then)
+
+- phrase: the case inventory lists {case}
+  role: observation
+  kind: workflow
+  parameters:
+    case: string
+  oracle:
+    observable: case_inventory
+    compare: contains
+    expected: "{case}"
+  description: The compiled case inventory includes the given case identity.
+
+- phrase: the workflow blocks with the reason {reason}
+  role: observation
+  kind: workflow
+  parameters:
+    reason: string
+  oracle:
+    observable: block.reason
+    compare: equals
+    expected: "{reason}"
+  description: The workflow halted and recorded the given block reason.
+
+- phrase: the design is not requested for approval
+  role: observation
+  kind: workflow
+  oracle:
+    observable: design.approval_requested
+    compare: equals
+    expected: "false"
+  description: The workflow did not request design approval after the validation step.
+
+- phrase: the coder step has not started
+  role: observation
+  kind: workflow
+  oracle:
+    observable: step.coder.state
+    compare: equals
+    expected: "not started"
+  description: The coder step has not been dispatched or started in the workflow.
+
+- phrase: the validation evidence is recorded
+  role: observation
+  kind: workflow
+  oracle:
+    observable: test_design.evidence
+    compare: exists
+    expected: "recorded"
+  description: The test design validation step recorded its evidence artefact.
+
+- phrase: the delivered cases are no longer tagged pending
+  role: observation
+  kind: workflow
+  oracle:
+    observable: delivered_cases.pending_count
+    compare: equals
+    expected: "0"
+  description: None of the cases the issue delivers is still tagged @pending.
+
+- phrase: the coder step may start
+  role: observation
+  kind: workflow
+  oracle:
+    observable: step.coder.state
+    compare: equals
+    expected: "ready"
+  description: The coder step is in a state that allows it to start.
+
+- phrase: the added scenario is tagged pending
+  role: observation
+  kind: workflow
+  oracle:
+    observable: scenario.added.tag.pending
+    compare: equals
+    expected: "true"
+  description: The scenario the design added carries the @pending tag after the design merge.
+
+- phrase: the changed scenario is tagged pending
+  role: observation
+  kind: workflow
+  oracle:
+    observable: scenario.changed.tag.pending
+    compare: equals
+    expected: "true"
+  description: The scenario the design changed carries the @pending tag after the design merge.
+
+- phrase: the unchanged scenario is not tagged pending
+  role: observation
+  kind: workflow
+  oracle:
+    observable: scenario.unchanged.tag.pending
+    compare: equals
+    expected: "false"
+  description: The scenario the design left unchanged does not carry the @pending tag.
+
+- phrase: the pending case is not run
+  role: observation
+  kind: workflow
+  oracle:
+    observable: case.pending.run_count
+    compare: equals
+    expected: "0"
+  description: The case tagged @pending was excluded from the CI run and did not execute.
+
+- phrase: the CI result is green
+  role: observation
+  kind: workflow
+  oracle:
+    observable: ci.result
+    compare: equals
+    expected: "green"
+  description: The CI run succeeded with no failures.
+
+- phrase: the gate is closed
+  role: observation
+  kind: workflow
+  oracle:
+    observable: merge_gate.state
+    compare: equals
+    expected: "closed"
+  description: The merge gate is closed and prevents the build from merging.
+
+- phrase: the gate names the delivered case
+  role: observation
+  kind: workflow
+  code_backed:
+    function: check_gate_names_delivered_case
+    reason: The delivered case identity is determined by the fixture state rather than stated in the scenario text, so the expected value cannot be expressed as a scenario parameter.
+  oracle:
+    observable: merge_gate.named_case
+    compare: exists
+    expected: "delivered case"
+  description: The merge gate closure message names the delivered case by its identity.
+
+- phrase: the gate is open
+  role: observation
+  kind: workflow
+  oracle:
+    observable: merge_gate.state
+    compare: equals
+    expected: "open"
+  description: The merge gate is open and allows the build to merge.
+
+- phrase: the test-reviewer step runs before the coder step
+  role: observation
+  kind: workflow
+  oracle:
+    observable: step.test_reviewer.ran_before_coder
+    compare: equals
+    expected: "true"
+  description: The test-reviewer step was dispatched and completed before the coder step started.
+
+- phrase: each test step completes with a note
+  role: observation
+  kind: workflow
+  oracle:
+    observable: test_steps.all_completed_with_note
+    compare: equals
+    expected: "true"
+  description: Every test-related pipeline step completed and each recorded a note.
+
+- phrase: no test file is changed
+  role: observation
+  kind: workflow
+  oracle:
+    observable: test_files.changed_count
+    compare: equals
+    expected: "0"
+  description: No test file was modified during the test steps run for a no-scenario issue.
+
+- phrase: the testing step still runs
+  role: observation
+  kind: workflow
+  oracle:
+    observable: step.testing.state
+    compare: equals
+    expected: "complete"
+  description: The testing step ran to completion even though the issue delivered no cases.
+
+- phrase: the generated step definitions are rebuilt from the merged catalogue
+  role: observation
+  kind: workflow
+  oracle:
+    observable: step_definitions.source
+    compare: equals
+    expected: "merged catalogue"
+  description: After conflict resolution the generated step definitions match what the generator produces from the merged catalogue.
+
+- phrase: no agent edits the generated file
+  role: observation
+  kind: workflow
+  oracle:
+    observable: generated_file.agent_edits
+    compare: equals
+    expected: "0"
+  description: No agent commit touched the generated step definition file; it was updated only by the generator script.
+
+- phrase: the work returns to the test-writer
+  role: observation
+  kind: workflow
+  oracle:
+    observable: workflow.routing.destination
+    compare: equals
+    expected: "test-writer"
+  description: The workflow routed the work item back to the test-writer step.
+
+- phrase: the merge-conflict step does not change the fixture
+  role: observation
+  kind: workflow
+  oracle:
+    observable: merge_conflict.fixture_changes
+    compare: equals
+    expected: "0"
+  description: The merge-conflict step made no changes to the fixture files.
+
+- phrase: the test-writer step runs before the coder step
+  role: observation
+  kind: workflow
+  oracle:
+    observable: step.test_writer.ran_before_coder
+    compare: equals
+    expected: "true"
+  description: The test-writer step ran before the coder step in the workflow.
+
+- phrase: the realising test fails on the baseline for the reported reason
+  role: observation
+  kind: workflow
+  code_backed:
+    function: check_realising_test_baseline_failure
+    reason: Verifying that the realising test fails on the baseline AND that the failure reason matches the reason stated in the hotfix issue requires inspecting both the test result and the issue body, which cannot be expressed as a single-observable oracle.
+  oracle:
+    observable: test.baseline.failure_matches_reported_reason
+    compare: equals
+    expected: "true"
+  description: The test written to cover the hotfix scenario fails on the baseline and the failure reason matches the reason stated in the hotfix issue.
+
+- phrase: the fix is proven by a unit test that fails on the baseline
+  role: observation
+  kind: workflow
+  code_backed:
+    function: check_unit_test_baseline_failure
+    reason: Verifying that a specific unit test exists AND fails on the baseline requires inspecting both the test suite and the baseline run result, which cannot be expressed as a single-observable oracle.
+  oracle:
+    observable: unit_test.baseline.fails
+    compare: equals
+    expected: "true"
+  description: A unit test for the fix exists and fails on the baseline, proving the fix is needed.
+
+- phrase: a design issue is required for the missing scenario
+  role: observation
+  kind: workflow
+  oracle:
+    observable: design_issue.required
+    compare: equals
+    expected: "true"
+  description: The workflow requires a design issue to be opened for the scenario that the hotfix lacks.
+
+- phrase: the work returns to the coder
+  role: observation
+  kind: workflow
+  oracle:
+    observable: workflow.routing.destination
+    compare: equals
+    expected: "coder"
+  description: The workflow routed the work item back to the coder step.
+
+- phrase: the response names the protected path
+  role: observation
+  kind: workflow
+  code_backed:
+    function: check_response_names_protected_path
+    reason: The specific protected path that should appear in the response is determined by the fixture state rather than stated in the scenario text, so the expected value cannot be expressed as a scenario parameter.
+  oracle:
+    observable: supervision.response
+    compare: contains
+    expected: "protected path"
+  description: The supervision response names the protected path that the coder commit violated.
+
+- phrase: nothing is pushed
+  role: observation
+  kind: workflow
+  oracle:
+    observable: git.push.count
+    compare: equals
+    expected: "0"
+  description: No commits were pushed during the supervision check; the offending commits were held back.
+
+- phrase: the test-writer step runs again with the coder's reason
+  role: observation
+  kind: workflow
+  oracle:
+    observable: step.test_writer.re_invoked_with_reason
+    compare: equals
+    expected: "true"
+  description: The test-writer step was re-invoked and received the reason the coder stated for disputing the test.
+
+- phrase: the validation passes
+  role: observation
+  kind: workflow
+  oracle:
+    observable: validation.result
+    compare: equals
+    expected: "pass"
+  description: The validation step completed with no errors.
+
+- phrase: the two sets of step definitions are identical
+  role: observation
+  kind: workflow
+  oracle:
+    observable: step_definitions.diff
+    compare: equals
+    expected: "identical"
+  description: Running the generator twice produces the same step definition files, confirming determinism.
+
+- phrase: the CI result is red
+  role: observation
+  kind: workflow
+  oracle:
+    observable: ci.result
+    compare: equals
+    expected: "red"
+  description: The CI run failed.
+
+- phrase: the CI result names the file that differs
+  role: observation
+  kind: workflow
+  code_backed:
+    function: check_ci_names_differing_file
+    reason: The specific file that differs is determined by the fixture state rather than stated in the scenario text, so the expected value cannot be expressed as a scenario parameter.
+  oracle:
+    observable: ci.named_file
+    compare: exists
+    expected: "differing file"
+  description: The CI failure message names the step definition file whose committed content differs from the generator output.
+
+- phrase: the step definition for that phrase no longer exists
+  role: observation
+  kind: workflow
+  oracle:
+    observable: step_definition.exists_for_removed_phrase
+    compare: equals
+    expected: "false"
+  description: After the phrase is removed from the catalogue and the generator runs, no step definition for that phrase remains.
+
+- phrase: the value is compared as text
+  role: observation
+  kind: workflow
+  code_backed:
+    function: check_value_compared_as_text
+    reason: Confirming that an executor treats a parameter value as plain text rather than as a command or expression requires inspecting the executor runtime behaviour, which cannot be expressed as a single-observable oracle.
+  oracle:
+    observable: executor.comparison.mode
+    compare: equals
+    expected: "text"
+  description: The executor compared the parameter value as plain text.
+
+- phrase: no command is run from the value
+  role: observation
+  kind: workflow
+  code_backed:
+    function: check_no_command_executed_from_value
+    reason: Verifying that the executor did not interpret the parameter value as a shell command requires monitoring process execution, which cannot be expressed as a single-observable oracle.
+  oracle:
+    observable: executor.command_invocations_from_value
+    compare: equals
+    expected: "0"
+  description: The executor did not execute any command derived from the parameter value.
+
+- phrase: the validation lists the approved scenario as changed
+  role: observation
+  kind: workflow
+  code_backed:
+    function: check_validation_lists_scenario_as_changed
+    reason: The identity of the approved scenario is determined by the fixture state rather than stated in the scenario text, so the expected value cannot be expressed as a scenario parameter.
+  oracle:
+    observable: validation.changed_scenarios
+    compare: contains
+    expected: "approved scenario"
+  description: The validation output includes the approved scenario in its list of scenarios affected by the catalogue change.
