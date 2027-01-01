@@ -426,4 +426,4 @@ On-merge agent behavior harness run (issue #1024). Fires when a PR that changes 
 - **Phase:** `05_continuous`
 - **Script:** `scripts/run-agent-behavior-harness.sh`
 
-Runs the agent behavior harness when a merged PR changes an agent prompt file or a case/fixture file. Invokes each nominated agent against its fixed fixture, checks declared assertions, and emits per-case pass rates to the existing metrics ledger. Skips when the merged PR touched none of the guarded paths. Agent prompt files are never modified.
+Runs the agent behavior harness when a merged PR changes an agent prompt file or a case/fixture file. Invokes each nominated agent against its fixed fixture, checks declared assertions, and emits per-case pass rates to the existing metrics ledger. Runs only the case sets the merged change affects (the script reads the merge commit, because the orchestrator does not evaluate path_filter) and does nothing when the merge touched no guarded path. Agent prompt files are never modified.

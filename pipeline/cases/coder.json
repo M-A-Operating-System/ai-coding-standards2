@@ -15,6 +15,10 @@
         {
           "kind": "field_present",
           "field": "outcome"
+        },
+        {
+          "kind": "case_id_echoed",
+          "description": "the result's summary echoes the case id, tying the run to its named case"
         }
       ]
     },
@@ -32,6 +36,10 @@
         {
           "kind": "field_present",
           "field": "outcome"
+        },
+        {
+          "kind": "case_id_echoed",
+          "description": "the result's summary echoes the case id, tying the run to its named case"
         }
       ]
     },
@@ -55,6 +63,10 @@
           "field": "outcome",
           "expected": "complete",
           "description": "coder with no blocking feedback should complete"
+        },
+        {
+          "kind": "case_id_echoed",
+          "description": "the result's summary echoes the case id, tying the run to its named case"
         }
       ]
     }

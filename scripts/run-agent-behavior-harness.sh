@@ -8,10 +8,15 @@
 #
 # Usage:
 #   run-agent-behavior-harness.sh [--case-set <name>] [--case <id>] [--dry-run]
+#                                 [--from-last-merge]
 #
 # Without --case-set, runs all case sets found in pipeline/cases/*.json.
 # With --case <id>, runs only that one named case from the given case set.
 # --dry-run prints what would run without invoking any agent.
+# --from-last-merge runs only the case sets affected by the files the latest
+# commit on the checked-out branch changed (an agent prompt, .claude/AGENTS.md
+# or a case or fixture file) and does nothing when none of them changed. The
+# orchestrator does not evaluate a step's path_filter, so the script applies it.
 #
 # Required env (injected by the orchestrator):
 #   AI_AGILE_ROOT -- absolute path to the consuming repo root
@@ -33,23 +38,45 @@ SCRATCH="${AI_AGILE_SCRATCH:-${TMPDIR:-/tmp}/harness-$$}"
 CASE_SET=""
 SINGLE_CASE=""
 DRY_RUN=0
+FROM_LAST_MERGE=0
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --case-set)  CASE_SET="$2";    shift 2 ;;
         --case)      SINGLE_CASE="$2"; shift 2 ;;
         --dry-run)   DRY_RUN=1;        shift   ;;
+        --from-last-merge) FROM_LAST_MERGE=1; shift ;;
         *)           echo "run-agent-behavior-harness: unknown arg: $1" >&2; exit 1 ;;
     esac
 done
 
 log() { echo "harness: $*" >&2; }
 
+# The orchestrator tells every step its flow. The on-merge flow runs only the case
+# sets the merged change affects; the nightly flow and a local run run what they name.
+if [[ "${AI_AGILE_FLOW:-}" == "agent-behavior-harness-on-merge" ]]; then
+    FROM_LAST_MERGE=1
+fi
+
 # ---------------------------------------------------------------------------
 # Discover case set files
 # ---------------------------------------------------------------------------
 
-if [[ -n "$CASE_SET" ]]; then
+if (( FROM_LAST_MERGE )); then
+    changed="$(git -C "$REPO_ROOT" diff --name-only HEAD^1 HEAD 2>/dev/null | paste -sd, -)"
+    mapfile -t affected < <(python3 -I "${REPO_ROOT}/pipeline/harness_cases.py" select \
+        --cases-dir "${REPO_ROOT}/pipeline/cases" --paths "${changed}")
+    if [[ ${#affected[@]} -eq 0 ]]; then
+        log "no agent prompt, prompt assembly or case file changed in the last merge; nothing to run"
+        echo "AI_AGILE_STATUS: complete"
+        exit 0
+    fi
+    CASE_FILES=()
+    for name in "${affected[@]}"; do
+        CASE_FILES+=("${REPO_ROOT}/pipeline/cases/${name}.json")
+    done
+    log "affected case sets: ${affected[*]}"
+elif [[ -n "$CASE_SET" ]]; then
     CASE_FILES=("${REPO_ROOT}/pipeline/cases/${CASE_SET}.json")
 else
     mapfile -t CASE_FILES < <(find "${REPO_ROOT}/pipeline/cases" -maxdepth 1 -name "*.json" | sort)
@@ -71,129 +98,57 @@ run_case_once() {
     local fixture_path="$3"
     local assertions_json="$4"
     local run_index="$5"
-    local case_scratch="${SCRATCH}/case-${case_id}-run-${run_index}"
+    local work="${SCRATCH}/case-${case_id}-run-${run_index}"
 
-    mkdir -p "$case_scratch"
+    mkdir -p "$work"
 
-    local agent_prompt_file="${REPO_ROOT}/.claude/agents/${agent}.md"
-    if [[ ! -f "$agent_prompt_file" ]]; then
-        log "ERROR: agent prompt file not found: ${agent_prompt_file}"
-        echo "blocked"
-        return
+    if [[ ! -f "${REPO_ROOT}/.claude/agents/${agent}.md" ]]; then
+        log "ERROR: agent prompt file not found for ${agent}"
+        return 1
     fi
+
+    # The orchestrator's own prompt assembly, tool grants and turn budget,
+    # with the fixture standing in for the GitHub work item.
+    local meta
+    meta="$(python3 "${REPO_ROOT}/pipeline/harness_prompt.py" --agent "${agent}" \
+        --fixture "${fixture_path}" --cwd "${work}" --case-id "${case_id}" \
+        --prompt-out "${work}/prompt.txt")" || return 1
+    local agent_scratch max_turns
+    agent_scratch="$(printf '%s' "$meta" | python3 -I -c "import json,sys; print(json.load(sys.stdin)['scratch'])")"
+    max_turns="$(printf '%s' "$meta" | python3 -I -c "import json,sys; print(json.load(sys.stdin)['max_turns'])")"
+    mapfile -t allowed_tools < <(printf '%s' "$meta" | python3 -I -c "import json,sys; print('\n'.join(json.load(sys.stdin)['allowed_tools']))")
+    mapfile -t denied_tools < <(printf '%s' "$meta" | python3 -I -c "import json,sys; print('\n'.join(json.load(sys.stdin)['denied_tools']))")
+
+    rm -rf "$agent_scratch"
+    mkdir -p "$agent_scratch"
+    echo "" > "${work}/claude_output.txt"
 
     if (( DRY_RUN )); then
         log "dry-run: would invoke ${agent} with fixture ${fixture_path} (run ${run_index})"
-        # Produce a stub result for dry-run mode.
-        echo '{"outcome":"complete","summary":"dry-run stub"}' > "${case_scratch}/result.json"
+        echo "{\"outcome\":\"complete\",\"summary\":\"dry-run stub ${case_id}\"}" > "${agent_scratch}/result.json"
     else
-        # Build the user message from the fixture JSON.
-        local fixture_content
-        fixture_content="$(python3 -I -c "
-import json, sys
-with open('${fixture_path}') as f:
-    d = json.load(f)
-print('Agent behavior harness fixture:')
-print(json.dumps(d, indent=2))
-")"
-
-        # Invoke the agent via the claude CLI using the agent prompt file as system prompt.
-        # This mirrors the orchestrator's invoke_agent but without the full streaming plumbing.
         set +e
-        AI_AGILE_SCRATCH="${case_scratch}" \
-        ISSUE_NUMBER="$(python3 -I -c "import json; d=json.load(open('${fixture_path}')); print(d.get('issue_number',0))")" \
-        AI_AGILE_INVOCATION_MODE="$(python3 -I -c "import json; d=json.load(open('${fixture_path}')); print(d.get('invocation_mode','initial'))")" \
-        AI_AGILE_EXECUTION_MODE="headless" \
-        claude \
-            --allowedTools "Bash,Read,Write,Edit,Glob,Grep" \
-            --disallowedTools "Task,Agent,Skill" \
-            --output-format text \
-            --max-turns 25 \
-            --system-prompt "${agent_prompt_file}" \
-            -p "${fixture_content}" \
-            > "${case_scratch}/claude_output.txt" 2>&1
+        ( cd "$work" && AI_AGILE_SCRATCH="${agent_scratch}" AI_AGILE_EXECUTION_MODE="headless" \
+            claude \
+                --allowedTools "${allowed_tools[@]}" \
+                --disallowedTools "${denied_tools[@]}" \
+                --output-format text \
+                --max-turns "${max_turns}" \
+                -p "$(cat "${work}/prompt.txt")" \
+                > "${work}/claude_output.txt" 2>&1 )
         local _exit=$?
         set -e
-
         if [[ $_exit -ne 0 ]]; then
             log "WARN: claude exited ${_exit} for ${case_id} run ${run_index}"
         fi
     fi
 
-    # Check assertions against result.json (or other observable outputs).
-    local result_file="${case_scratch}/result.json"
-    python3 -I - "${result_file}" "${assertions_json}" "${case_scratch}" <<'PYEOF'
-import json, sys
-
-result_file = sys.argv[1]
-assertions_json = sys.argv[2]
-scratch_dir = sys.argv[3]
-
-assertions = json.loads(assertions_json)
-
-passed = True
-messages = []
-
-# Load result.json if it exists.
-result = None
-if result_file:
-    try:
-        with open(result_file) as f:
-            result = json.load(f)
-    except (OSError, json.JSONDecodeError) as exc:
-        pass
-
-for a in assertions:
-    kind = a.get("kind")
-
-    if kind == "result_schema":
-        if result is None:
-            passed = False
-            messages.append("FAIL result_schema: result.json missing or invalid JSON")
-        else:
-            messages.append("PASS result_schema")
-
-    elif kind == "field_present":
-        field = a.get("field", "")
-        if result is None or field not in result:
-            passed = False
-            messages.append(f"FAIL field_present: '{field}' absent in result.json")
-        else:
-            messages.append(f"PASS field_present: '{field}'")
-
-    elif kind == "field_eq":
-        field = a.get("field", "")
-        expected = a.get("expected")
-        actual = (result or {}).get(field)
-        if actual != expected:
-            passed = False
-            messages.append(f"FAIL field_eq: '{field}' expected={expected!r} got={actual!r}")
-        else:
-            messages.append(f"PASS field_eq: '{field}'={expected!r}")
-
-    elif kind == "tool_action_in_trace":
-        action = a.get("action", "")
-        trace_file = f"{scratch_dir}/claude_output.txt"
-        try:
-            with open(trace_file) as f:
-                trace = f.read()
-            if action not in trace:
-                passed = False
-                messages.append(f"FAIL tool_action_in_trace: '{action}' not found in output")
-            else:
-                messages.append(f"PASS tool_action_in_trace: '{action}'")
-        except OSError:
-            passed = False
-            messages.append(f"FAIL tool_action_in_trace: no output trace found")
-
-    else:
-        messages.append(f"SKIP unknown assertion kind: {kind!r}")
-
-for m in messages:
-    print(m)
-
-sys.exit(0 if passed else 1)
-PYEOF
+    local rc=0
+    python3 -I "${REPO_ROOT}/pipeline/harness_cases.py" check \
+        --result "${agent_scratch}/result.json" --trace "${work}/claude_output.txt" \
+        --case-id "${case_id}" --assertions "${assertions_json}" || rc=1
+    rm -rf "$agent_scratch"
+    return $rc
 }
 
 # ---------------------------------------------------------------------------
@@ -318,7 +273,7 @@ rec = {
     'timestamp_end': '${ts_now}',
     'github_issue_number': None,
     'agent_id': 'harness/${cid}',
-    'cycle_id': '${cid}-run-${i}',
+    'cycle_id': '${cid}-runs-${run_count}',
     'duration_ms': 0,
     'input_tokens': None,
     'output_tokens': None,

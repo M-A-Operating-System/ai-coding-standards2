@@ -1248,7 +1248,7 @@
           "phase": "05_continuous",
           "trigger": {
             "event": "pull_request.closed",
-            "path_filter": ".claude/agents/**/*.md,pipeline/cases/**/*.json,pipeline/cases/fixtures/**/*.json"
+            "path_filter": ".claude/agents/**/*.md,.claude/AGENTS.md,pipeline/cases/**/*.json"
           },
           "human_gate_after": false,
           "dependencies": [],
@@ -1261,7 +1261,7 @@
             "commits": false
           },
           "value_add": "NEVER",
-          "description": "Runs the agent behavior harness when a merged PR changes an agent prompt file or a case/fixture file. Invokes each nominated agent against its fixed fixture, checks declared assertions, and emits per-case pass rates to the existing metrics ledger. Skips when the merged PR touched none of the guarded paths. Agent prompt files are never modified."
+          "description": "Runs the agent behavior harness when a merged PR changes an agent prompt file or a case/fixture file. Invokes each nominated agent against its fixed fixture, checks declared assertions, and emits per-case pass rates to the existing metrics ledger. Runs only the case sets the merged change affects (the script reads the merge commit, because the orchestrator does not evaluate path_filter) and does nothing when the merge touched no guarded path. Agent prompt files are never modified."
         }
       ]
     }
