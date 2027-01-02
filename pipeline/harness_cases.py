@@ -6,6 +6,13 @@ that cannot be shown to fail proves nothing.
 Subcommands (used by scripts/run-agent-behavior-harness.sh):
     check   --result <file> --trace <file> --case-id <id> --assertions <json>
             prints one PASS/FAIL line per assertion; exit 0 only if all pass.
+    list    --case-file <file> [--case <id>]
+            prints one tab-separated row per case: id, agent, run count,
+            minimum pass rate, fixture, assertions (compact JSON).
+    rate    --passed <n> --failed <n>          prints the pass rate.
+    meets   --rate <r> --min <m>               exit 0 when rate >= min.
+    metrics-record --case-id ... --runs ... --passed ... --failed ...
+            --pass-rate ...                    prints one metrics record.
     select  --cases-dir <dir> --paths <comma list>
             prints the case-set names affected by the changed paths, one per
             line (nothing when no changed path touches a prompt or a case).
@@ -107,6 +114,43 @@ def case_sets_for_paths(cases_dir, paths):
     return sorted(affected)
 
 
+def list_cases(case_file, only=""):
+    data = json.loads(Path(case_file).read_text())
+    rows = []
+    for c in data.get("cases", []):
+        if only and c["id"] != only:
+            continue
+        rows.append("\t".join([
+            c["id"], c["agent"], str(c.get("run_count", 1)), str(c.get("min_pass_rate", 1.0)),
+            c.get("fixture", ""), json.dumps(c.get("assertions", []), separators=(",", ":")),
+        ]))
+    return rows
+
+
+def pass_rate(passed, failed):
+    total = passed + failed
+    return 0.0 if total == 0 else round(passed / total, 4)
+
+
+def metrics_record(case_id, runs, passed, failed, rate, now):
+    """One metrics record for a case, in the existing metrics schema."""
+    return {
+        "timestamp_start": now, "timestamp_end": now,
+        "github_issue_number": None,
+        "agent_id": f"harness/{case_id}",
+        "cycle_id": f"{case_id}-runs-{runs}",
+        "duration_ms": 0, "input_tokens": None, "output_tokens": None,
+        "retry_count": 0, "retry_errors": [],
+        "classification": "harness",
+        "harness_case_id": case_id,
+        "harness_cases_total": 1,
+        "harness_runs_total": runs,
+        "harness_runs_passed": passed,
+        "harness_runs_failed": failed,
+        "harness_pass_rate": rate,
+    }
+
+
 def main():
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -115,6 +159,21 @@ def main():
     c.add_argument("--trace", required=True)
     c.add_argument("--case-id", default="")
     c.add_argument("--assertions", required=True)
+    ls = sub.add_parser("list")
+    ls.add_argument("--case-file", required=True)
+    ls.add_argument("--case", default="")
+    r = sub.add_parser("rate")
+    r.add_argument("--passed", type=int, required=True)
+    r.add_argument("--failed", type=int, required=True)
+    m = sub.add_parser("meets")
+    m.add_argument("--rate", type=float, required=True)
+    m.add_argument("--min", type=float, required=True)
+    mr = sub.add_parser("metrics-record")
+    mr.add_argument("--case-id", required=True)
+    mr.add_argument("--runs", type=int, required=True)
+    mr.add_argument("--passed", type=int, required=True)
+    mr.add_argument("--failed", type=int, required=True)
+    mr.add_argument("--pass-rate", type=float, required=True)
     s = sub.add_parser("select")
     s.add_argument("--cases-dir", required=True)
     s.add_argument("--paths", required=True)
@@ -126,6 +185,20 @@ def main():
         )
         print("\n".join(messages))
         sys.exit(0 if ok else 1)
+    if args.cmd == "list":
+        for row in list_cases(args.case_file, args.case):
+            print(row)
+        return
+    if args.cmd == "rate":
+        print(pass_rate(args.passed, args.failed))
+        return
+    if args.cmd == "meets":
+        sys.exit(0 if args.rate >= args.min else 1)
+    if args.cmd == "metrics-record":
+        import datetime
+        now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        print(json.dumps(metrics_record(args.case_id, args.runs, args.passed, args.failed, args.pass_rate, now)))
+        return
     for name in case_sets_for_paths(args.cases_dir, args.paths.split(",")):
         print(name)
 

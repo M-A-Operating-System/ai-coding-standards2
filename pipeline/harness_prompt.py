@@ -37,6 +37,10 @@ def assemble(agent: str, fixture_path: str, repo: str, cwd: str, pipeline_path: 
         number=number, kind=kind, title=str(fixture.get("issue_title") or fixture.get("pr_title") or ""),
         labels=set(), url=f"https://harness.invalid/{kind}/{number}",
     )
+    # Deliberate coupling to two private orchestrator functions: prompt assembly
+    # and the scratch path have one definition, and the harness must not fork
+    # them. A rename breaks the agent-behavior-harness scenarios, which run this
+    # code through the world, so the break is caught in CI.
     resolved = po._resolve_agent_invocation(
         agent_def, work_item, repo,
         default_extra_tools=default_extra_tools, cwd=cwd,

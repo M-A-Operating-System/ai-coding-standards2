@@ -15,3 +15,10 @@ _FEAT_DIR = (
 scenarios(str(_FEAT_DIR / "test-design-before-build.feature"))
 scenarios(str(_FEAT_DIR / "step-catalogue.feature"))
 scenarios(str(_FEAT_DIR / "case-identity.feature"))
+
+_HARNESS_DIR = (
+    Path(__file__).parent.parent.parent.parent
+    / "docs" / "features" / "agent-behavior-harness"
+)
+
+scenarios(str(_HARNESS_DIR / "agent-behavior-harness-as-an-orchestrator-managed-activity.feature"))

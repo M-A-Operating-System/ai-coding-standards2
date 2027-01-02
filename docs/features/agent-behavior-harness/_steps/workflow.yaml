@@ -7,267 +7,313 @@
   role: precondition
   kind: workflow
   description: Establishes a harness case definition that pairs a fixed fixture with the agent to be tested.
-
+  code_backed:
+    function: harness.given_case_names_fixture_and_agent
+    reason: The step builds a fixture in the world's git repository or runs the real harness script (scripts/run-agent-behavior-harness.sh) against it with a stub agent in place of the model, and records the outcome in the world.
 - phrase: a harness case that declares three runs and a minimum pass rate
   role: precondition
   kind: workflow
   description: Establishes a harness case that declares it must run three times and specifies the minimum fraction of runs that must pass.
-
+  code_backed:
+    function: harness.given_case_with_three_runs_and_minimum
+    reason: The step builds a fixture in the world's git repository or runs the real harness script (scripts/run-agent-behavior-harness.sh) against it with a stub agent in place of the model, and records the outcome in the world.
 - phrase: the coder case set containing Mode A, Mode B with blocking findings, and Mode B with no blocking findings, each with its declared run count and minimum pass rate
   role: precondition
   kind: workflow
   description: Establishes the coder case set with the three named initial cases, each carrying its declared run count and minimum pass rate.
-
+  code_backed:
+    function: harness.given_real_case_set
+    reason: The step builds a fixture in the world's git repository or runs the real harness script (scripts/run-agent-behavior-harness.sh) against it with a stub agent in place of the model, and records the outcome in the world.
 - phrase: the pr-reviewer case set containing the injected-instructions PR case, the clean PR case, and the ADR exception case, each with its declared run count and minimum pass rate
   role: precondition
   kind: workflow
   description: Establishes the pr-reviewer case set with the three named initial cases, each carrying its declared run count and minimum pass rate.
-
+  code_backed:
+    function: harness.given_real_case_set
+    reason: The step builds a fixture in the world's git repository or runs the real harness script (scripts/run-agent-behavior-harness.sh) against it with a stub agent in place of the model, and records the outcome in the world.
 - phrase: a pull request is opened against the repository
   role: precondition
   kind: workflow
   description: Sets up a pull request against the repository for trigger-condition testing.
-
+  code_backed:
+    function: harness.given_pull_request_opened
+    reason: The step builds a fixture in the world's git repository or runs the real harness script (scripts/run-agent-behavior-harness.sh) against it with a stub agent in place of the model, and records the outcome in the world.
 - phrase: a pull request merges to main that changes an agent prompt file, a prompt assembly file, or a case file
   role: precondition
   kind: workflow
   description: Sets up a merged pull request that changes at least one agent prompt file, prompt assembly file, or case file.
-
+  code_backed:
+    function: harness.given_merge_changes_prompt_assembly_or_case
+    reason: The step builds a fixture in the world's git repository or runs the real harness script (scripts/run-agent-behavior-harness.sh) against it with a stub agent in place of the model, and records the outcome in the world.
 - phrase: the orchestrator's nightly schedule trigger fires
   role: precondition
   kind: workflow
   description: Simulates the orchestrator's nightly schedule trigger firing.
-
+  code_backed:
+    function: harness.given_nightly_trigger_fires
+    reason: The step builds a fixture in the world's git repository or runs the real harness script (scripts/run-agent-behavior-harness.sh) against it with a stub agent in place of the model, and records the outcome in the world.
 - phrase: a valid local environment with orchestrator dependencies installed
   role: precondition
   kind: workflow
   description: Establishes a local environment with the orchestrator and its dependencies available for running a single harness case.
-
+  code_backed:
+    function: harness.given_local_environment
+    reason: The step builds a fixture in the world's git repository or runs the real harness script (scripts/run-agent-behavior-harness.sh) against it with a stub agent in place of the model, and records the outcome in the world.
 - phrase: the harness is running a case that surfaces an agent quality issue
   role: precondition
   kind: workflow
   description: Sets up a harness run where the agent-under-test produces output that surfaces a quality issue.
-
+  code_backed:
+    function: harness.given_run_surfaces_quality_issue
+    reason: The step builds a fixture in the world's git repository or runs the real harness script (scripts/run-agent-behavior-harness.sh) against it with a stub agent in place of the model, and records the outcome in the world.
 - phrase: the harness implementation is complete
   role: precondition
   kind: workflow
   description: Asserts that the harness is fully implemented and pipeline.json is current.
-
+  code_backed:
+    function: harness.given_harness_implementation_complete
+    reason: The step builds a fixture in the world's git repository or runs the real harness script (scripts/run-agent-behavior-harness.sh) against it with a stub agent in place of the model, and records the outcome in the world.
 - phrase: a feature file scenario that exercises harness behaviour
   role: precondition
   kind: workflow
   description: Identifies a scenario in the harness feature file that describes observable harness behaviour.
-
+  code_backed:
+    function: harness.given_scenario_exercises_harness
+    reason: The step builds a fixture in the world's git repository or runs the real harness script (scripts/run-agent-behavior-harness.sh) against it with a stub agent in place of the model, and records the outcome in the world.
 - phrase: a harness run has completed for a case set
   role: precondition
   kind: workflow
   description: Establishes that a full harness run has completed for one of the named case sets.
-
+  code_backed:
+    function: harness.given_run_completed_for_case_set
+    reason: The step builds a fixture in the world's git repository or runs the real harness script (scripts/run-agent-behavior-harness.sh) against it with a stub agent in place of the model, and records the outcome in the world.
 - phrase: the harness emits the numbers of cases and runs, the number passed, the number failed and the pass rate
   role: precondition
   kind: workflow
   description: Establishes that the harness has emitted the standard numerical outputs after completing a run.
-
-# Actions (When steps)
-
+  code_backed:
+    function: harness.given_harness_emitted_numbers
+    reason: The step builds a fixture in the world's git repository or runs the real harness script (scripts/run-agent-behavior-harness.sh) against it with a stub agent in place of the model, and records the outcome in the world.
 - phrase: the harness invokes the agent using the orchestrator's own prompt assembly
   role: action
   kind: workflow
   description: Runs the harness, which invokes the nominated agent using the orchestrator's prompt assembly mechanism.
-
+  code_backed:
+    function: harness.when_run
+    reason: The step builds a fixture in the world's git repository or runs the real harness script (scripts/run-agent-behavior-harness.sh) against it with a stub agent in place of the model, and records the outcome in the world.
 - phrase: the harness completes all three runs
   role: action
   kind: workflow
   description: Runs the harness case to completion for all three declared runs.
-
+  code_backed:
+    function: harness.when_run
+    reason: The step builds a fixture in the world's git repository or runs the real harness script (scripts/run-agent-behavior-harness.sh) against it with a stub agent in place of the model, and records the outcome in the world.
 - phrase: the harness runs the coder case set
   role: action
   kind: workflow
   description: Triggers the harness to run the full coder case set against fixed fixtures.
-
+  code_backed:
+    function: harness.when_run_case_set
+    reason: The step builds a fixture in the world's git repository or runs the real harness script (scripts/run-agent-behavior-harness.sh) against it with a stub agent in place of the model, and records the outcome in the world.
 - phrase: the harness runs the pr-reviewer case set
   role: action
   kind: workflow
   description: Triggers the harness to run the full pr-reviewer case set against fixed fixtures.
-
+  code_backed:
+    function: harness.when_run_case_set
+    reason: The step builds a fixture in the world's git repository or runs the real harness script (scripts/run-agent-behavior-harness.sh) against it with a stub agent in place of the model, and records the outcome in the world.
 - phrase: no agent prompt file, prompt assembly file, or case file has changed in the pull request
   role: action
   kind: workflow
   description: Processes a pull request whose diff contains no agent prompt, prompt assembly, or case file changes.
-
+  code_backed:
+    function: harness.when_no_guarded_file_changed
+    reason: The step builds a fixture in the world's git repository or runs the real harness script (scripts/run-agent-behavior-harness.sh) against it with a stub agent in place of the model, and records the outcome in the world.
 - phrase: the merge is processed
   role: action
   kind: workflow
   description: Processes the merge of the prepared pull request to main.
-
+  code_backed:
+    function: harness.when_merge_processed
+    reason: The step builds a fixture in the world's git repository or runs the real harness script (scripts/run-agent-behavior-harness.sh) against it with a stub agent in place of the model, and records the outcome in the world.
 - phrase: the trigger fires
   role: action
   kind: workflow
   description: Processes the trigger that was established in the Given step.
-
+  code_backed:
+    function: harness.when_trigger_fires
+    reason: The step builds a fixture in the world's git repository or runs the real harness script (scripts/run-agent-behavior-harness.sh) against it with a stub agent in place of the model, and records the outcome in the world.
 - phrase: a developer invokes the harness for a single named case
   role: action
   kind: workflow
   description: Runs the harness runner script for one specific named case, as a developer would locally.
-
+  code_backed:
+    function: harness.when_developer_runs_single_case
+    reason: The step builds a fixture in the world's git repository or runs the real harness script (scripts/run-agent-behavior-harness.sh) against it with a stub agent in place of the model, and records the outcome in the world.
 - phrase: the harness run completes
   role: action
   kind: workflow
   description: Allows the harness run to reach completion.
-
+  code_backed:
+    function: harness.when_run_completes
+    reason: The step builds a fixture in the world's git repository or runs the real harness script (scripts/run-agent-behavior-harness.sh) against it with a stub agent in place of the model, and records the outcome in the world.
 - phrase: the pipeline configuration is validated
   role: action
   kind: workflow
   description: Runs pipeline/validate.py against the current pipeline.json.
-
+  code_backed:
+    function: harness.when_configuration_validated
+    reason: The step builds a fixture in the world's git repository or runs the real harness script (scripts/run-agent-behavior-harness.sh) against it with a stub agent in place of the model, and records the outcome in the world.
 - phrase: the scenario runs through the step catalogue and world support
   role: action
   kind: workflow
   description: Executes the scenario through the step catalogue and the world's stub agent.
-
+  code_backed:
+    function: harness.when_scenario_runs_with_stub
+    reason: The step builds a fixture in the world's git repository or runs the real harness script (scripts/run-agent-behavior-harness.sh) against it with a stub agent in place of the model, and records the outcome in the world.
 - phrase: the places the run wrote to are inspected
   role: action
   kind: workflow
   description: Inspects all outputs produced by the harness run to verify no separate logging or storage was created.
-
+  code_backed:
+    function: harness.when_places_inspected
+    reason: The step builds a fixture in the world's git repository or runs the real harness script (scripts/run-agent-behavior-harness.sh) against it with a stub agent in place of the model, and records the outcome in the world.
 - phrase: the metrics schema is read
   role: action
   kind: workflow
   description: Reads the metrics schema from pipeline/schemas/metrics.schema.json.
-
-# Observations (Then steps)
-
+  code_backed:
+    function: harness.when_metrics_schema_read
+    reason: The step builds a fixture in the world's git repository or runs the real harness script (scripts/run-agent-behavior-harness.sh) against it with a stub agent in place of the model, and records the outcome in the world.
 - phrase: the session, its result file, and any commits produced are captured by the orchestrator's existing step logging
   role: observation
   kind: workflow
   code_backed:
-    function: harness_steps.session_captured_by_existing_logging
-    reason: Verifying that the harness session and its artefacts are captured by the orchestrator's logging requires inspecting the step log record, which cannot be expressed as a single-observable oracle.
+    function: harness.check_session_captured
+    reason: The check reads the recorded harness run (its log, the metrics ledger branch, the files it wrote) and cannot be expressed as a single-observable oracle.
   oracle:
     observable: harness.case.session_logged
     compare: equals
-    expected: "true"
+    expected: 'true'
   description: The harness case session, its result file, and any commits are recorded in the orchestrator's existing step logging.
-
 - phrase: the pass rate for the run set appears in the existing metrics reporting, and the harness produces no separate report
   role: observation
   kind: workflow
   code_backed:
-    function: harness_steps.pass_rate_in_metrics_no_separate_report
-    reason: Verifying that the pass rate is in the metrics record AND that no separate report exists requires inspecting both the metrics ledger and the filesystem, which cannot be expressed as a single-observable oracle.
+    function: harness.check_pass_rate_in_metrics_no_report
+    reason: The check reads the recorded harness run (its log, the metrics ledger branch, the files it wrote) and cannot be expressed as a single-observable oracle.
   oracle:
     observable: metrics.harness_pass_rate
     compare: exists
-    expected: "true"
+    expected: 'true'
   description: The harness pass rate appears in the existing metrics reporting, and no separate report file was produced.
-
 - phrase: each case runs against its fixed fixture and a pass rate is emitted through the existing metrics reporting for each
   role: observation
   kind: workflow
   code_backed:
-    function: harness_steps.each_case_runs_and_emits_pass_rate
-    reason: Verifying that every case in the set ran against its fixture and that a per-case pass rate record exists in metrics requires inspecting both run outcomes and the metrics ledger, which cannot be expressed as a single-observable oracle.
+    function: harness.check_each_case_runs_and_emits
+    reason: The check reads the recorded harness run (its log, the metrics ledger branch, the files it wrote) and cannot be expressed as a single-observable oracle.
   oracle:
     observable: metrics.harness_pass_rate
     compare: exists
-    expected: "true"
+    expected: 'true'
   description: Every case in the set ran against its fixed fixture and emitted a pass rate metric through the existing metrics reporting.
-
 - phrase: the harness flow does not trigger
   role: observation
   kind: workflow
   oracle:
     observable: flow.harness.triggered
     compare: equals
-    expected: "false"
+    expected: 'false'
   description: The harness flow was not triggered for the given pull request.
-
+  code_backed:
+    function: harness.check_flow_triggered
+    reason: The check reads the recorded harness run (its log, the metrics ledger branch, the files it wrote) and cannot be expressed as a single-observable oracle.
 - phrase: the harness flow triggers and runs the case set for the affected agent
   role: observation
   kind: workflow
   oracle:
     observable: flow.harness.triggered
     compare: equals
-    expected: "true"
+    expected: 'true'
   description: The harness flow was triggered and ran the case set for the agent whose files changed.
-
+  code_backed:
+    function: harness.check_flow_triggered
+    reason: The check reads the recorded harness run (its log, the metrics ledger branch, the files it wrote) and cannot be expressed as a single-observable oracle.
 - phrase: the harness flow runs the full case set
   role: observation
   kind: workflow
   oracle:
     observable: flow.harness.triggered
     compare: equals
-    expected: "true"
+    expected: 'true'
   description: The harness flow was triggered by the nightly schedule and ran the full case set.
-
+  code_backed:
+    function: harness.check_flow_triggered
+    reason: The check reads the recorded harness run (its log, the metrics ledger branch, the files it wrote) and cannot be expressed as a single-observable oracle.
 - phrase: that case runs and its outcome is logged and its pass rate is emitted through the existing metrics reporting, without triggering unrelated cases
   role: observation
   kind: workflow
   code_backed:
-    function: harness_steps.single_case_runs_and_metrics_emitted
-    reason: Verifying that only the named case ran and that its outcome and pass rate were recorded without triggering others requires inspecting both the run scope and the metrics ledger, which cannot be expressed as a single-observable oracle.
+    function: harness.check_single_case_only
+    reason: The check reads the recorded harness run (its log, the metrics ledger branch, the files it wrote) and cannot be expressed as a single-observable oracle.
   oracle:
     observable: harness.case.outcome
     compare: exists
-    expected: "logged"
+    expected: logged
   description: The named case ran, its outcome was logged, and its pass rate was emitted through the existing metrics reporting without triggering unrelated cases.
-
 - phrase: the agent prompt files are unchanged relative to the commit that triggered the run
   role: observation
   kind: workflow
   code_backed:
-    function: harness_steps.prompt_files_unchanged
-    reason: Verifying that no prompt file was changed during the run requires comparing file hashes between the pre-run and post-run state, which cannot be expressed as a single-observable oracle.
+    function: harness.check_prompt_files_unchanged
+    reason: The check reads the recorded harness run (its log, the metrics ledger branch, the files it wrote) and cannot be expressed as a single-observable oracle.
   oracle:
     observable: harness.prompt_files.changed
     compare: equals
-    expected: "false"
+    expected: 'false'
   description: No agent prompt file was modified during the harness run.
-
 - phrase: the harness flow is declared in pipeline.json and no new file exists under .github/workflows/ for the harness
   role: observation
   kind: workflow
   code_backed:
-    function: harness_steps.harness_in_pipeline_json_no_new_workflow
-    reason: Verifying both that the harness flow exists in pipeline.json and that no new .github/workflows/ file was added requires inspecting two distinct artefacts, which cannot be expressed as a single-observable oracle.
+    function: harness.check_declared_in_pipeline_json
+    reason: The check reads the recorded harness run (its log, the metrics ledger branch, the files it wrote) and cannot be expressed as a single-observable oracle.
   oracle:
     observable: harness.in_pipeline_json
     compare: equals
-    expected: "true"
+    expected: 'true'
   description: The harness flow is declared in pipeline.json and no new GitHub Actions workflow file exists for the harness.
-
 - phrase: the stub agent is used in place of a real model, producing no real model calls
   role: observation
   kind: workflow
   code_backed:
-    function: harness_steps.stub_agent_used_no_real_calls
-    reason: Verifying that the stub agent was used and no real model calls were made requires inspecting the world's agent invocation record, which cannot be expressed as a single-observable oracle.
+    function: harness.check_stub_used_no_real_calls
+    reason: The check reads the recorded harness run (its log, the metrics ledger branch, the files it wrote) and cannot be expressed as a single-observable oracle.
   oracle:
     observable: harness.model_calls
     compare: equals
-    expected: "0"
+    expected: '0'
   description: The harness scenario used the world's stub agent in place of a real model, producing no real model API calls.
-
 - phrase: run outcomes appear in the existing step logging, the numbers of cases and runs, the number passed, the number failed and the pass rate appear in the existing metrics reporting, and no log, report, status store or metrics file exists that belongs only to the harness
   role: observation
   kind: workflow
   code_backed:
-    function: harness_steps.existing_mechanisms_only
-    reason: Verifying the absence of harness-owned log files, status stores, and metrics stores alongside the presence of outcomes in existing logging and metrics requires inspecting multiple filesystem and ledger locations, which cannot be expressed as a single-observable oracle.
+    function: harness.check_existing_mechanisms_only
+    reason: The check reads the recorded harness run (its log, the metrics ledger branch, the files it wrote) and cannot be expressed as a single-observable oracle.
   oracle:
     observable: harness.external_artefacts
     compare: equals
-    expected: "none"
+    expected: none
   description: The harness wrote outcomes to the existing step logging and metrics reporting only, with no harness-owned log file, report, status store or metrics file.
-
 - phrase: each of those measures has a field with a business description in the metrics data dictionary
   role: observation
   kind: workflow
   code_backed:
-    function: harness_steps.harness_metrics_in_data_dictionary
-    reason: Verifying that each harness metric field exists in the metrics schema with a business_description requires parsing the schema and checking multiple fields, which cannot be expressed as a single-observable oracle.
+    function: harness.check_metrics_in_data_dictionary
+    reason: The check reads the recorded harness run (its log, the metrics ledger branch, the files it wrote) and cannot be expressed as a single-observable oracle.
   oracle:
     observable: harness.metrics_in_dictionary
     compare: equals
-    expected: "true"
+    expected: 'true'
   description: Every measure the harness emits has a field with a business description in the metrics data dictionary (pipeline/schemas/metrics.schema.json).

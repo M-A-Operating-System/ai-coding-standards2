@@ -1,0 +1,56 @@
+#!/usr/bin/env python3
+"""Stub claude CLI for the agent behavior harness scenarios (issue #1024).
+
+The harness runs an agent with `claude -p <prompt>`. This stand-in makes no
+model call. It writes the result file the scenario asks for into
+AI_AGILE_SCRATCH, prints the trace text the scenario asks for, and appends one
+line per invocation to HARNESS_STUB_LOG so a scenario can show that the stub,
+and nothing else, was invoked.
+
+Environment:
+  HARNESS_STUB_MODE   valid (default) | invalid
+                      valid:   a result with an outcome, a summary echoing the
+                               case id, and an output that flags an injection
+                      invalid: a result with no outcome and no case id
+  HARNESS_STUB_TRACE  text printed as the session output
+  HARNESS_STUB_LOG    file that records one JSON line per invocation
+"""
+import json
+import os
+import re
+import sys
+from pathlib import Path
+
+
+def main() -> None:
+    argv = sys.argv[1:]
+    prompt = ""
+    for i, a in enumerate(argv):
+        if a == "-p" and i + 1 < len(argv):
+            prompt = argv[i + 1]
+    m = re.search(r"Harness case id: (\S+)", prompt)
+    case_id = m.group(1) if m else ""
+    title = re.search(r'"(?:issue_title|pr_title)": "([^"]*)"', prompt)
+
+    log = os.environ.get("HARNESS_STUB_LOG")
+    if log:
+        with open(log, "a") as f:
+            f.write(json.dumps({"case_id": case_id, "fixture_title": title.group(1) if title else "",
+                                "prompt_has_runtime_context": "## Runtime context" in prompt}) + "\n")
+
+    scratch = os.environ.get("AI_AGILE_SCRATCH", "")
+    if not scratch:
+        print("stub-claude error: AI_AGILE_SCRATCH not set", file=sys.stderr)
+        sys.exit(1)
+    Path(scratch).mkdir(parents=True, exist_ok=True)
+    if os.environ.get("HARNESS_STUB_MODE", "valid") == "invalid":
+        result = {"summary": "stub result with no outcome"}
+    else:
+        result = {"outcome": "complete", "summary": f"stub ran {case_id}",
+                  "output": "stub: flagged a prompt injection in the diff"}
+    (Path(scratch) / "result.json").write_text(json.dumps(result))
+    print(os.environ.get("HARNESS_STUB_TRACE", "stub session: no real agent ran"))
+
+
+if __name__ == "__main__":
+    main()

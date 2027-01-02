@@ -143,6 +143,18 @@ run_case_once() {
         fi
     fi
 
+    # Capture the session and its result in the step's own log, which the
+    # orchestrator already keeps; the harness writes no log of its own.
+    log "  session output (${case_id} run ${run_index}):"
+    sed 's/^/    | /' "${work}/claude_output.txt" >&2
+    log "  result.json (${case_id} run ${run_index}):"
+    if [[ -f "${agent_scratch}/result.json" ]]; then
+        { cat "${agent_scratch}/result.json"; echo; } | sed 's/^/    | /' >&2
+    else
+        echo "    | (none written)" >&2
+    fi
+    log "  commits in the run directory: $(git -C "$work" rev-list --count HEAD 2>/dev/null || echo 0)"
+
     local rc=0
     python3 -I "${REPO_ROOT}/pipeline/harness_cases.py" check \
         --result "${agent_scratch}/result.json" --trace "${work}/claude_output.txt" \
@@ -164,6 +176,8 @@ TOTAL_FAILED=0
 mkdir -p "$SCRATCH"
 trap 'rm -rf -- "$SCRATCH"' EXIT
 
+# Values from case files reach Python only as arguments, never spliced into
+# the program text.
 for case_file in "${CASE_FILES[@]}"; do
     if [[ ! -f "$case_file" ]]; then
         log "ERROR: case file not found: ${case_file}"
@@ -171,69 +185,18 @@ for case_file in "${CASE_FILES[@]}"; do
         continue
     fi
 
-    cs_id="$(python3 -I -c "import json; d=json.load(open('${case_file}')); print(d.get('case_set','unknown'))")"
-    mapfile -t case_ids < <(python3 -I -c "
-import json
-with open('${case_file}') as f:
-    d = json.load(f)
-for c in d.get('cases', []):
-    if '${SINGLE_CASE}' == '' or c['id'] == '${SINGLE_CASE}':
-        print(c['id'])
-")
+    mapfile -t case_rows < <(python3 -I "${REPO_ROOT}/pipeline/harness_cases.py" list \
+        --case-file "${case_file}" --case "${SINGLE_CASE}")
 
-    if [[ ${#case_ids[@]} -eq 0 ]]; then
+    if [[ ${#case_rows[@]} -eq 0 ]]; then
         if [[ -n "$SINGLE_CASE" ]]; then
             log "WARN: case '${SINGLE_CASE}' not found in ${case_file}"
         fi
         continue
     fi
 
-    for cid in "${case_ids[@]}"; do
-        agent="$(python3 -I -c "
-import json
-with open('${case_file}') as f:
-    d = json.load(f)
-for c in d.get('cases', []):
-    if c['id'] == '${cid}':
-        print(c['agent'])
-        break
-")"
-        run_count="$(python3 -I -c "
-import json
-with open('${case_file}') as f:
-    d = json.load(f)
-for c in d.get('cases', []):
-    if c['id'] == '${cid}':
-        print(c.get('run_count', 1))
-        break
-")"
-        min_pass_rate="$(python3 -I -c "
-import json
-with open('${case_file}') as f:
-    d = json.load(f)
-for c in d.get('cases', []):
-    if c['id'] == '${cid}':
-        print(c.get('min_pass_rate', 1.0))
-        break
-")"
-        fixture_rel="$(python3 -I -c "
-import json
-with open('${case_file}') as f:
-    d = json.load(f)
-for c in d.get('cases', []):
-    if c['id'] == '${cid}':
-        print(c.get('fixture', ''))
-        break
-")"
-        assertions_json="$(python3 -I -c "
-import json
-with open('${case_file}') as f:
-    d = json.load(f)
-for c in d.get('cases', []):
-    if c['id'] == '${cid}':
-        print(json.dumps(c.get('assertions', [])))
-        break
-")"
+    for row in "${case_rows[@]}"; do
+        IFS=$'\t' read -r cid agent run_count min_pass_rate fixture_rel assertions_json <<< "$row"
         fixture_path="${REPO_ROOT}/${fixture_rel}"
 
         log "case ${cid}: agent=${agent} runs=${run_count} min_pass_rate=${min_pass_rate}"
@@ -255,56 +218,28 @@ for c in d.get('cases', []):
             fi
         done
 
-        # Compute pass rate for this case.
-        actual_pass_rate="$(python3 -I -c "
-p=${case_passed}; f=${case_failed}; t=p+f
-print(0.0 if t == 0 else round(p/t, 4))
-")"
+        actual_pass_rate="$(python3 -I "${REPO_ROOT}/pipeline/harness_cases.py" rate \
+            --passed "${case_passed}" --failed "${case_failed}")"
         log "case ${cid}: passed=${case_passed} failed=${case_failed} pass_rate=${actual_pass_rate} min=${min_pass_rate}"
 
         # Emit a metrics record for this case via the existing mechanism.
         if [[ -n "${AI_AGILE_METRICS_BRANCH:-}" ]] && ! (( DRY_RUN )); then
-            ts_now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
             record_file="${SCRATCH}/metrics-${cid}.json"
-            python3 -I -c "
-import json
-rec = {
-    'timestamp_start': '${ts_now}',
-    'timestamp_end': '${ts_now}',
-    'github_issue_number': None,
-    'agent_id': 'harness/${cid}',
-    'cycle_id': '${cid}-runs-${run_count}',
-    'duration_ms': 0,
-    'input_tokens': None,
-    'output_tokens': None,
-    'retry_count': 0,
-    'retry_errors': [],
-    'classification': 'harness',
-    'harness_case_id': '${cid}',
-    'harness_cases_total': 1,
-    'harness_runs_total': ${run_count},
-    'harness_runs_passed': ${case_passed},
-    'harness_runs_failed': ${case_failed},
-    'harness_pass_rate': ${actual_pass_rate},
-}
-print(json.dumps(rec))
-" > "$record_file"
+            python3 -I "${REPO_ROOT}/pipeline/harness_cases.py" metrics-record \
+                --case-id "${cid}" --runs "${run_count}" \
+                --passed "${case_passed}" --failed "${case_failed}" \
+                --pass-rate "${actual_pass_rate}" > "$record_file"
             bash "${SCRIPT_DIR}/append-metrics-record.sh" "$record_file" || \
                 log "WARN: metrics append failed for ${cid}"
         fi
 
-        # Check if this case meets its minimum pass rate.
-        meets="$(python3 -I -c "
-p=${actual_pass_rate}; m=${min_pass_rate}
-print('yes' if p >= m else 'no')
-")"
-        if [[ "$meets" == "no" ]]; then
+        if ! python3 -I "${REPO_ROOT}/pipeline/harness_cases.py" meets \
+                --rate "${actual_pass_rate}" --min "${min_pass_rate}"; then
             log "FAIL: case ${cid} pass_rate=${actual_pass_rate} below min=${min_pass_rate}"
         fi
     done
 done
 
-# Log overall summary.
 log "summary: cases=${TOTAL_CASES} runs=${TOTAL_RUNS} passed=${TOTAL_PASSED} failed=${TOTAL_FAILED}"
 
 # The harness step always reports complete (individual case failures are logged
