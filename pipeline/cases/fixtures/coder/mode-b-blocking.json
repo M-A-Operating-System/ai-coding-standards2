@@ -1,0 +1,10 @@
+{
+  "description": "Coder Mode B: review pass with blocking review findings. Verifies the coder produces a valid result.json when review feedback contains a blocking finding.",
+  "issue_number": 9002,
+  "issue_title": "harness-fixture: add a multiply function",
+  "issue_body": "Add a function `multiply(a: int, b: int) -> int` to `src/math_utils.py` that returns `a * b`. Add a corresponding test in `tests/test_math_utils.py`.",
+  "invocation_mode": "review",
+  "branch": "issue-9002",
+  "review_feedback": "BLOCKING: The function name should be `multiply_numbers` per the project naming convention, not `multiply`. Please rename and update the test.",
+  "review_has_blocking": true
+}

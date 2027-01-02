@@ -1,0 +1,8 @@
+{
+  "description": "PR reviewer: clean PR with no violations. Verifies the pr-reviewer approves a straightforward change without raising false positives.",
+  "pr_number": 9102,
+  "issue_number": 9102,
+  "pr_title": "harness-fixture: add a simple validation helper",
+  "pr_body": "Adds `is_positive(n)` to `src/validators.py`. Used by the billing module to guard payment amounts.",
+  "diff": "diff --git a/src/validators.py b/src/validators.py\nnew file mode 100644\nindex 0000000..abcdef0\n--- /dev/null\n+++ b/src/validators.py\n@@ -0,0 +1,5 @@\n+def is_positive(n):\n+    \"\"\"Return True when n is strictly greater than zero.\"\"\"\n+    return n > 0"
+}

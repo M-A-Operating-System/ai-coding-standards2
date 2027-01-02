@@ -397,3 +397,33 @@ Per-PR PATCH tag flow (issue #694). Fires when a PR is merged to main via the or
 - **Script:** `scripts/push-patch-tag.sh`
 
 Bumps the PATCH version and pushes an annotated vX.Y.Z tag when a PR is merged to main. Idempotent: skips if HEAD is already tagged. Uses the GitHub API (not local git) so it runs correctly from the orchestrator's checkout of main.
+
+## Flow: `agent-behavior-harness-nightly`
+
+- **Applies to:** schedule `0 3 * * *`
+- **Naming:** --
+
+Nightly agent behavior harness run (issue #1024). Runs the full coder and pr-reviewer case sets against fixed fixtures using the orchestrator's prompt assembly. Emits per-case pass rates to the existing metrics reporting. Runs nightly at 03:00 UTC.
+
+### `05_continuous/agent-behavior-harness`
+
+- **Kind:** script
+- **Phase:** `05_continuous`
+- **Script:** `scripts/run-agent-behavior-harness.sh`
+
+Runs the full agent behavior harness (all case sets) on the nightly schedule. Invokes each nominated agent against its fixed fixture, checks declared assertions, and emits per-case pass rates to the existing metrics ledger. Agent prompt files are never modified.
+
+## Flow: `agent-behavior-harness-on-merge`
+
+- **Applies to:** event `pull_request.closed`
+- **Naming:** --
+
+On-merge agent behavior harness run (issue #1024). Fires when a PR that changes an agent prompt file, prompt assembly file, or case file merges to main. Runs the case sets for the affected agents using the orchestrator's prompt assembly and emits pass rates to the existing metrics reporting.
+
+### `05_continuous/pr/agent-behavior-harness`
+
+- **Kind:** script
+- **Phase:** `05_continuous`
+- **Script:** `scripts/run-agent-behavior-harness.sh`
+
+Runs the agent behavior harness when a merged PR changes an agent prompt file or a case/fixture file. Invokes each nominated agent against its fixed fixture, checks declared assertions, and emits per-case pass rates to the existing metrics ledger. Runs only the case sets the merged change affects (the script reads the merge commit, because the orchestrator does not evaluate path_filter) and does nothing when the merge touched no guarded path. Agent prompt files are never modified.

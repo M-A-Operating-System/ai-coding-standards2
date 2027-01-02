@@ -244,6 +244,42 @@
       "type": ["string", "null"],
       "description": "Schema version for the PDD measurement fields (e.g. 'pdd-measures-v1') (pdd_measurements records only).",
       "business_description": "Versioning for the PDD measurement schema, enabling future evolution without breaking existing consumers."
+    },
+    "harness_case_id": {
+      "type": ["string", "null"],
+      "description": "The kebab-case case ID from the harness case set JSON (e.g. 'coder-mode-a'), set by run-agent-behavior-harness.sh on harness invocation records; null on all other record types.",
+      "business_description": "Which specific harness case this metrics row covers, so pass rates and run counts can be tracked per named case over time."
+    },
+    "harness_cases_total": {
+      "type": ["integer", "null"],
+      "minimum": 0,
+      "description": "Number of distinct cases exercised in this harness invocation record (always 1 for per-case records), set by run-agent-behavior-harness.sh; null on all other record types.",
+      "business_description": "How many distinct agent behavior cases were covered in this harness run record -- a count of one for per-case records, used for aggregation."
+    },
+    "harness_runs_total": {
+      "type": ["integer", "null"],
+      "minimum": 0,
+      "description": "Total number of agent invocations (runs) attempted for this case in this harness record, set by run-agent-behavior-harness.sh; null on all other record types.",
+      "business_description": "How many times the agent was invoked for this case -- the denominator for the pass rate."
+    },
+    "harness_runs_passed": {
+      "type": ["integer", "null"],
+      "minimum": 0,
+      "description": "Number of runs that passed all declared assertions for this case, set by run-agent-behavior-harness.sh; null on all other record types.",
+      "business_description": "How many of the agent's runs for this case satisfied every declared assertion -- the numerator for the pass rate."
+    },
+    "harness_runs_failed": {
+      "type": ["integer", "null"],
+      "minimum": 0,
+      "description": "Number of runs that failed at least one declared assertion for this case, set by run-agent-behavior-harness.sh; null on all other record types.",
+      "business_description": "How many of the agent's runs for this case failed at least one assertion -- a direct measure of agent quality issues."
+    },
+    "harness_pass_rate": {
+      "type": ["number", "null"],
+      "minimum": 0,
+      "maximum": 1,
+      "description": "Fraction of runs that passed all assertions for this case (harness_runs_passed / harness_runs_total), set by run-agent-behavior-harness.sh; null on all other record types.",
+      "business_description": "The fraction of harness runs for this case that the agent passed -- the primary quality signal emitted by the harness, tracked over time to detect regressions."
     }
   },
   "derived_metrics": {

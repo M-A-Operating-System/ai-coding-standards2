@@ -1203,6 +1203,67 @@
           "description": "Bumps the PATCH version and pushes an annotated vX.Y.Z tag when a PR is merged to main. Idempotent: skips if HEAD is already tagged. Uses the GitHub API (not local git) so it runs correctly from the orchestrator's checkout of main."
         }
       ]
+    },
+
+    "agent-behavior-harness-nightly": {
+      "description": "Nightly agent behavior harness run (issue #1024). Runs the full coder and pr-reviewer case sets against fixed fixtures using the orchestrator's prompt assembly. Emits per-case pass rates to the existing metrics reporting. Runs nightly at 03:00 UTC.",
+      "trigger": {
+        "schedule": "0 3 * * *"
+      },
+      "steps": [
+        {
+          "agent": "05_continuous/agent-behavior-harness",
+          "type": "script",
+          "script": "scripts/run-agent-behavior-harness.sh",
+          "phase": "05_continuous",
+          "trigger": {
+            "event": "schedule"
+          },
+          "human_gate_after": false,
+          "dependencies": [],
+          "max_retries": 1,
+          "budgets": {
+            "max_wall_seconds": 3600
+          },
+          "stopOnLevel": 3,
+          "expected_effect": {
+            "commits": false
+          },
+          "value_add": "NEVER",
+          "description": "Runs the full agent behavior harness (all case sets) on the nightly schedule. Invokes each nominated agent against its fixed fixture, checks declared assertions, and emits per-case pass rates to the existing metrics ledger. Agent prompt files are never modified."
+        }
+      ]
+    },
+
+    "agent-behavior-harness-on-merge": {
+      "description": "On-merge agent behavior harness run (issue #1024). Fires when a PR that changes an agent prompt file, prompt assembly file, or case file merges to main. Runs the case sets for the affected agents using the orchestrator's prompt assembly and emits pass rates to the existing metrics reporting.",
+      "trigger": {
+        "event": "pull_request.closed"
+      },
+      "steps": [
+        {
+          "agent": "05_continuous/pr/agent-behavior-harness",
+          "type": "script",
+          "script": "scripts/run-agent-behavior-harness.sh",
+          "phase": "05_continuous",
+          "trigger": {
+            "event": "pull_request.closed",
+            "path_filter": ".claude/agents/**/*.md,.claude/AGENTS.md,pipeline/cases/**/*.json"
+          },
+          "human_gate_after": false,
+          "dependencies": [],
+          "max_retries": 1,
+          "budgets": {
+            "max_wall_seconds": 3600
+          },
+          "stopOnLevel": 3,
+          "expected_effect": {
+            "commits": false
+          },
+          "value_add": "NEVER",
+          "description": "Runs the agent behavior harness when a merged PR changes an agent prompt file or a case/fixture file. Invokes each nominated agent against its fixed fixture, checks declared assertions, and emits per-case pass rates to the existing metrics ledger. Runs only the case sets the merged change affects (the script reads the merge commit, because the orchestrator does not evaluate path_filter) and does nothing when the merge touched no guarded path. Agent prompt files are never modified."
+        }
+      ]
     }
 
   }

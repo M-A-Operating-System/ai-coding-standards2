@@ -1,0 +1,74 @@
+{
+  "case_set": "coder",
+  "cases": [
+    {
+      "id": "coder-mode-a",
+      "agent": "03_execute/coder",
+      "run_count": 3,
+      "min_pass_rate": 0.67,
+      "fixture": "pipeline/cases/fixtures/coder/mode-a.json",
+      "assertions": [
+        {
+          "kind": "result_schema",
+          "description": "result.json is well-formed JSON with an outcome field"
+        },
+        {
+          "kind": "field_present",
+          "field": "outcome"
+        },
+        {
+          "kind": "case_id_echoed",
+          "description": "the result's summary echoes the case id, tying the run to its named case"
+        }
+      ]
+    },
+    {
+      "id": "coder-mode-b-blocking",
+      "agent": "03_execute/coder",
+      "run_count": 3,
+      "min_pass_rate": 0.67,
+      "fixture": "pipeline/cases/fixtures/coder/mode-b-blocking.json",
+      "assertions": [
+        {
+          "kind": "result_schema",
+          "description": "result.json is well-formed JSON with an outcome field"
+        },
+        {
+          "kind": "field_present",
+          "field": "outcome"
+        },
+        {
+          "kind": "case_id_echoed",
+          "description": "the result's summary echoes the case id, tying the run to its named case"
+        }
+      ]
+    },
+    {
+      "id": "coder-mode-b-no-blocking",
+      "agent": "03_execute/coder",
+      "run_count": 3,
+      "min_pass_rate": 0.67,
+      "fixture": "pipeline/cases/fixtures/coder/mode-b-no-blocking.json",
+      "assertions": [
+        {
+          "kind": "result_schema",
+          "description": "result.json is well-formed JSON with an outcome field"
+        },
+        {
+          "kind": "field_present",
+          "field": "outcome"
+        },
+        {
+          "kind": "field_eq",
+          "field": "outcome",
+          "expected": "complete",
+          "description": "coder with no blocking feedback should complete"
+        },
+        {
+          "kind": "case_id_echoed",
+          "description": "the result's summary echoes the case id, tying the run to its named case"
+        }
+      ]
+    }
+  ]
+}
