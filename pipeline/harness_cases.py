@@ -104,6 +104,8 @@ def case_sets_for_paths(cases_dir, paths):
             agent = p[len(AGENT_PROMPT_PREFIX):-len(".md")]
             affected.update(s for s, agents in by_set.items() if agent in agents)
         elif p.startswith(CASES_PREFIX):
+            # Convention: a case set's fixtures live in pipeline/cases/fixtures/<case set>/,
+            # so the directory name is the case set name.
             rest = p[len(CASES_PREFIX):]
             if rest.startswith("fixtures/"):
                 name = rest.split("/")[1] if rest.count("/") >= 2 else ""

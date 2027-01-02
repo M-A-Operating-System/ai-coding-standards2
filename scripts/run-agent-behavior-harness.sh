@@ -116,8 +116,12 @@ run_case_once() {
     local agent_scratch max_turns
     agent_scratch="$(printf '%s' "$meta" | python3 -I -c "import json,sys; print(json.load(sys.stdin)['scratch'])")"
     max_turns="$(printf '%s' "$meta" | python3 -I -c "import json,sys; print(json.load(sys.stdin)['max_turns'])")"
-    mapfile -t allowed_tools < <(printf '%s' "$meta" | python3 -I -c "import json,sys; print('\n'.join(json.load(sys.stdin)['allowed_tools']))")
-    mapfile -t denied_tools < <(printf '%s' "$meta" | python3 -I -c "import json,sys; print('\n'.join(json.load(sys.stdin)['denied_tools']))")
+    mapfile -t allowed_tools < <(printf '%s' "$meta" | python3 -I -c "import json,sys; [print(t) for t in json.load(sys.stdin)['allowed_tools']]")
+    mapfile -t denied_tools < <(printf '%s' "$meta" | python3 -I -c "import json,sys; [print(t) for t in json.load(sys.stdin)['denied_tools']]")
+    # An empty list must omit its flag, not pass an empty tool name.
+    local tool_args=()
+    (( ${#allowed_tools[@]} )) && tool_args+=(--allowedTools "${allowed_tools[@]}")
+    (( ${#denied_tools[@]} )) && tool_args+=(--disallowedTools "${denied_tools[@]}")
 
     rm -rf "$agent_scratch"
     mkdir -p "$agent_scratch"
@@ -130,8 +134,7 @@ run_case_once() {
         set +e
         ( cd "$work" && AI_AGILE_SCRATCH="${agent_scratch}" AI_AGILE_EXECUTION_MODE="headless" \
             claude \
-                --allowedTools "${allowed_tools[@]}" \
-                --disallowedTools "${denied_tools[@]}" \
+                "${tool_args[@]}" \
                 --output-format text \
                 --max-turns "${max_turns}" \
                 -p "$(cat "${work}/prompt.txt")" \

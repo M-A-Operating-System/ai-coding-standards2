@@ -53,7 +53,11 @@ def assemble(agent: str, fixture_path: str, repo: str, cwd: str, pipeline_path: 
         resolved.prompt
         + "\n\n---\n\n## Harness fixture\n\n"
         + "This is a harness run. The work item below stands in for the GitHub "
-        + f"{kind}; use it as the {kind}'s content instead of fetching one.\n\n"
+        + f"{kind}; use it as the {kind}'s content instead of fetching one. Do not call "
+        + "gh or the GitHub API to read it: every piece of evidence a step of your "
+        + "instructions would fetch (the title, body, diff, review feedback) is in the "
+        + "fixture. Where a step says to fetch it, read it from the fixture instead, and "
+        + "do not report the fixture's numbers or repository as missing.\n\n"
         + json.dumps(fixture, indent=2)
         + "\n"
         + (f"\nHarness case id: {case_id}\nInclude this exact text in the summary field of your result.\n" if case_id else "")
